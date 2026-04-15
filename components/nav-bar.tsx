@@ -44,6 +44,7 @@ export function NavBar() {
     <header
       data-testid="nav-bar"
       className="sticky top-0 z-40 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 border-b border-border"
+      style={{ paddingTop: 'env(safe-area-inset-top)' }}
     >
       <div className="mx-auto max-w-2xl px-3 pt-3 pb-2 flex items-center justify-between gap-2">
         <Link href="/" className="font-semibold text-2xl">Not Brain Rot</Link>

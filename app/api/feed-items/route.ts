@@ -2,9 +2,30 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { fail, ok } from '@/lib/api';
 import { FeedTypeSchema, TopicSchema } from '@/lib/validations';
-import { PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX } from '@/lib/constants';
+import { PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX, RELEVANT_FETCH_SIZE } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
+
+type RawItem = {
+  id: string;
+  feedId: string;
+  guid: string;
+  title: string;
+  link: string;
+  summary: string | null;
+  author: string | null;
+  publishedAt: Date;
+  feed: { name: string; type: string; topic: string };
+};
+
+function randomSort(items: RawItem[]): RawItem[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -12,6 +33,7 @@ export async function GET(req: Request) {
   const topicParam = url.searchParams.get('topic');
   const cursorParam = url.searchParams.get('cursor');
   const limitParam = url.searchParams.get('limit');
+  const sortParam = url.searchParams.get('sort') ?? 'random';
 
   let limit = PAGE_SIZE_DEFAULT;
   if (limitParam) {
@@ -43,6 +65,42 @@ export async function GET(req: Request) {
   if (Object.keys(feedWhere).length > 0) {
     where.feed = feedWhere;
   }
+
+  const savedLinks = await prisma.savedLink.findMany({ select: { url: true } });
+  if (savedLinks.length > 0) {
+    where.link = { notIn: savedLinks.map((s) => s.url) };
+  }
+
+  // --- random mode ---
+  if (sortParam === 'random') {
+    const items = await prisma.feedItem.findMany({
+      where,
+      orderBy: { publishedAt: 'desc' },
+      take: RELEVANT_FETCH_SIZE,
+      include: { feed: { select: { name: true, type: true, topic: true } } },
+    });
+
+    const sorted = randomSort(items);
+
+    return ok({
+      items: sorted.map((it) => ({
+        id: it.id,
+        feedId: it.feedId,
+        guid: it.guid,
+        title: it.title,
+        link: it.link,
+        summary: it.summary,
+        author: it.author,
+        publishedAt: it.publishedAt.toISOString(),
+        feedName: it.feed.name,
+        feedType: it.feed.type,
+        feedTopic: it.feed.topic,
+      })),
+      nextCursor: null,
+    });
+  }
+
+  // --- new mode (cursor-based pagination) ---
   if (cursorParam) {
     const cursor = new Date(cursorParam);
     if (Number.isNaN(cursor.getTime())) {

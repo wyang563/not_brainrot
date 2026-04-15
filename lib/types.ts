@@ -4,6 +4,7 @@ export type Topic = string;
 
 export type FilterType = FeedType | 'ALL' | 'SAVED';
 export type FilterTopic = Topic | 'ALL';
+export type SortOrder = 'new' | 'random';
 
 export interface TopicRecord {
   slug: string;

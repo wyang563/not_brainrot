@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import type { FeedItem, FilterTopic, FilterType } from '@/lib/types';
+import type { FeedItem, FilterTopic, FilterType, SortOrder } from '@/lib/types';
 import { FeedCard } from './feed-card';
 import { EmptyState } from './empty-state';
 
@@ -17,15 +17,18 @@ interface RefreshResponse {
 async function fetchPage({
   type,
   topic,
+  sort,
   cursor,
 }: {
   type: FilterType;
   topic: FilterTopic;
+  sort: SortOrder;
   cursor?: string;
 }): Promise<{ items: FeedItem[]; nextCursor: string | null }> {
   const sp = new URLSearchParams();
   if (type !== 'ALL' && type !== 'SAVED') sp.set('type', type);
   if (topic !== 'ALL') sp.set('topic', topic);
+  sp.set('sort', sort);
   if (cursor) sp.set('cursor', cursor);
   const res = await fetch(`/api/feed-items?${sp.toString()}`);
   if (!res.ok) throw new Error('Failed to load feed');
@@ -47,12 +50,13 @@ async function refreshAll(): Promise<RefreshResponse['data']> {
 export function FeedPage({ type, topic }: { type: FilterType; topic: FilterTopic }) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<string | null>(null);
+  const [sort, setSort] = useState<SortOrder>('random');
 
   const { data, fetchNextPage, hasNextPage, isFetching, isLoading, isError } =
     useInfiniteQuery({
-      queryKey: ['feed-items', type, topic],
+      queryKey: ['feed-items', type, topic, sort],
       initialPageParam: undefined as string | undefined,
-      queryFn: ({ pageParam }) => fetchPage({ type, topic, cursor: pageParam }),
+      queryFn: ({ pageParam }) => fetchPage({ type, topic, sort, cursor: pageParam }),
       getNextPageParam: (last) => last.nextCursor ?? undefined,
     });
 
@@ -88,7 +92,7 @@ export function FeedPage({ type, topic }: { type: FilterType; topic: FilterTopic
 
   return (
     <div className="flex flex-col gap-3 pt-3" data-testid="feed-list">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center gap-3">
         <button
           type="button"
           onClick={() => {
@@ -101,8 +105,27 @@ export function FeedPage({ type, topic }: { type: FilterType; topic: FilterTopic
         >
           {refresh.isPending ? 'Refreshing…' : 'Refresh feeds'}
         </button>
+        {type !== 'SAVED' && (
+          <div className="flex rounded-full border border-border overflow-hidden text-sm">
+            {(['random', 'new'] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => setSort(s)}
+                data-testid={`sort-${s}`}
+                className={`h-9 px-4 capitalize transition ${
+                  sort === s
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-transparent hover:bg-accent'
+                }`}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
         {status && (
-          <span className="text-xs text-muted-foreground" data-testid="refresh-status">
+          <span className="text-xs text-muted-foreground ml-auto" data-testid="refresh-status">
             {status}
           </span>
         )}
