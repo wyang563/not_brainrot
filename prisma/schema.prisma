@@ -1,0 +1,67 @@
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// FeedType values: "FORUM" | "BLOG"
+// Topic slugs are user-defined; seeded defaults live in lib/constants.ts
+
+model Topic {
+  slug      String   @id
+  label     String
+  createdAt DateTime @default(now())
+}
+
+model Feed {
+  id              String     @id @default(cuid())
+  name            String
+  url             String     @unique
+  type            String
+  topic           String
+  isActive        Boolean    @default(true)
+  fetchErrorCount Int        @default(0)
+  lastFetched     DateTime?
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  items           FeedItem[]
+
+  @@index([type])
+  @@index([topic])
+  @@index([type, topic])
+}
+
+model FeedItem {
+  id          String   @id @default(cuid())
+  feedId      String
+  guid        String
+  title       String
+  link        String
+  summary     String?
+  author      String?
+  publishedAt DateTime
+  fetchedAt   DateTime @default(now())
+
+  feed        Feed     @relation(fields: [feedId], references: [id], onDelete: Cascade)
+
+  @@unique([feedId, guid])
+  @@index([feedId])
+  @@index([publishedAt])
+  @@index([feedId, publishedAt])
+}
+
+model SavedLink {
+  id        String   @id @default(cuid())
+  url       String
+  title     String
+  topic     String
+  notes     String?
+  savedAt   DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([topic])
+}

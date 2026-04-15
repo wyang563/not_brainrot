@@ -1,0 +1,91 @@
+import { describe, it, expect } from 'vitest';
+import {
+  CreateFeedSchema,
+  UpdateFeedSchema,
+  CreateSavedLinkSchema,
+  FeedTypeSchema,
+  TopicSchema,
+} from '@/lib/validations';
+
+describe('validations', () => {
+  it('accepts valid CreateFeed payload', () => {
+    const r = CreateFeedSchema.safeParse({
+      name: 'HN',
+      url: 'https://news.ycombinator.com/rss',
+      type: 'FORUM',
+      topic: 'TECHNOLOGY',
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it('rejects invalid url', () => {
+    const r = CreateFeedSchema.safeParse({
+      name: 'X',
+      url: 'not-a-url',
+      type: 'FORUM',
+      topic: 'TECHNOLOGY',
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it('rejects invalid feed type', () => {
+    const r = CreateFeedSchema.safeParse({
+      name: 'X',
+      url: 'https://x.com/rss',
+      type: 'PODCAST',
+      topic: 'TECHNOLOGY',
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it('rejects invalid topic slug format', () => {
+    const r = CreateFeedSchema.safeParse({
+      name: 'X',
+      url: 'https://x.com/rss',
+      type: 'BLOG',
+      topic: 'lowercase',
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it('rejects empty name', () => {
+    const r = CreateFeedSchema.safeParse({
+      name: '',
+      url: 'https://x.com/rss',
+      type: 'BLOG',
+      topic: 'NEWS',
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it('UpdateFeedSchema accepts partial payload', () => {
+    expect(UpdateFeedSchema.safeParse({ isActive: false }).success).toBe(true);
+    expect(UpdateFeedSchema.safeParse({ topic: 'MUSIC' }).success).toBe(true);
+    expect(UpdateFeedSchema.safeParse({}).success).toBe(true);
+  });
+
+  it('CreateSavedLink accepts notes optionally', () => {
+    expect(
+      CreateSavedLinkSchema.safeParse({
+        url: 'https://x.com',
+        title: 'My link',
+        topic: 'CULTURE',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('FeedTypeSchema enumerates FORUM and BLOG only', () => {
+    expect(FeedTypeSchema.safeParse('FORUM').success).toBe(true);
+    expect(FeedTypeSchema.safeParse('BLOG').success).toBe(true);
+    expect(FeedTypeSchema.safeParse('OTHER').success).toBe(false);
+  });
+
+  it('TopicSchema accepts uppercase slug format and rejects bad formats', () => {
+    for (const t of ['NEWS', 'GAMING', 'TRAVEL_2', 'A']) {
+      expect(TopicSchema.safeParse(t).success).toBe(true);
+    }
+    for (const t of ['lowercase', 'News', 'has space', 'has-dash', '']) {
+      expect(TopicSchema.safeParse(t).success).toBe(false);
+    }
+  });
+});

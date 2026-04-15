@@ -1,0 +1,60 @@
+export type FeedType = 'FORUM' | 'BLOG';
+
+export type Topic = string;
+
+export type FilterType = FeedType | 'ALL' | 'SAVED';
+export type FilterTopic = Topic | 'ALL';
+
+export interface TopicRecord {
+  slug: string;
+  label: string;
+  createdAt: string;
+}
+
+export interface Feed {
+  id: string;
+  name: string;
+  url: string;
+  type: FeedType;
+  topic: Topic;
+  isActive: boolean;
+  fetchErrorCount: number;
+  lastFetched: string | null;
+  createdAt: string;
+}
+
+export interface FeedItem {
+  id: string;
+  feedId: string;
+  guid: string;
+  title: string;
+  link: string;
+  summary: string | null;
+  author: string | null;
+  publishedAt: string;
+  feedName?: string;
+  feedType?: FeedType;
+  feedTopic?: Topic;
+}
+
+export interface SavedLink {
+  id: string;
+  url: string;
+  title: string;
+  topic: Topic;
+  notes: string | null;
+  savedAt: string;
+}
+
+export interface FilterState {
+  type: FilterType;
+  topic: FilterTopic;
+}
+
+export interface ApiSuccess<T> {
+  data: T;
+}
+
+export interface ApiError {
+  error: { message: string; code: string };
+}

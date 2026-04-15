@@ -1,0 +1,28 @@
+import type { FeedType } from './types';
+
+export const FEED_TYPES = ['FORUM', 'BLOG'] as const satisfies readonly FeedType[];
+
+export const DEFAULT_TOPICS: { slug: string; label: string }[] = [
+  { slug: 'NEWS', label: 'News' },
+  { slug: 'MUSIC', label: 'Music' },
+  { slug: 'LITERATURE', label: 'Literature' },
+  { slug: 'TECHNOLOGY', label: 'Tech' },
+  { slug: 'SCIENCE', label: 'Science' },
+  { slug: 'CULTURE', label: 'Culture' },
+  { slug: 'POLITICS', label: 'Politics' },
+  { slug: 'OTHER', label: 'Other' },
+];
+
+export const FEED_TYPE_LABELS: Record<FeedType, string> = {
+  FORUM: 'Forum',
+  BLOG: 'Blog',
+};
+
+export const PAGE_SIZE_DEFAULT = 30;
+export const PAGE_SIZE_MAX = 100;
+
+export const PRUNE_LIMIT_FORUM = 500;
+export const PRUNE_LIMIT_BLOG = 200;
+
+export const FETCH_ERROR_THRESHOLD = 5;
+export const FETCH_CONCURRENCY = 5;

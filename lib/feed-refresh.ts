@@ -1,0 +1,150 @@
+import pLimit from 'p-limit';
+import { prisma } from './prisma';
+import {
+  defaultFetcher,
+  normalizeAll,
+  type FeedFetcher,
+  type NormalizedItem,
+} from './rss-fetcher';
+import {
+  FETCH_CONCURRENCY,
+  FETCH_ERROR_THRESHOLD,
+  PRUNE_LIMIT_BLOG,
+  PRUNE_LIMIT_FORUM,
+} from './constants';
+import type { FeedType } from './types';
+
+export interface RefreshResult {
+  refreshed: number;
+  newItems: number;
+  failed: number;
+}
+
+export interface RefreshOptions {
+  fetcher?: FeedFetcher;
+  concurrency?: number;
+}
+
+async function upsertItems(
+  feedId: string,
+  items: NormalizedItem[],
+): Promise<number> {
+  if (items.length === 0) return 0;
+  const guids = items.map((i) => i.guid);
+  const existing = await prisma.feedItem.findMany({
+    where: { feedId, guid: { in: guids } },
+    select: { guid: true },
+  });
+  const existingSet = new Set(existing.map((e) => e.guid));
+  let inserted = 0;
+  for (const it of items) {
+    const isNew = !existingSet.has(it.guid);
+    await prisma.feedItem.upsert({
+      where: { feedId_guid: { feedId, guid: it.guid } },
+      create: {
+        feedId,
+        guid: it.guid,
+        title: it.title,
+        link: it.link,
+        summary: it.summary,
+        author: it.author,
+        publishedAt: it.publishedAt,
+      },
+      update: {
+        title: it.title,
+        link: it.link,
+        summary: it.summary,
+        author: it.author,
+        publishedAt: it.publishedAt,
+      },
+      select: { id: true },
+    });
+    if (isNew) inserted += 1;
+  }
+  return inserted;
+}
+
+async function pruneFeed(feedId: string, keep: number): Promise<void> {
+  const survivors = await prisma.feedItem.findMany({
+    where: { feedId },
+    orderBy: { publishedAt: 'desc' },
+    take: keep,
+    select: { id: true },
+  });
+  if (survivors.length === 0) return;
+  await prisma.feedItem.deleteMany({
+    where: {
+      feedId,
+      id: { notIn: survivors.map((s) => s.id) },
+    },
+  });
+}
+
+export async function refreshSingleFeed(
+  feedId: string,
+  options: RefreshOptions = {},
+): Promise<{ newItems: number; ok: boolean }> {
+  const fetcher = options.fetcher ?? defaultFetcher;
+  const feed = await prisma.feed.findUnique({ where: { id: feedId } });
+  if (!feed) return { newItems: 0, ok: false };
+
+  try {
+    const parsed = await fetcher(feed.url);
+    const items = normalizeAll(parsed.items);
+    const inserted = await upsertItems(feed.id, items);
+    await prisma.feed.update({
+      where: { id: feed.id },
+      data: { lastFetched: new Date(), fetchErrorCount: 0 },
+    });
+    const keep = feed.type === 'FORUM' ? PRUNE_LIMIT_FORUM : PRUNE_LIMIT_BLOG;
+    await pruneFeed(feed.id, keep);
+    return { newItems: inserted, ok: true };
+  } catch (err) {
+    const errorCount = feed.fetchErrorCount + 1;
+    await prisma.feed.update({
+      where: { id: feed.id },
+      data: {
+        fetchErrorCount: errorCount,
+        isActive: errorCount >= FETCH_ERROR_THRESHOLD ? false : feed.isActive,
+      },
+    });
+    console.error(`[feed-refresh] failed feed=${feed.id} url=${feed.url}:`, err);
+    return { newItems: 0, ok: false };
+  }
+}
+
+export async function refreshFeeds(
+  feedType: FeedType,
+  options: RefreshOptions = {},
+): Promise<RefreshResult> {
+  const limit = pLimit(options.concurrency ?? FETCH_CONCURRENCY);
+  const feeds = await prisma.feed.findMany({
+    where: { type: feedType, isActive: true },
+    select: { id: true },
+  });
+
+  const results = await Promise.all(
+    feeds.map((f) => limit(() => refreshSingleFeed(f.id, options))),
+  );
+
+  return results.reduce<RefreshResult>(
+    (acc, r) => ({
+      refreshed: acc.refreshed + (r.ok ? 1 : 0),
+      newItems: acc.newItems + r.newItems,
+      failed: acc.failed + (r.ok ? 0 : 1),
+    }),
+    { refreshed: 0, newItems: 0, failed: 0 },
+  );
+}
+
+export async function refreshAllFeeds(options: RefreshOptions = {}): Promise<RefreshResult> {
+  const [forums, blogs] = await Promise.all([
+    refreshFeeds('FORUM', options),
+    refreshFeeds('BLOG', options),
+  ]);
+  return {
+    refreshed: forums.refreshed + blogs.refreshed,
+    newItems: forums.newItems + blogs.newItems,
+    failed: forums.failed + blogs.failed,
+  };
+}
