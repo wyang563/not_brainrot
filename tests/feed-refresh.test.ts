@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { refreshSingleFeed, refreshFeeds } from '@/lib/feed-refresh';
 import type { ParsedFeed } from '@/lib/rss-fetcher';
 import { resetDb, createFeed } from './helpers';
-import { FETCH_ERROR_THRESHOLD, PRUNE_LIMIT_BLOG, PRUNE_LIMIT_FORUM } from '@/lib/constants';
+import { FETCH_ERROR_THRESHOLD, MAX_ITEMS_PER_FEED } from '@/lib/constants';
 
 function fakeFetcher(items: Array<{ guid?: string; title?: string; link?: string; isoDate?: string }>): () => Promise<ParsedFeed> {
   return async () => ({ title: 'fake', items });
@@ -64,9 +64,9 @@ describe('refreshSingleFeed', () => {
     expect(updated?.isActive).toBe(false);
   });
 
-  it('prunes forum feeds above PRUNE_LIMIT_FORUM', async () => {
+  it('prunes forum feeds above MAX_ITEMS_PER_FEED', async () => {
     const feed = await createFeed({ type: 'FORUM' });
-    const total = PRUNE_LIMIT_FORUM + 5;
+    const total = MAX_ITEMS_PER_FEED + 5;
     const items = Array.from({ length: total }, (_, i) => ({
       guid: `g${i}`,
       title: `T${i}`,
@@ -75,12 +75,12 @@ describe('refreshSingleFeed', () => {
     }));
     await refreshSingleFeed(feed.id, { fetcher: fakeFetcher(items) });
     const count = await prisma.feedItem.count({ where: { feedId: feed.id } });
-    expect(count).toBe(PRUNE_LIMIT_FORUM);
+    expect(count).toBe(MAX_ITEMS_PER_FEED);
   });
 
-  it('prunes blog feeds above PRUNE_LIMIT_BLOG', async () => {
+  it('prunes blog feeds above MAX_ITEMS_PER_FEED', async () => {
     const feed = await createFeed({ type: 'BLOG' });
-    const total = PRUNE_LIMIT_BLOG + 3;
+    const total = MAX_ITEMS_PER_FEED + 3;
     const items = Array.from({ length: total }, (_, i) => ({
       guid: `g${i}`,
       title: `T${i}`,
@@ -89,7 +89,7 @@ describe('refreshSingleFeed', () => {
     }));
     await refreshSingleFeed(feed.id, { fetcher: fakeFetcher(items) });
     const count = await prisma.feedItem.count({ where: { feedId: feed.id } });
-    expect(count).toBe(PRUNE_LIMIT_BLOG);
+    expect(count).toBe(MAX_ITEMS_PER_FEED);
   });
 
   it('returns ok:false when feed does not exist', async () => {

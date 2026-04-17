@@ -41,7 +41,7 @@ export const UpdateSavedLinkSchema = z.object({
 });
 
 export const FeedItemsQuerySchema = z.object({
-  type: z.union([FeedTypeSchema, z.literal('ALL'), z.literal('SAVED')]).optional(),
+  type: z.union([FeedTypeSchema, z.literal('SAVED')]).optional(),
   topic: z.union([TopicSchema, z.literal('ALL')]).optional(),
   cursor: z.string().datetime().optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
@@ -50,6 +50,10 @@ export const FeedItemsQuerySchema = z.object({
 
 export const RefreshBodySchema = z.object({
   feedId: z.string().optional(),
+});
+
+export const ArchiveQuerySchema = z.object({
+  url: z.string().url(),
 });
 
 export type CreateFeedInput = z.infer<typeof CreateFeedSchema>;

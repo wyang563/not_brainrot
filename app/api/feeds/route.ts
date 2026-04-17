@@ -13,7 +13,7 @@ export async function GET(req: Request) {
   const topicParam = url.searchParams.get('topic');
 
   const where: { type?: string; topic?: string } = {};
-  if (typeParam && typeParam !== 'ALL') {
+  if (typeParam) {
     const t = FeedTypeSchema.safeParse(typeParam);
     if (!t.success) return fail('Invalid type', 'VALIDATION_ERROR', 400);
     where.type = t.data;

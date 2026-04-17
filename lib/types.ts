@@ -2,7 +2,7 @@ export type FeedType = 'FORUM' | 'BLOG';
 
 export type Topic = string;
 
-export type FilterType = FeedType | 'ALL' | 'SAVED';
+export type FilterType = FeedType | 'SAVED';
 export type FilterTopic = Topic | 'ALL';
 export type SortOrder = 'new' | 'random';
 

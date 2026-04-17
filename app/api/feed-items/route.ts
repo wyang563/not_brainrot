@@ -50,7 +50,7 @@ export async function GET(req: Request) {
   }
 
   const feedWhere: { type?: string; topic?: string } = {};
-  if (typeParam && typeParam !== 'ALL') {
+  if (typeParam) {
     const t = FeedTypeSchema.safeParse(typeParam);
     if (!t.success) return fail('Invalid type', 'VALIDATION_ERROR', 400);
     feedWhere.type = t.data;
@@ -66,9 +66,16 @@ export async function GET(req: Request) {
     where.feed = feedWhere;
   }
 
-  const savedLinks = await prisma.savedLink.findMany({ select: { url: true } });
-  if (savedLinks.length > 0) {
-    where.link = { notIn: savedLinks.map((s) => s.url) };
+  const [savedLinks, hiddenLinks] = await Promise.all([
+    prisma.savedLink.findMany({ select: { url: true } }),
+    prisma.hiddenLink.findMany({ select: { url: true } }),
+  ]);
+  const excluded = [
+    ...savedLinks.map((s) => s.url),
+    ...hiddenLinks.map((h) => h.url),
+  ];
+  if (excluded.length > 0) {
+    where.link = { notIn: excluded };
   }
 
   // --- random mode ---

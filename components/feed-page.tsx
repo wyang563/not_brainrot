@@ -26,7 +26,7 @@ async function fetchPage({
   cursor?: string;
 }): Promise<{ items: FeedItem[]; nextCursor: string | null }> {
   const sp = new URLSearchParams();
-  if (type !== 'ALL' && type !== 'SAVED') sp.set('type', type);
+  if (type !== 'SAVED') sp.set('type', type);
   if (topic !== 'ALL') sp.set('topic', topic);
   sp.set('sort', sort);
   if (cursor) sp.set('cursor', cursor);

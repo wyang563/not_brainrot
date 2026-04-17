@@ -65,3 +65,9 @@ model SavedLink {
 
   @@index([topic])
 }
+
+model HiddenLink {
+  id       String   @id @default(cuid())
+  url      String   @unique
+  hiddenAt DateTime @default(now())
+}

@@ -9,8 +9,7 @@ import {
 import {
   FETCH_CONCURRENCY,
   FETCH_ERROR_THRESHOLD,
-  PRUNE_LIMIT_BLOG,
-  PRUNE_LIMIT_FORUM,
+  MAX_ITEMS_PER_FEED,
 } from './constants';
 import type { FeedType } from './types';
 
@@ -96,8 +95,7 @@ export async function refreshSingleFeed(
       where: { id: feed.id },
       data: { lastFetched: new Date(), fetchErrorCount: 0 },
     });
-    const keep = feed.type === 'FORUM' ? PRUNE_LIMIT_FORUM : PRUNE_LIMIT_BLOG;
-    await pruneFeed(feed.id, keep);
+    await pruneFeed(feed.id, MAX_ITEMS_PER_FEED);
     return { newItems: inserted, ok: true };
   } catch (err) {
     const errorCount = feed.fetchErrorCount + 1;

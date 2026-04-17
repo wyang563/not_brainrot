@@ -8,7 +8,6 @@ import type { FilterTopic, FilterType } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 const TYPE_OPTIONS: { value: FilterType; label: string }[] = [
-  { value: 'ALL', label: 'All' },
   { value: 'FORUM', label: 'Forums' },
   { value: 'BLOG', label: 'Blogs' },
   { value: 'SAVED', label: 'Saved' },
@@ -22,7 +21,7 @@ export function NavBar() {
 
   const currentType: FilterType = pathname === '/saved'
     ? 'SAVED'
-    : (params.get('type') ?? 'ALL') as FilterType;
+    : (params.get('type') ?? 'FORUM') as FilterType;
   const currentTopic = (params.get('topic') ?? 'ALL') as FilterTopic;
   const onFeedRoute = pathname === '/' || pathname === '/saved';
 
@@ -32,7 +31,7 @@ export function NavBar() {
       const topic = next.topic ?? currentTopic;
       const path = type === 'SAVED' ? '/saved' : '/';
       const sp = new URLSearchParams();
-      if (type !== 'ALL' && type !== 'SAVED') sp.set('type', type);
+      if (type !== 'SAVED') sp.set('type', type);
       if (topic !== 'ALL') sp.set('topic', topic);
       const query = sp.toString();
       router.push(query ? `${path}?${query}` : path);

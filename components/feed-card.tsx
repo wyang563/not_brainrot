@@ -17,6 +17,30 @@ async function saveItem(item: FeedItem): Promise<void> {
   }
 }
 
+async function hideItem(item: FeedItem): Promise<void> {
+  const res = await fetch('/api/hidden-links', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: item.link }),
+  });
+  if (!res.ok) {
+    const json = await res.json();
+    throw new Error((json as { error?: { message?: string } })?.error?.message ?? 'Failed to hide');
+  }
+}
+
+async function fetchArchiveUrl(item: FeedItem): Promise<string> {
+  const res = await fetch(`/api/archive?url=${encodeURIComponent(item.link)}`);
+  if (!res.ok) {
+    const json = await res.json();
+    throw new Error(
+      (json as { error?: { message?: string } })?.error?.message ?? 'Failed to find archive',
+    );
+  }
+  const json = (await res.json()) as { data: { archiveUrl: string; source: 'archive' | 'original' } };
+  return json.data.archiveUrl;
+}
+
 export function FeedCard({ item }: { item: FeedItem }) {
   const qc = useQueryClient();
 
@@ -25,6 +49,20 @@ export function FeedCard({ item }: { item: FeedItem }) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['feed-items'] });
       void qc.invalidateQueries({ queryKey: ['saved-links'] });
+    },
+  });
+
+  const hideMut = useMutation({
+    mutationFn: () => hideItem(item),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['feed-items'] });
+    },
+  });
+
+  const archiveMut = useMutation({
+    mutationFn: () => fetchArchiveUrl(item),
+    onSuccess: (archiveUrl) => {
+      window.open(archiveUrl, '_blank', 'noopener,noreferrer');
     },
   });
 
@@ -57,8 +95,8 @@ export function FeedCard({ item }: { item: FeedItem }) {
           {item.feedType && <TypeBadge type={item.feedType} />}
         </div>
       </a>
-      {item.feedTopic && (
-        <div className="mt-3 flex items-center gap-2">
+      <div className="mt-3 flex items-center gap-3">
+        {item.feedTopic && (
           <button
             type="button"
             onClick={() => saveMut.mutate()}
@@ -68,11 +106,37 @@ export function FeedCard({ item }: { item: FeedItem }) {
           >
             {saveMut.isPending ? 'Saving…' : saveMut.isSuccess ? 'Saved!' : 'Save'}
           </button>
-          {saveMut.isError && (
-            <span className="text-xs text-destructive">{saveMut.error?.message}</span>
-          )}
-        </div>
-      )}
+        )}
+        <button
+          type="button"
+          onClick={() => hideMut.mutate()}
+          disabled={hideMut.isPending || hideMut.isSuccess}
+          data-testid="hide-feed-item-btn"
+          className="text-xs text-muted-foreground hover:underline disabled:opacity-50"
+        >
+          {hideMut.isPending ? 'Hiding…' : hideMut.isSuccess ? 'Hidden' : 'Hide'}
+        </button>
+        {item.feedTopic === 'NEWS' && (
+          <button
+            type="button"
+            onClick={() => archiveMut.mutate()}
+            disabled={archiveMut.isPending}
+            data-testid="archive-feed-item-btn"
+            className="text-xs text-primary hover:underline disabled:opacity-50"
+          >
+            {archiveMut.isPending ? 'Finding…' : archiveMut.isSuccess ? 'Opened' : 'archive.is'}
+          </button>
+        )}
+        {saveMut.isError && (
+          <span className="text-xs text-destructive">{saveMut.error?.message}</span>
+        )}
+        {hideMut.isError && (
+          <span className="text-xs text-destructive">{hideMut.error?.message}</span>
+        )}
+        {archiveMut.isError && (
+          <span className="text-xs text-destructive">{archiveMut.error?.message}</span>
+        )}
+      </div>
     </div>
   );
 }
