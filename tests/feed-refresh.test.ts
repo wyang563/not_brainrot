@@ -108,6 +108,61 @@ describe('refreshSingleFeed', () => {
     const item = await prisma.feedItem.findFirst({ where: { feedId: feed.id, guid: 'g' } });
     expect(item?.title).toBe('new');
   });
+
+  it('stores and updates sourceRank based on feed order', async () => {
+    const feed = await createFeed();
+    await refreshSingleFeed(feed.id, {
+      fetcher: fakeFetcher([
+        { guid: 'a', title: 'A', link: 'https://x/a', isoDate: '2026-04-14T10:00:00Z' },
+        { guid: 'b', title: 'B', link: 'https://x/b', isoDate: '2026-04-14T09:00:00Z' },
+        { guid: 'c', title: 'C', link: 'https://x/c', isoDate: '2026-04-14T08:00:00Z' },
+      ]),
+    });
+
+    await refreshSingleFeed(feed.id, {
+      fetcher: fakeFetcher([
+        { guid: 'c', title: 'C', link: 'https://x/c', isoDate: '2026-04-14T08:00:00Z' },
+        { guid: 'a', title: 'A', link: 'https://x/a', isoDate: '2026-04-14T10:00:00Z' },
+        { guid: 'b', title: 'B', link: 'https://x/b', isoDate: '2026-04-14T09:00:00Z' },
+      ]),
+    });
+
+    const ranked = await prisma.feedItem.findMany({
+      where: { feedId: feed.id },
+      orderBy: { sourceRank: 'asc' },
+      select: { guid: true, sourceRank: true },
+    });
+    expect(ranked.map((x) => x.guid)).toEqual(['c', 'a', 'b']);
+    expect(ranked.map((x) => x.sourceRank)).toEqual([0, 1, 2]);
+  });
+
+  it('demotes items that are no longer returned by the feed', async () => {
+    const feed = await createFeed();
+    await refreshSingleFeed(feed.id, {
+      fetcher: fakeFetcher([
+        { guid: 'a', title: 'A', link: 'https://x/a', isoDate: '2026-04-14T10:00:00Z' },
+        { guid: 'b', title: 'B', link: 'https://x/b', isoDate: '2026-04-14T09:00:00Z' },
+      ]),
+    });
+
+    await refreshSingleFeed(feed.id, {
+      fetcher: fakeFetcher([
+        { guid: 'b', title: 'B', link: 'https://x/b', isoDate: '2026-04-14T09:00:00Z' },
+      ]),
+    });
+
+    const itemA = await prisma.feedItem.findFirst({
+      where: { feedId: feed.id, guid: 'a' },
+      select: { sourceRank: true },
+    });
+    const itemB = await prisma.feedItem.findFirst({
+      where: { feedId: feed.id, guid: 'b' },
+      select: { sourceRank: true },
+    });
+
+    expect(itemB?.sourceRank).toBe(0);
+    expect(itemA?.sourceRank).toBeGreaterThan(1000);
+  });
 });
 
 describe('refreshFeeds (by type)', () => {

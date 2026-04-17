@@ -45,7 +45,7 @@ export const FeedItemsQuerySchema = z.object({
   topic: z.union([TopicSchema, z.literal('ALL')]).optional(),
   cursor: z.string().datetime().optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
-  sort: z.enum(['new', 'random']).optional(),
+  sort: z.enum(['recommended', 'new', 'random']).optional(),
 });
 
 export const RefreshBodySchema = z.object({

@@ -9,7 +9,7 @@ A personal, single-user RSS feed aggregator optimized for iPhone. The app compil
 - Speed via server-side caching of RSS items in SQLite
 - Shareable filter state via URL params
 - Offline-capable via PWA manifest + service worker
-- Zero runtime cost for feed fetching (background node-cron jobs, not on-demand)
+- Manual, user-triggered refresh (`POST /api/feed-items/refresh`) instead of background scheduling
 
 ---
 
@@ -20,10 +20,10 @@ A personal, single-user RSS feed aggregator optimized for iPhone. The app compil
 | Framework | Next.js 14 (App Router) | Unified frontend + backend, RSC for fast initial load, Route Handlers for API |
 | Language | TypeScript (strict) | Type safety across data models, API contracts, and component props |
 | Styling | Tailwind CSS + shadcn/ui | Utility-first, mobile-responsive, shadcn gives accessible unstyled primitives |
-| Database | SQLite (via better-sqlite3) | Zero-config, file-based, no external service needed; ideal for single-user personal tool |
+| Database | SQLite (via Prisma + `@prisma/client`) | Zero-config, file-based, no external service needed; ideal for single-user personal tool |
 | ORM | Prisma 5 | Type-safe queries, schema-as-truth, excellent migration tooling |
 | RSS Parsing | rss-parser | Lightweight, handles RSS 2.0 and Atom, works in Node.js |
-| Background Jobs | node-cron | Runs inside the Next.js server process via instrumentation hook; no external scheduler |
+| Refresh Strategy | Manual refresh endpoint | Refresh runs on demand via `POST /api/feed-items/refresh` (all feeds or single feed) |
 | State Management | URL search params + TanStack Query | Filter state in URL (shareable); TanStack Query for server data with infinite scroll |
 | PWA | next-pwa | Service worker generation, manifest injection, offline caching for iPhone home screen |
 | Validation | Zod | Runtime validation on API inputs; schema reuse between client and server |
@@ -54,7 +54,7 @@ A personal, single-user RSS feed aggregator optimized for iPhone. The app compil
 │  │           │  /api/feeds         │                   │   │
 │  │           │  /api/feed-items    │                   │   │
 │  │           │  /api/saved-links   │                   │   │
-│  │           │  /api/cron/refresh  │                   │   │
+│  │           │  /api/feed-items/refresh                │   │
 │  │           └──────────┬──────────┘                   │   │
 │  └──────────────────────│─────────────────────────────┘   │
 └─────────────────────────│─────────────────────────────────┘
@@ -78,10 +78,9 @@ A personal, single-user RSS feed aggregator optimized for iPhone. The app compil
               └───────────┬────────────┘
                           │  fetched by
               ┌───────────▼────────────┐
-              │  node-cron (in-process)│
-              │  instrumentation.ts    │
-              │  Forums: every 15 min  │
-              │  Blogs:  every 60 min  │
+              │ Manual refresh trigger │
+              │ /api/feed-items/refresh│
+              │ (UI button or API call)│
               └────────────────────────┘
 ```
 
@@ -274,10 +273,10 @@ All routes live under `app/api/`. Consistent response envelope:
 
 | Method | Path | Body / Query | Returns |
 |---|---|---|---|
-| GET | `/api/feed-items` | `?type=&topic=&cursor=&limit=30` | `{ items: FeedItem[], nextCursor: string \| null }` |
+| GET | `/api/feed-items` | `?type=&topic=&sort=&cursor=&limit=100` | `{ items: FeedItem[], nextCursor: string \| null }` |
 | POST | `/api/feed-items/refresh` | `{ feedId?: string }` | `{ refreshed: number, newItems: number }` |
 
-`GET /api/feed-items`: joins `FeedItem` with `Feed` to apply type/topic filters. Cursor-based pagination on `publishedAt DESC`. Items come from DB only — never fetches RSS live.
+`GET /api/feed-items`: joins `FeedItem` with `Feed` to apply type/topic filters. `sort=recommended` (default) performs in-memory reranking with soft topic balance; `sort=new` uses cursor pagination on `publishedAt DESC`; `sort=random` shuffles a recent window. Items come from DB only — never fetches RSS live.
 
 ### Saved Links
 
@@ -288,11 +287,11 @@ All routes live under `app/api/`. Consistent response envelope:
 | PATCH | `/api/saved-links/[id]` | partial `CreateSavedLinkSchema` | `SavedLink` |
 | DELETE | `/api/saved-links/[id]` | — | `{ id: string }` |
 
-### Cron (internal)
+### Refresh (manual)
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/cron/refresh` | Called by node-cron; `?feedType=FORUM\|BLOG`. Validates `Authorization: Bearer <CRON_SECRET>` header. |
+| POST | `/api/feed-items/refresh` | Refreshes all active feeds, or one feed when `feedId` is provided. |
 
 ---
 
@@ -300,16 +299,16 @@ All routes live under `app/api/`. Consistent response envelope:
 
 ### Fetch Flow
 
-```
-node-cron (instrumentation.ts)
-        │
-        ▼ every 15 min (FORUM) or 60 min (BLOG)
-/api/cron/refresh?feedType=FORUM
+``` 
+POST /api/feed-items/refresh
         │
         ▼
-Query DB for all active feeds of that type
+If body has `feedId`:
+  refresh only that feed
+Else:
+  refresh all active FORUM + BLOG feeds
         │
-        ├─── For each feed (parallel, max 5 concurrent via p-limit):
+        ├─── For each feed (parallel, max 4 concurrent via p-limit):
         │         │
         │         ▼
         │    rss-parser.parseURL(feed.url)   [10s timeout]
@@ -329,8 +328,7 @@ Query DB for all active feeds of that type
         │
         ▼
 Prune old items:
-  - Forums: keep newest 500 items per feed
-  - Blogs:  keep newest 200 items per feed
+  - Keep newest 15 items per feed (`MAX_ITEMS_PER_FEED`)
 ```
 
 ### rss-parser Config (`lib/rss-fetcher.ts`)
@@ -354,19 +352,9 @@ export const parser = new Parser({
 });
 ```
 
-### Cron Initialization (`instrumentation.ts`)
+### Refresh Trigger
 
-```typescript
-export async function register() {
-  if (process.env.NEXT_RUNTIME === 'nodejs') {
-    const cron = await import('node-cron');
-    const { refreshFeeds } = await import('./lib/feed-refresh');
-
-    cron.schedule('*/15 * * * *', () => refreshFeeds('FORUM'));
-    cron.schedule('0 * * * *',    () => refreshFeeds('BLOG'));
-  }
-}
-```
+Manual refresh is performed by calling `POST /api/feed-items/refresh` from the UI ("Refresh feeds") or directly via API.
 
 ---
 
@@ -423,7 +411,7 @@ URL params
   → NavBar (active pill highlight)
   → page.tsx RSC (reads searchParams, passes to FeedPage as props)
   → FeedPage calls useInfiniteQuery(['feed-items', { type, topic }])
-  → GET /api/feed-items?type=FORUM&topic=NEWS&limit=30
+  → GET /api/feed-items?type=FORUM&topic=NEWS&limit=100
   → FeedList renders FeedCards
 ```
 
@@ -471,7 +459,7 @@ URL params
 
 ### Infinite Scroll
 
-`IntersectionObserver` on a sentinel `<div>` at bottom of list. When sentinel enters viewport, TanStack Query's `fetchNextPage()` is called. Cursor-based on `publishedAt DESC` — stable under concurrent cron inserts.
+`IntersectionObserver` on a sentinel `<div>` at bottom of list. When sentinel enters viewport, TanStack Query's `fetchNextPage()` is called. Cursor-based on `publishedAt DESC` — stable while refresh writes occur.
 
 ### PWA for iPhone Home Screen
 
@@ -535,8 +523,6 @@ not_brainrot/
 │       ├── saved-links/
 │       │   ├── route.ts              # GET, POST /api/saved-links
 │       │   └── [id]/route.ts         # PATCH, DELETE /api/saved-links/[id]
-│       └── cron/
-│           └── refresh/route.ts      # GET /api/cron/refresh
 │
 ├── components/
 │   ├── nav-bar.tsx
@@ -562,7 +548,7 @@ not_brainrot/
 ├── lib/
 │   ├── prisma.ts                     # Prisma client singleton
 │   ├── rss-fetcher.ts                # rss-parser instance + fetchFeed()
-│   ├── feed-refresh.ts               # Core refresh logic (cron + manual refresh)
+│   ├── feed-refresh.ts               # Core refresh logic (manual refresh endpoint)
 │   ├── types.ts                      # Shared TypeScript interfaces
 │   ├── validations.ts                # Zod schemas + enum constants
 │   ├── utils.ts                      # cn(), formatRelativeTime(), truncate()
@@ -584,7 +570,6 @@ not_brainrot/
 │       ├── icon-192.png
 │       └── icon-512.png
 │
-├── instrumentation.ts                # node-cron scheduler init
 ├── next.config.js                    # next-pwa config
 ├── tailwind.config.ts
 ├── tsconfig.json
@@ -608,9 +593,7 @@ cd not_brainrot
 
 # 2. Install dependencies
 pnpm add prisma @prisma/client rss-parser zod \
-  @tanstack/react-query next-pwa p-limit node-cron
-
-pnpm add -D @types/node-cron
+  @tanstack/react-query next-pwa p-limit
 
 # 3. Install and initialize shadcn/ui
 pnpm dlx shadcn-ui@latest init
@@ -652,24 +635,24 @@ pnpm build
 pnpm start
 ```
 
-node-cron starts automatically when `instrumentation.ts` registers on server boot — no separate process or external scheduler required.
+Feed refresh runs only when the user (or caller) triggers `POST /api/feed-items/refresh`.
 
 ---
 
 ## Key Implementation Notes
 
 **Why cursor-based pagination instead of offset?**
-Feed items are sorted by `publishedAt DESC`. As cron inserts new items, offset pagination would skip or duplicate items across page loads. Cursor on `publishedAt` is stable.
+`sort=new` uses `publishedAt DESC` cursor pagination. During refresh writes, offset pagination can skip or duplicate items across page loads; cursoring remains stable.
 
 **Why cache in DB instead of fetching RSS live?**
 External RSS feeds have 200ms–3s latency each and rate-limit aggressively. Fetching 10+ feeds per page load would be slow and risk IP bans. DB reads are sub-50ms.
 
 **GUID deduplication fallback chain:**
 `item.guid` → `item.link` → `SHA256(item.title + item.pubDate)`
-The `[feedId, guid]` unique constraint makes all upserts idempotent across cron cycles.
+The `[feedId, guid]` unique constraint makes all upserts idempotent across refresh cycles.
 
 **SQLite concurrency:**
-SQLite allows only one writer at a time. The cron job is the only writer during refresh cycles; API route writes (add feed, save link) are infrequent and short. WAL mode (`PRAGMA journal_mode=WAL`) should be enabled for better read/write concurrency.
+SQLite allows only one writer at a time. Refresh writes and API writes (add feed, save link, hide link) are infrequent and short. WAL mode (`PRAGMA journal_mode=WAL`) should be enabled for better read/write concurrency.
 
 **Why no auth?**
 Single-user personal tool. Adding auth (e.g., NextAuth.js) would add significant complexity for no security benefit — RSS feeds are public data. If this ever becomes multi-user, add a `userId` FK to `Feed` and `SavedLink`.

@@ -44,6 +44,7 @@ model FeedItem {
   summary     String?
   author      String?
   publishedAt DateTime
+  sourceRank  Int?
   fetchedAt   DateTime @default(now())
 
   feed        Feed     @relation(fields: [feedId], references: [id], onDelete: Cascade)
@@ -52,6 +53,7 @@ model FeedItem {
   @@index([feedId])
   @@index([publishedAt])
   @@index([feedId, publishedAt])
+  @@index([feedId, sourceRank])
 }
 
 model SavedLink {

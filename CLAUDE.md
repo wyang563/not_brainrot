@@ -38,7 +38,7 @@ A personal RSS aggregator. Users register feeds of type `FORUM` or `BLOG` under 
 5. Fetch failures increment `Feed.fetchErrorCount`; at `FETCH_ERROR_THRESHOLD` (5) the feed is deactivated (`isActive = false`).
 
 ### Feed item query (`app/api/feed-items/route.ts`)
-- Two sort modes: `new` (cursor pagination on `publishedAt`) and `random` (random offset window).
+- Three sort modes: `recommended` (default lightweight re-ranker with soft topic balance), `new` (cursor pagination on `publishedAt`), and `random` (shuffled recent window).
 - `SavedLink.url` and `HiddenLink.url` are excluded at the Prisma layer via `link: { notIn: [...] }`. Keep exclusion in the DB query — don't filter in-memory.
 
 ### Validation (`lib/validations.ts`, `lib/api.ts`)

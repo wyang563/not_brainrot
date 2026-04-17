@@ -17,6 +17,7 @@ describe('rss-fetcher normalization', () => {
     expect(out.summary).toBe('A summary');
     expect(out.author).toBe('alice');
     expect(out.publishedAt.toISOString()).toBe('2026-04-14T00:00:00.000Z');
+    expect(out.sourceRank).toBeNull();
   });
 
   it('falls back to "(untitled)" for missing title', () => {
@@ -57,5 +58,6 @@ describe('rss-fetcher normalization', () => {
     ];
     const result = normalizeAll(items);
     expect(result.map((r) => r.guid)).toEqual(['a', 'b']);
+    expect(result.map((r) => r.sourceRank)).toEqual([0, 1]);
   });
 });

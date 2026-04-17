@@ -26,6 +26,7 @@ export interface NormalizedItem {
   summary: string | null;
   author: string | null;
   publishedAt: Date;
+  sourceRank: number | null;
 }
 
 export const parser = new Parser({
@@ -65,7 +66,11 @@ export const defaultFetcher: FeedFetcher = async (url) => {
   return { title: result.title, items: result.items as RawRssItem[] };
 };
 
-export function normalizeItem(item: RawRssItem, now: Date = new Date()): NormalizedItem {
+export function normalizeItem(
+  item: RawRssItem,
+  now: Date = new Date(),
+  sourceRank: number | null = null,
+): NormalizedItem {
   const guid = computeGuid(item);
   const title = (item.title ?? '').trim() || '(untitled)';
   const link = (item.link ?? '').trim();
@@ -76,9 +81,17 @@ export function normalizeItem(item: RawRssItem, now: Date = new Date()): Normali
   const dateStr = item.isoDate ?? item.pubDate;
   const parsed = dateStr ? new Date(dateStr) : null;
   const publishedAt = parsed && !Number.isNaN(parsed.getTime()) ? parsed : now;
-  return { guid, title, link, summary, author, publishedAt };
+  return {
+    guid,
+    title,
+    link,
+    summary,
+    author,
+    publishedAt,
+    sourceRank,
+  };
 }
 
 export function normalizeAll(items: RawRssItem[], now: Date = new Date()): NormalizedItem[] {
-  return items.map((it) => normalizeItem(it, now));
+  return items.map((it, index) => normalizeItem(it, now, index));
 }

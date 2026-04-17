@@ -4,6 +4,7 @@ import {
   UpdateFeedSchema,
   CreateSavedLinkSchema,
   FeedTypeSchema,
+  FeedItemsQuerySchema,
   TopicSchema,
 } from '@/lib/validations';
 
@@ -87,5 +88,12 @@ describe('validations', () => {
     for (const t of ['lowercase', 'News', 'has space', 'has-dash', '']) {
       expect(TopicSchema.safeParse(t).success).toBe(false);
     }
+  });
+
+  it('FeedItemsQuerySchema accepts recommended/new/random sort values', () => {
+    for (const sort of ['recommended', 'new', 'random']) {
+      expect(FeedItemsQuerySchema.safeParse({ sort }).success).toBe(true);
+    }
+    expect(FeedItemsQuerySchema.safeParse({ sort: 'oldest' }).success).toBe(false);
   });
 });

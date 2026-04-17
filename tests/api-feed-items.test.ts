@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { prisma } from '@/lib/prisma';
 import { resetDb, createFeed, seedItems } from './helpers';
 import { GET } from '@/app/api/feed-items/route';
 
@@ -7,16 +8,46 @@ beforeEach(async () => {
 });
 
 describe('GET /api/feed-items', () => {
-  it('returns items sorted by publishedAt desc', async () => {
+  it('returns items sorted by publishedAt desc in sort=new mode', async () => {
     const feed = await createFeed({ type: 'FORUM', topic: 'TECHNOLOGY' });
     await seedItems(feed.id, 5);
-    const res = await GET(new Request('http://t/api/feed-items'));
+    const res = await GET(new Request('http://t/api/feed-items?sort=new'));
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body.data.items).toHaveLength(5);
     const dates = body.data.items.map((i: { publishedAt: string }) => i.publishedAt);
     const sorted = [...dates].sort().reverse();
     expect(dates).toEqual(sorted);
+  });
+
+  it('prioritizes popularity rank over recency in recommended mode', async () => {
+    const feed = await createFeed({ type: 'FORUM', topic: 'TECHNOLOGY' });
+    await prisma.feedItem.createMany({
+      data: [
+        {
+          feedId: feed.id,
+          guid: 'popular-older',
+          title: 'Popular but older',
+          link: 'https://example.com/popular-older',
+          publishedAt: new Date('2026-04-14T10:00:00Z'),
+          sourceRank: 0,
+        },
+        {
+          feedId: feed.id,
+          guid: 'fresh-lower-rank',
+          title: 'Fresh but lower rank',
+          link: 'https://example.com/fresh-lower-rank',
+          publishedAt: new Date('2026-04-17T11:00:00Z'),
+          sourceRank: 10,
+        },
+      ],
+    });
+
+    const res = await GET(new Request('http://t/api/feed-items?sort=recommended'));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.data.items[0].guid).toBe('popular-older');
+    expect(body.data.items[1].guid).toBe('fresh-lower-rank');
   });
 
   it('joins feed name/type/topic onto items', async () => {
@@ -64,13 +95,13 @@ describe('GET /api/feed-items', () => {
   it('paginates with cursor', async () => {
     const feed = await createFeed();
     await seedItems(feed.id, 50);
-    const res1 = await GET(new Request('http://t/api/feed-items?limit=20'));
+    const res1 = await GET(new Request('http://t/api/feed-items?sort=new&limit=20'));
     const body1 = await res1.json();
     expect(body1.data.items).toHaveLength(20);
     expect(body1.data.nextCursor).toBeTruthy();
 
     const res2 = await GET(
-      new Request(`http://t/api/feed-items?limit=20&cursor=${encodeURIComponent(body1.data.nextCursor)}`),
+      new Request(`http://t/api/feed-items?sort=new&limit=20&cursor=${encodeURIComponent(body1.data.nextCursor)}`),
     );
     const body2 = await res2.json();
     expect(body2.data.items).toHaveLength(20);
@@ -82,7 +113,7 @@ describe('GET /api/feed-items', () => {
   it('returns nextCursor=null when exhausted', async () => {
     const feed = await createFeed();
     await seedItems(feed.id, 3);
-    const res = await GET(new Request('http://t/api/feed-items?limit=10'));
+    const res = await GET(new Request('http://t/api/feed-items?sort=new&limit=10'));
     const body = await res.json();
     expect(body.data.items).toHaveLength(3);
     expect(body.data.nextCursor).toBeNull();
@@ -91,7 +122,7 @@ describe('GET /api/feed-items', () => {
   it('caps limit at PAGE_SIZE_MAX (100)', async () => {
     const feed = await createFeed();
     await seedItems(feed.id, 150);
-    const res = await GET(new Request('http://t/api/feed-items?limit=999'));
+    const res = await GET(new Request('http://t/api/feed-items?sort=new&limit=999'));
     const body = await res.json();
     expect(body.data.items.length).toBeLessThanOrEqual(100);
   });
@@ -105,7 +136,12 @@ describe('GET /api/feed-items', () => {
   });
 
   it('returns 400 on invalid cursor', async () => {
-    const res = await GET(new Request('http://t/api/feed-items?cursor=not-a-date'));
+    const res = await GET(new Request('http://t/api/feed-items?sort=new&cursor=not-a-date'));
+    expect(res.status).toBe(400);
+  });
+
+  it('returns 400 on invalid sort', async () => {
+    const res = await GET(new Request('http://t/api/feed-items?sort=oldest'));
     expect(res.status).toBe(400);
   });
 

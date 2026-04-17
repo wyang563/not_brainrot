@@ -13,6 +13,8 @@ import {
 } from './constants';
 import type { FeedType } from './types';
 
+const STALE_SOURCE_RANK = 10_000;
+
 export interface RefreshResult {
   refreshed: number;
   newItems: number;
@@ -48,6 +50,7 @@ async function upsertItems(
         summary: it.summary,
         author: it.author,
         publishedAt: it.publishedAt,
+        sourceRank: it.sourceRank,
       },
       update: {
         title: it.title,
@@ -55,18 +58,29 @@ async function upsertItems(
         summary: it.summary,
         author: it.author,
         publishedAt: it.publishedAt,
+        sourceRank: it.sourceRank,
       },
       select: { id: true },
     });
     if (isNew) inserted += 1;
   }
+  await prisma.feedItem.updateMany({
+    where: {
+      feedId,
+      guid: { notIn: guids },
+    },
+    data: { sourceRank: STALE_SOURCE_RANK },
+  });
   return inserted;
 }
 
 async function pruneFeed(feedId: string, keep: number): Promise<void> {
   const survivors = await prisma.feedItem.findMany({
     where: { feedId },
-    orderBy: { publishedAt: 'desc' },
+    orderBy: [
+      { sourceRank: 'asc' },
+      { publishedAt: 'desc' },
+    ],
     take: keep,
     select: { id: true },
   });

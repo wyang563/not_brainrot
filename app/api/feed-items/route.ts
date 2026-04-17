@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { fail, ok } from '@/lib/api';
 import { FeedTypeSchema, TopicSchema } from '@/lib/validations';
 import { PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX, RELEVANT_FETCH_SIZE } from '@/lib/constants';
+import { recommendItems } from '@/lib/recommendation';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,8 +16,27 @@ type RawItem = {
   summary: string | null;
   author: string | null;
   publishedAt: Date;
+  sourceRank: number | null;
   feed: { name: string; type: string; topic: string };
 };
+
+type SortMode = 'recommended' | 'random' | 'new';
+
+function mapItem(it: RawItem) {
+  return {
+    id: it.id,
+    feedId: it.feedId,
+    guid: it.guid,
+    title: it.title,
+    link: it.link,
+    summary: it.summary,
+    author: it.author,
+    publishedAt: it.publishedAt.toISOString(),
+    feedName: it.feed.name,
+    feedType: it.feed.type,
+    feedTopic: it.feed.topic,
+  };
+}
 
 function randomSort(items: RawItem[]): RawItem[] {
   const result = [...items];
@@ -33,7 +53,10 @@ export async function GET(req: Request) {
   const topicParam = url.searchParams.get('topic');
   const cursorParam = url.searchParams.get('cursor');
   const limitParam = url.searchParams.get('limit');
-  const sortParam = url.searchParams.get('sort') ?? 'random';
+  const sortParam = (url.searchParams.get('sort') ?? 'recommended') as SortMode;
+  if (!['recommended', 'random', 'new'].includes(sortParam)) {
+    return fail('Invalid sort', 'VALIDATION_ERROR', 400);
+  }
 
   let limit = PAGE_SIZE_DEFAULT;
   if (limitParam) {
@@ -67,7 +90,7 @@ export async function GET(req: Request) {
   }
 
   const [savedLinks, hiddenLinks] = await Promise.all([
-    prisma.savedLink.findMany({ select: { url: true } }),
+    prisma.savedLink.findMany({ select: { url: true, topic: true } }),
     prisma.hiddenLink.findMany({ select: { url: true } }),
   ]);
   const excluded = [
@@ -76,6 +99,34 @@ export async function GET(req: Request) {
   ];
   if (excluded.length > 0) {
     where.link = { notIn: excluded };
+  }
+
+  // --- recommended mode ---
+  if (sortParam === 'recommended') {
+    const items = await prisma.feedItem.findMany({
+      where,
+      orderBy: [
+        { sourceRank: 'asc' },
+        { publishedAt: 'desc' },
+      ],
+      take: RELEVANT_FETCH_SIZE,
+      include: { feed: { select: { name: true, type: true, topic: true } } },
+    });
+
+    const savedTopicCounts = savedLinks.reduce<Record<string, number>>((acc, link) => {
+      acc[link.topic] = (acc[link.topic] ?? 0) + 1;
+      return acc;
+    }, {});
+
+    const ranked = recommendItems(items, {
+      topicCounts: savedTopicCounts,
+      applyTopicBalance: topicParam === null || topicParam === 'ALL',
+    }).slice(0, limit);
+
+    return ok({
+      items: ranked.map(mapItem),
+      nextCursor: null,
+    });
   }
 
   // --- random mode ---
@@ -90,19 +141,7 @@ export async function GET(req: Request) {
     const sorted = randomSort(items);
 
     return ok({
-      items: sorted.map((it) => ({
-        id: it.id,
-        feedId: it.feedId,
-        guid: it.guid,
-        title: it.title,
-        link: it.link,
-        summary: it.summary,
-        author: it.author,
-        publishedAt: it.publishedAt.toISOString(),
-        feedName: it.feed.name,
-        feedType: it.feed.type,
-        feedTopic: it.feed.topic,
-      })),
+      items: sorted.slice(0, limit).map(mapItem),
       nextCursor: null,
     });
   }
@@ -130,19 +169,7 @@ export async function GET(req: Request) {
   const nextCursor = hasMore ? slice[slice.length - 1].publishedAt.toISOString() : null;
 
   return ok({
-    items: slice.map((it) => ({
-      id: it.id,
-      feedId: it.feedId,
-      guid: it.guid,
-      title: it.title,
-      link: it.link,
-      summary: it.summary,
-      author: it.author,
-      publishedAt: it.publishedAt.toISOString(),
-      feedName: it.feed.name,
-      feedType: it.feed.type,
-      feedTopic: it.feed.topic,
-    })),
+    items: slice.map(mapItem),
     nextCursor,
   });
 }

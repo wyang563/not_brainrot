@@ -18,7 +18,7 @@ export const FEED_TYPE_LABELS: Record<FeedType, string> = {
   BLOG: 'Blog',
 };
 
-export const PAGE_SIZE_DEFAULT = 30;
+export const PAGE_SIZE_DEFAULT = 100;
 export const PAGE_SIZE_MAX = 100;
 export const RELEVANT_FETCH_SIZE = 200;
 

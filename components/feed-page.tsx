@@ -50,7 +50,12 @@ async function refreshAll(): Promise<RefreshResponse['data']> {
 export function FeedPage({ type, topic }: { type: FilterType; topic: FilterTopic }) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<string | null>(null);
-  const [sort, setSort] = useState<SortOrder>('random');
+  const [sort, setSort] = useState<SortOrder>('recommended');
+  const sortLabels: Record<SortOrder, string> = {
+    recommended: 'Hot',
+    new: 'New',
+    random: 'Random',
+  };
 
   const { data, fetchNextPage, hasNextPage, isFetching, isLoading, isError } =
     useInfiniteQuery({
@@ -107,19 +112,19 @@ export function FeedPage({ type, topic }: { type: FilterType; topic: FilterTopic
         </button>
         {type !== 'SAVED' && (
           <div className="flex rounded-full border border-border overflow-hidden text-sm">
-            {(['random', 'new'] as const).map((s) => (
+            {(['recommended', 'new', 'random'] as const).map((s) => (
               <button
                 key={s}
                 type="button"
                 onClick={() => setSort(s)}
                 data-testid={`sort-${s}`}
-                className={`h-9 px-4 capitalize transition ${
+                className={`h-9 px-4 transition ${
                   sort === s
                     ? 'bg-primary text-primary-foreground'
                     : 'bg-transparent hover:bg-accent'
                 }`}
               >
-                {s}
+                {sortLabels[s]}
               </button>
             ))}
           </div>

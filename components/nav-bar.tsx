@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 
 const TYPE_OPTIONS: { value: FilterType; label: string }[] = [
   { value: 'FORUM', label: 'Forums' },
-  { value: 'BLOG', label: 'Blogs' },
+  { value: 'BLOG', label: 'Blogs/Videos' },
   { value: 'SAVED', label: 'Saved' },
 ];
 
