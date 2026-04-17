@@ -1,4 +1,4 @@
-export type EmbedKind = 'youtube' | null;
+export type EmbedKind = 'youtube' | 'reddit' | null;
 
 const YOUTUBE_HOSTS = new Set([
   'youtube.com',
@@ -6,6 +6,16 @@ const YOUTUBE_HOSTS = new Set([
   'm.youtube.com',
   'music.youtube.com',
   'youtu.be',
+]);
+
+const REDDIT_HOSTS = new Set([
+  'reddit.com',
+  'www.reddit.com',
+  'old.reddit.com',
+  'new.reddit.com',
+  'np.reddit.com',
+  'm.reddit.com',
+  'i.reddit.com',
 ]);
 
 function parseUrl(link: string): URL | null {
@@ -19,7 +29,9 @@ function parseUrl(link: string): URL | null {
 export function detectEmbedKind(link: string): EmbedKind {
   const url = parseUrl(link);
   if (!url) return null;
-  if (YOUTUBE_HOSTS.has(url.hostname.toLowerCase())) return 'youtube';
+  const host = url.hostname.toLowerCase();
+  if (YOUTUBE_HOSTS.has(host)) return 'youtube';
+  if (REDDIT_HOSTS.has(host)) return 'reddit';
   return null;
 }
 
@@ -46,4 +58,33 @@ export function extractYouTubeId(link: string): string | null {
   }
 
   return null;
+}
+
+const REDDIT_POST_ID = /^[a-z0-9]{5,12}$/;
+const REDDIT_SUBREDDIT = /^[A-Za-z0-9_]{2,21}$/;
+
+export interface RedditPost {
+  subreddit: string;
+  postId: string;
+  slug: string;
+}
+
+export function extractRedditPost(link: string): RedditPost | null {
+  const url = parseUrl(link);
+  if (!url) return null;
+  if (!REDDIT_HOSTS.has(url.hostname.toLowerCase())) return null;
+
+  const segments = url.pathname.split('/').filter(Boolean);
+  if (segments.length < 4) return null;
+  if (segments[0] !== 'r') return null;
+  if (segments[2] !== 'comments') return null;
+
+  const subreddit = segments[1];
+  const postId = segments[3];
+  const slug = segments[4] ?? '';
+
+  if (!REDDIT_SUBREDDIT.test(subreddit)) return null;
+  if (!REDDIT_POST_ID.test(postId)) return null;
+
+  return { subreddit, postId, slug };
 }

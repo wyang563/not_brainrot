@@ -4,8 +4,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { FeedItem } from '@/lib/types';
 import { TopicBadge, TypeBadge } from './topic-badge';
 import { YouTubeEmbedBlock } from './youtube-embed-block';
+import { RedditEmbedBlock } from './reddit-embed-block';
 import { formatRelativeTime } from '@/lib/utils';
-import { detectEmbedKind, extractYouTubeId } from '@/lib/embed';
+import { detectEmbedKind, extractYouTubeId, extractRedditPost } from '@/lib/embed';
 
 async function saveItem(item: FeedItem): Promise<void> {
   const res = await fetch('/api/saved-links', {
@@ -45,7 +46,9 @@ async function fetchArchiveUrl(item: FeedItem): Promise<string> {
 
 export function FeedCard({ item }: { item: FeedItem }) {
   const qc = useQueryClient();
-  const youTubeId = detectEmbedKind(item.link) === 'youtube' ? extractYouTubeId(item.link) : null;
+  const kind = detectEmbedKind(item.link);
+  const youTubeId = kind === 'youtube' ? extractYouTubeId(item.link) : null;
+  const redditPost = kind === 'reddit' ? extractRedditPost(item.link) : null;
 
   const saveMut = useMutation({
     mutationFn: () => saveItem(item),
@@ -95,6 +98,14 @@ export function FeedCard({ item }: { item: FeedItem }) {
         )}
       </a>
       {youTubeId && <YouTubeEmbedBlock id={youTubeId} title={item.title} />}
+      {redditPost && (
+        <RedditEmbedBlock
+          subreddit={redditPost.subreddit}
+          postId={redditPost.postId}
+          slug={redditPost.slug}
+          title={item.title}
+        />
+      )}
       <div className="mt-2 flex items-center gap-2">
         {item.feedTopic && <TopicBadge topic={item.feedTopic} />}
         {item.feedType && <TypeBadge type={item.feedType} />}
