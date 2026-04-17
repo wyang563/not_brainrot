@@ -3,7 +3,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { FeedItem } from '@/lib/types';
 import { TopicBadge, TypeBadge } from './topic-badge';
+import { YouTubeEmbedBlock } from './youtube-embed-block';
 import { formatRelativeTime } from '@/lib/utils';
+import { detectEmbedKind, extractYouTubeId } from '@/lib/embed';
 
 async function saveItem(item: FeedItem): Promise<void> {
   const res = await fetch('/api/saved-links', {
@@ -43,6 +45,7 @@ async function fetchArchiveUrl(item: FeedItem): Promise<string> {
 
 export function FeedCard({ item }: { item: FeedItem }) {
   const qc = useQueryClient();
+  const youTubeId = detectEmbedKind(item.link) === 'youtube' ? extractYouTubeId(item.link) : null;
 
   const saveMut = useMutation({
     mutationFn: () => saveItem(item),
@@ -90,11 +93,12 @@ export function FeedCard({ item }: { item: FeedItem }) {
             {item.summary.split(/\s+/).length > 20 ? '…' : ''}
           </p>
         )}
-        <div className="mt-2 flex items-center gap-2">
-          {item.feedTopic && <TopicBadge topic={item.feedTopic} />}
-          {item.feedType && <TypeBadge type={item.feedType} />}
-        </div>
       </a>
+      {youTubeId && <YouTubeEmbedBlock id={youTubeId} title={item.title} />}
+      <div className="mt-2 flex items-center gap-2">
+        {item.feedTopic && <TopicBadge topic={item.feedTopic} />}
+        {item.feedType && <TypeBadge type={item.feedType} />}
+      </div>
       <div className="mt-3 flex items-center gap-3">
         {item.feedTopic && (
           <button
