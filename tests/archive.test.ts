@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { cleanUrl, findArchiveSnapshot, resolveArchiveUrl } from '@/lib/archive';
+import {
+  cleanUrl,
+  findArchiveSnapshot,
+  isArchiveBlockedPage,
+  resolveArchiveUrl,
+} from '@/lib/archive';
 
 describe('cleanUrl', () => {
   it('strips query string', () => {
@@ -95,8 +100,13 @@ describe('resolveArchiveUrl', () => {
   it('returns archive URL when snapshot is found', async () => {
     const res = await resolveArchiveUrl('https://news.example.com/story?utm=x', {
       fetcher: async (url) => {
-        expect(url).toBe('https://archive.is/https://news.example.com/story');
-        return '<a href="https://archive.is/aB3xY">snap</a>';
+        if (url === 'https://archive.is/https://news.example.com/story') {
+          return '<a href="https://archive.is/aB3xY">snap</a>';
+        }
+        if (url === 'https://archive.is/aB3xY') {
+          return '<article>Real archived content goes here.</article>';
+        }
+        throw new Error(`unexpected url: ${url}`);
       },
     });
     expect(res).toEqual({
@@ -133,5 +143,123 @@ describe('resolveArchiveUrl', () => {
       fetcher: async () => '<p>no snapshots</p>',
     });
     expect(res.archiveUrl).toBe(original);
+  });
+
+  it('falls back to archive.ph when archive.is has no snapshot', async () => {
+    const res = await resolveArchiveUrl('https://news.example.com/story', {
+      fetcher: async (url) => {
+        if (url.startsWith('https://archive.is/')) return '<p>no snapshots</p>';
+        if (url.startsWith('https://archive.ph/')) {
+          return '<a href="https://archive.ph/q7k2m">snap</a>';
+        }
+        throw new Error(`unexpected host: ${url}`);
+      },
+    });
+    expect(res).toEqual({
+      archiveUrl: 'https://archive.ph/q7k2m',
+      source: 'archive',
+    });
+  });
+
+  it('falls back to archive.ph when archive.is throws', async () => {
+    const res = await resolveArchiveUrl('https://news.example.com/story', {
+      fetcher: async (url) => {
+        if (url.startsWith('https://archive.is/')) throw new Error('network down');
+        if (url.startsWith('https://archive.ph/')) {
+          return '<a href="https://archive.ph/q7k2m">snap</a>';
+        }
+        throw new Error(`unexpected host: ${url}`);
+      },
+    });
+    expect(res).toEqual({
+      archiveUrl: 'https://archive.ph/q7k2m',
+      source: 'archive',
+    });
+  });
+
+  it('falls back to archive.ph when archive.is snapshot is a blocked page', async () => {
+    const res = await resolveArchiveUrl('https://news.example.com/story', {
+      fetcher: async (url) => {
+        if (url === 'https://archive.is/https://news.example.com/story') {
+          return '<a href="https://archive.is/aB3xY">snap</a>';
+        }
+        if (url === 'https://archive.is/aB3xY') {
+          return '<html><body>Please enable JavaScript and disable your ad blocker.</body></html>';
+        }
+        if (url === 'https://archive.ph/https://news.example.com/story') {
+          return '<a href="https://archive.ph/q7k2m">snap</a>';
+        }
+        if (url === 'https://archive.ph/q7k2m') {
+          return '<article>Real archived content goes here.</article>';
+        }
+        throw new Error(`unexpected url: ${url}`);
+      },
+    });
+    expect(res).toEqual({
+      archiveUrl: 'https://archive.ph/q7k2m',
+      source: 'archive',
+    });
+  });
+
+  it('falls back to original URL when both archive snapshots are blocked pages', async () => {
+    const blocked = '<html><body>Please enable JS and disable any ad blocker.</body></html>';
+    const res = await resolveArchiveUrl('https://news.example.com/story', {
+      fetcher: async (url) => {
+        if (url.endsWith('/https://news.example.com/story')) {
+          if (url.startsWith('https://archive.is/')) {
+            return '<a href="https://archive.is/aB3xY">snap</a>';
+          }
+          return '<a href="https://archive.ph/q7k2m">snap</a>';
+        }
+        return blocked;
+      },
+    });
+    expect(res).toEqual({
+      archiveUrl: 'https://news.example.com/story',
+      source: 'original',
+    });
+  });
+});
+
+describe('isArchiveBlockedPage', () => {
+  it('detects the JS + ad-blocker placeholder page', () => {
+    expect(
+      isArchiveBlockedPage(
+        '<html><body>Please enable JavaScript and disable your ad blocker.</body></html>',
+      ),
+    ).toBe(true);
+  });
+
+  it('detects the short "enable JS" variant', () => {
+    expect(
+      isArchiveBlockedPage('Please enable JS and disable any ad blocker.'),
+    ).toBe(true);
+  });
+
+  it('is case insensitive', () => {
+    expect(
+      isArchiveBlockedPage('PLEASE ENABLE JAVASCRIPT. DISABLE ANY ADBLOCKER.'),
+    ).toBe(true);
+  });
+
+  it('returns false when only the JS prompt is present', () => {
+    expect(isArchiveBlockedPage('Please enable JavaScript to continue.')).toBe(
+      false,
+    );
+  });
+
+  it('returns false when only the ad blocker prompt is present', () => {
+    expect(isArchiveBlockedPage('Please disable your ad blocker.')).toBe(false);
+  });
+
+  it('returns false for long archived content even if it mentions the markers', () => {
+    const long = `<article>${'real article body. '.repeat(500)} enable javascript ad blocker</article>`;
+    expect(isArchiveBlockedPage(long)).toBe(false);
+  });
+
+  it('returns false for normal archived content', () => {
+    expect(isArchiveBlockedPage('<article>Breaking news story</article>')).toBe(
+      false,
+    );
   });
 });

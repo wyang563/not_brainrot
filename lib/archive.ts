@@ -60,6 +60,18 @@ export function findArchiveSnapshot(html: string): string | null {
   return null;
 }
 
+const BLOCKED_PAGE_MAX_LENGTH = 5000;
+
+export function isArchiveBlockedPage(html: string): boolean {
+  if (html.length > BLOCKED_PAGE_MAX_LENGTH) return false;
+  const lower = html.toLowerCase();
+  const hasJsPrompt =
+    lower.includes('enable javascript') || lower.includes('enable js');
+  const hasAdBlockerPrompt =
+    lower.includes('ad blocker') || lower.includes('adblocker');
+  return hasJsPrompt && hasAdBlockerPrompt;
+}
+
 export type ArchiveFetcher = (url: string) => Promise<string>;
 
 export const defaultArchiveFetcher: ArchiveFetcher = async (url) => {
@@ -83,18 +95,25 @@ export type ResolvedArchive = {
   source: 'archive' | 'original';
 };
 
+const ARCHIVE_HOSTS = ['archive.is', 'archive.ph'] as const;
+
 export async function resolveArchiveUrl(
   originalUrl: string,
   opts: { fetcher?: ArchiveFetcher } = {},
 ): Promise<ResolvedArchive> {
   const fetcher = opts.fetcher ?? defaultArchiveFetcher;
   const cleaned = cleanUrl(originalUrl);
-  try {
-    const html = await fetcher(`https://archive.is/${cleaned}`);
-    const found = findArchiveSnapshot(html);
-    if (found) return { archiveUrl: found, source: 'archive' };
-  } catch {
-    // fall through to original
+  for (const host of ARCHIVE_HOSTS) {
+    try {
+      const html = await fetcher(`https://${host}/${cleaned}`);
+      const found = findArchiveSnapshot(html);
+      if (!found) continue;
+      const snapshotHtml = await fetcher(found);
+      if (isArchiveBlockedPage(snapshotHtml)) continue;
+      return { archiveUrl: found, source: 'archive' };
+    } catch {
+      // try next host
+    }
   }
   return { archiveUrl: originalUrl, source: 'original' };
 }

@@ -1,11 +1,34 @@
+# Dependencies
 node_modules/
+
+# Build artifacts
 .next/
-.env
-.env.local
+out/
+*.tsbuildinfo
+
+# Environment files and local secrets
+.env*
+!.env.example
+
+# Logs
 *.log
-.DS_Store
-prisma/dev.db
-prisma/dev.db-journal
-prisma/test.db
-prisma/test.db-journal
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local databases and runtime data
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+data/
+
+# Coverage
 coverage/
+
+# OS/editor artifacts
+.DS_Store
+.vscode/
+.idea/

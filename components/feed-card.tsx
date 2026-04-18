@@ -139,7 +139,19 @@ export function FeedCard({ item }: { item: FeedItem }) {
             data-testid="archive-feed-item-btn"
             className="text-xs text-primary hover:underline disabled:opacity-50"
           >
-            {archiveMut.isPending ? 'Finding…' : archiveMut.isSuccess ? 'Opened' : 'archive.is'}
+            {archiveMut.isPending ? 'Finding…' : archiveMut.isSuccess ? 'Opened' : 'archive.*'}
+          </button>
+        )}
+        {item.feedTopic === 'NEWS' && (
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard.writeText(item.link);
+              window.open('https://pressreleased.alwaysdata.net/', '_blank', 'noopener,noreferrer');
+            }}
+            className="text-xs text-primary hover:underline"
+          >
+            press released
           </button>
         )}
         {saveMut.isError && (
