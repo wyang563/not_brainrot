@@ -1,7 +1,38 @@
 import { z } from 'zod';
-import { FEED_TYPES } from './constants';
+import { FEED_TYPES, LOCAL_FEED_PREFIX } from './constants';
+import { hasLocalFeedProvider, parseLocalFeedUrl } from './local-feeds/registry';
 
 export const FeedTypeSchema = z.enum(FEED_TYPES);
+export const FeedUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .superRefine((value, ctx) => {
+    if (value.startsWith(LOCAL_FEED_PREFIX)) {
+      const providerId = parseLocalFeedUrl(value);
+      if (!providerId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Local feed URL must use local/<provider_id>',
+        });
+        return;
+      }
+      if (!hasLocalFeedProvider(providerId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Unknown local feed provider',
+        });
+      }
+      return;
+    }
+
+    if (!z.string().url().safeParse(value).success) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Invalid feed URL',
+      });
+    }
+  });
 export const TopicSchema = z
   .string()
   .min(1)
@@ -16,7 +47,7 @@ export const CreateTopicSchema = z.object({
 
 export const CreateFeedSchema = z.object({
   name: z.string().min(1).max(100),
-  url: z.string().url(),
+  url: FeedUrlSchema,
   type: FeedTypeSchema,
   topic: TopicSchema,
 });

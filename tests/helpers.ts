@@ -12,6 +12,7 @@ export async function resetDb() {
 export async function createFeed(overrides: Partial<{
   name: string;
   url: string;
+  sourceKind: string;
   type: string;
   topic: string;
   isActive: boolean;
@@ -20,6 +21,7 @@ export async function createFeed(overrides: Partial<{
     data: {
       name: overrides.name ?? 'Test Feed',
       url: overrides.url ?? `https://example.com/${Math.random()}.xml`,
+      sourceKind: overrides.sourceKind ?? 'RSS',
       type: overrides.type ?? 'FORUM',
       topic: overrides.topic ?? 'TECHNOLOGY',
       isActive: overrides.isActive ?? true,

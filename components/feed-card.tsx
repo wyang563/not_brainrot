@@ -7,6 +7,7 @@ import { YouTubeEmbedBlock } from './youtube-embed-block';
 import { RedditEmbedBlock } from './reddit-embed-block';
 import { formatRelativeTime } from '@/lib/utils';
 import { detectEmbedKind, extractYouTubeId, extractRedditPost } from '@/lib/embed';
+import { cleanUrl } from '@/lib/archive';
 
 async function saveItem(item: FeedItem): Promise<void> {
   const res = await fetch('/api/saved-links', {
@@ -32,17 +33,6 @@ async function hideItem(item: FeedItem): Promise<void> {
   }
 }
 
-async function fetchArchiveUrl(item: FeedItem): Promise<string> {
-  const res = await fetch(`/api/archive?url=${encodeURIComponent(item.link)}`);
-  if (!res.ok) {
-    const json = await res.json();
-    throw new Error(
-      (json as { error?: { message?: string } })?.error?.message ?? 'Failed to find archive',
-    );
-  }
-  const json = (await res.json()) as { data: { archiveUrl: string; source: 'archive' | 'original' } };
-  return json.data.archiveUrl;
-}
 
 export function FeedCard({ item }: { item: FeedItem }) {
   const qc = useQueryClient();
@@ -62,13 +52,6 @@ export function FeedCard({ item }: { item: FeedItem }) {
     mutationFn: () => hideItem(item),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['feed-items'] });
-    },
-  });
-
-  const archiveMut = useMutation({
-    mutationFn: () => fetchArchiveUrl(item),
-    onSuccess: (archiveUrl) => {
-      window.open(archiveUrl, '_blank', 'noopener,noreferrer');
     },
   });
 
@@ -131,37 +114,29 @@ export function FeedCard({ item }: { item: FeedItem }) {
         >
           {hideMut.isPending ? 'Hiding…' : hideMut.isSuccess ? 'Hidden' : 'Hide'}
         </button>
-        {item.feedTopic === 'NEWS' && (
-          <button
-            type="button"
-            onClick={() => archiveMut.mutate()}
-            disabled={archiveMut.isPending}
-            data-testid="archive-feed-item-btn"
-            className="text-xs text-primary hover:underline disabled:opacity-50"
-          >
-            {archiveMut.isPending ? 'Finding…' : archiveMut.isSuccess ? 'Opened' : 'archive.*'}
-          </button>
-        )}
-        {item.feedTopic === 'NEWS' && (
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard.writeText(item.link);
-              window.open('https://pressreleased.alwaysdata.net/', '_blank', 'noopener,noreferrer');
-            }}
-            className="text-xs text-primary hover:underline"
-          >
-            press released
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => window.open(`https://archive.is/${encodeURIComponent(cleanUrl(item.link))}`, '_blank', 'noopener,noreferrer')}
+          data-testid="archive-feed-item-btn"
+          className="text-xs text-primary hover:underline"
+        >
+          archive.*
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            navigator.clipboard.writeText(item.link);
+            window.open('https://pressreleased.alwaysdata.net/', '_blank', 'noopener,noreferrer');
+          }}
+          className="text-xs text-primary hover:underline"
+        >
+          press released
+        </button>
         {saveMut.isError && (
           <span className="text-xs text-destructive">{saveMut.error?.message}</span>
         )}
         {hideMut.isError && (
           <span className="text-xs text-destructive">{hideMut.error?.message}</span>
-        )}
-        {archiveMut.isError && (
-          <span className="text-xs text-destructive">{archiveMut.error?.message}</span>
         )}
       </div>
     </div>

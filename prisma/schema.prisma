@@ -20,6 +20,7 @@ model Feed {
   id              String     @id @default(cuid())
   name            String
   url             String     @unique
+  sourceKind      String     @default("RSS")
   type            String
   topic           String
   isActive        Boolean    @default(true)
@@ -31,6 +32,7 @@ model Feed {
   items           FeedItem[]
 
   @@index([type])
+  @@index([sourceKind])
   @@index([topic])
   @@index([type, topic])
 }

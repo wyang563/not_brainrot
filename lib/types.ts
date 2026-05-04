@@ -1,5 +1,7 @@
 export type FeedType = 'FORUM' | 'BLOG';
 
+export type FeedSourceKind = 'RSS' | 'LOCAL';
+
 export type Topic = string;
 
 export type FilterType = FeedType | 'SAVED';
@@ -16,6 +18,7 @@ export interface Feed {
   id: string;
   name: string;
   url: string;
+  sourceKind: FeedSourceKind;
   type: FeedType;
   topic: Topic;
   isActive: boolean;

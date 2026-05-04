@@ -1,6 +1,10 @@
-import type { FeedType } from './types';
+import type { FeedSourceKind, FeedType } from './types';
 
 export const FEED_TYPES = ['FORUM', 'BLOG'] as const satisfies readonly FeedType[];
+
+export const FEED_SOURCE_KINDS = ['RSS', 'LOCAL'] as const satisfies readonly FeedSourceKind[];
+
+export const LOCAL_FEED_PREFIX = 'local/';
 
 export const DEFAULT_TOPICS: { slug: string; label: string }[] = [
   { slug: 'NEWS', label: 'News' },
@@ -25,4 +29,4 @@ export const RELEVANT_FETCH_SIZE = 200;
 export const MAX_ITEMS_PER_FEED = 15;
 
 export const FETCH_ERROR_THRESHOLD = 5;
-export const FETCH_CONCURRENCY = 4;
+export const FETCH_CONCURRENCY = 6;

@@ -11,7 +11,13 @@ import {
   FETCH_ERROR_THRESHOLD,
   MAX_ITEMS_PER_FEED,
 } from './constants';
-import type { FeedType } from './types';
+import { normalizeLocalFeedItems } from './local-feeds/normalize';
+import {
+  getLocalFeedProvider,
+  parseLocalFeedUrl,
+  type LocalFeedProviderRegistry,
+} from './local-feeds/registry';
+import type { FeedSourceKind, FeedType } from './types';
 
 const STALE_SOURCE_RANK = 10_000;
 
@@ -23,6 +29,7 @@ export interface RefreshResult {
 
 export interface RefreshOptions {
   fetcher?: FeedFetcher;
+  localProviders?: LocalFeedProviderRegistry;
   concurrency?: number;
 }
 
@@ -93,17 +100,60 @@ async function pruneFeed(feedId: string, keep: number): Promise<void> {
   });
 }
 
+function resolveFeedSourceKind(sourceKind: string): FeedSourceKind {
+  if (sourceKind === 'RSS' || sourceKind === 'LOCAL') return sourceKind;
+  throw new Error(`Unsupported feed source kind: ${sourceKind}`);
+}
+
+async function fetchNormalizedItems(
+  feed: {
+    id: string;
+    name: string;
+    url: string;
+    sourceKind: string;
+    type: string;
+    topic: string;
+  },
+  options: RefreshOptions,
+): Promise<NormalizedItem[]> {
+  const sourceKind = resolveFeedSourceKind(feed.sourceKind);
+  const now = new Date();
+
+  if (sourceKind === 'LOCAL') {
+    const providerId = parseLocalFeedUrl(feed.url);
+    if (!providerId) throw new Error(`Invalid local feed URL: ${feed.url}`);
+
+    const provider = getLocalFeedProvider(providerId, options.localProviders);
+    if (!provider) throw new Error(`Unknown local feed provider: ${providerId}`);
+
+    const items = await provider({
+      feed: {
+        id: feed.id,
+        name: feed.name,
+        url: feed.url,
+        sourceKind,
+        type: feed.type,
+        topic: feed.topic,
+      },
+      now,
+    });
+    return normalizeLocalFeedItems(items, now);
+  }
+
+  const fetcher = options.fetcher ?? defaultFetcher;
+  const parsed = await fetcher(feed.url);
+  return normalizeAll(parsed.items, now);
+}
+
 export async function refreshSingleFeed(
   feedId: string,
   options: RefreshOptions = {},
 ): Promise<{ newItems: number; ok: boolean }> {
-  const fetcher = options.fetcher ?? defaultFetcher;
   const feed = await prisma.feed.findUnique({ where: { id: feedId } });
   if (!feed) return { newItems: 0, ok: false };
 
   try {
-    const parsed = await fetcher(feed.url);
-    const items = normalizeAll(parsed.items);
+    const items = await fetchNormalizedItems(feed, options);
     const inserted = await upsertItems(feed.id, items);
     await prisma.feed.update({
       where: { id: feed.id },

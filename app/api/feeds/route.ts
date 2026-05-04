@@ -2,10 +2,11 @@ import { prisma } from '@/lib/prisma';
 import { fail, ok, parseJson } from '@/lib/api';
 import { CreateFeedSchema, FeedTypeSchema, TopicSchema } from '@/lib/validations';
 import { refreshSingleFeed } from '@/lib/feed-refresh';
-import { defaultFetcher } from '@/lib/rss-fetcher';
+import { inferFeedSourceKind } from '@/lib/local-feeds/registry';
 import { topicExists } from '@/lib/topics';
 
 export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -42,11 +43,16 @@ export async function POST(req: Request) {
     return fail('Unknown topic', 'VALIDATION_ERROR', 400);
   }
 
-  const feed = await prisma.feed.create({ data: parsed.data });
+  const feed = await prisma.feed.create({
+    data: {
+      ...parsed.data,
+      sourceKind: inferFeedSourceKind(parsed.data.url),
+    },
+  });
 
   // Trigger immediate first fetch (best-effort, non-blocking on errors)
   try {
-    await refreshSingleFeed(feed.id, { fetcher: defaultFetcher });
+    await refreshSingleFeed(feed.id);
   } catch (err) {
     console.error('[POST /api/feeds] initial fetch failed', err);
   }

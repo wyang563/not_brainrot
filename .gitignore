@@ -23,7 +23,7 @@ pnpm-debug.log*
 *.sqlite
 *.sqlite3
 *.sqlite-journal
-data/
+!data/rym_data.db
 
 # Coverage
 coverage/

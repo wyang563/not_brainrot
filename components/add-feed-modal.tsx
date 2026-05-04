@@ -77,9 +77,9 @@ export function AddFeedModal({
           className="h-10 px-3 rounded-md bg-background border border-border text-sm"
         />
         <input
-          type="url"
+          type="text"
           required
-          placeholder="https://example.com/rss.xml"
+          placeholder="https://example.com/rss.xml or local/rym_music_recs"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           className="h-10 px-3 rounded-md bg-background border border-border text-sm"

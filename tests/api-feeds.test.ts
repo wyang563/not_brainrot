@@ -78,7 +78,27 @@ describe('POST /api/feeds', () => {
     const body = await res.json();
     expect(res.status).toBe(201);
     expect(body.data.name).toBe('HN');
+    expect(body.data.sourceKind).toBe('RSS');
     expect(await prisma.feed.count()).toBe(1);
+  });
+
+  it('creates a local feed and infers sourceKind', async () => {
+    const POST = await importPost();
+    const res = await POST(
+      new Request('http://t/api/feeds', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'RYM Recs',
+          url: 'local/rym_music_recs',
+          type: 'BLOG',
+          topic: 'MUSIC',
+        }),
+      }),
+    );
+    const body = await res.json();
+    expect(res.status).toBe(201);
+    expect(body.data.url).toBe('local/rym_music_recs');
+    expect(body.data.sourceKind).toBe('LOCAL');
   });
 
   it('rejects duplicate url with 409', async () => {

@@ -29,6 +29,38 @@ describe('validations', () => {
     expect(r.success).toBe(false);
   });
 
+  it('accepts registered local feed urls', () => {
+    const r = CreateFeedSchema.safeParse({
+      name: 'RYM Recs',
+      url: 'local/rym_music_recs',
+      type: 'BLOG',
+      topic: 'MUSIC',
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it('rejects unknown local feed providers', () => {
+    const r = CreateFeedSchema.safeParse({
+      name: 'Unknown',
+      url: 'local/unknown_recs',
+      type: 'BLOG',
+      topic: 'MUSIC',
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it('rejects malformed local feed urls', () => {
+    for (const url of ['local/', 'local/../x', 'local/BadCase']) {
+      const r = CreateFeedSchema.safeParse({
+        name: 'Bad local feed',
+        url,
+        type: 'BLOG',
+        topic: 'MUSIC',
+      });
+      expect(r.success).toBe(false);
+    }
+  });
+
   it('rejects invalid feed type', () => {
     const r = CreateFeedSchema.safeParse({
       name: 'X',
