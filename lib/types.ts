@@ -20,7 +20,7 @@ export interface Feed {
   url: string;
   sourceKind: FeedSourceKind;
   type: FeedType;
-  topic: Topic;
+  topics: Topic[];
   isActive: boolean;
   fetchErrorCount: number;
   lastFetched: string | null;
@@ -39,7 +39,7 @@ export interface FeedItem {
   feedName?: string;
   feedUrl?: string;
   feedType?: FeedType;
-  feedTopic?: Topic;
+  feedTopics?: Topic[];
 }
 
 export interface SavedLink {

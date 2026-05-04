@@ -119,7 +119,6 @@ async function fetchNormalizedItems(
     url: string;
     sourceKind: string;
     type: string;
-    topic: string;
   },
   options: RefreshOptions,
 ): Promise<NormalizedItem[]> {
@@ -140,7 +139,6 @@ async function fetchNormalizedItems(
         url: feed.url,
         sourceKind,
         type: feed.type,
-        topic: feed.topic,
       },
       now,
     });

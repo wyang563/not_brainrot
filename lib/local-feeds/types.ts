@@ -6,7 +6,6 @@ export interface LocalFeedRecord {
   url: string;
   sourceKind: FeedSourceKind;
   type: string;
-  topic: string;
 }
 
 export interface LocalFeedContext {

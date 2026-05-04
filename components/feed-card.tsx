@@ -15,7 +15,7 @@ async function saveItem(item: FeedItem): Promise<void> {
   const res = await fetch('/api/saved-links', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url: item.link, title: item.title, topic: item.feedTopic }),
+    body: JSON.stringify({ url: item.link, title: item.title, topic: item.feedTopics?.[0] }),
   });
   if (!res.ok) {
     const json = await res.json();
@@ -140,11 +140,11 @@ export function FeedCard({ item }: { item: FeedItem }) {
           </div>
         </a>
         <div className="mt-2 flex items-center gap-2">
-          {item.feedTopic && <TopicBadge topic={item.feedTopic} />}
+          {item.feedTopics?.[0] && <TopicBadge topic={item.feedTopics[0]} />}
           {item.feedType && <TypeBadge type={item.feedType} />}
         </div>
         <div className="mt-3 flex items-center gap-3">
-          {item.feedTopic && (
+          {item.feedTopics?.[0] && (
             <button
               type="button"
               onClick={() => saveMut.mutate()}
@@ -224,11 +224,11 @@ export function FeedCard({ item }: { item: FeedItem }) {
         />
       )}
       <div className="mt-2 flex items-center gap-2">
-        {item.feedTopic && <TopicBadge topic={item.feedTopic} />}
+        {item.feedTopics?.[0] && <TopicBadge topic={item.feedTopics[0]} />}
         {item.feedType && <TypeBadge type={item.feedType} />}
       </div>
       <div className="mt-3 flex items-center gap-3">
-        {item.feedTopic && (
+        {item.feedTopics?.[0] && (
           <button
             type="button"
             onClick={() => saveMut.mutate()}

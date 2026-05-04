@@ -2,10 +2,11 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import type { Feed, FeedType, Topic } from '@/lib/types';
+import type { Feed, FeedType } from '@/lib/types';
 import { TopicBadge, TypeBadge } from './topic-badge';
 import { EmptyState } from './empty-state';
 import { AddFeedModal } from './add-feed-modal';
+import { EditFeedModal } from './edit-feed-modal';
 import { TopicsManager } from './topics-manager';
 
 interface FeedsResp { data: Feed[] }
@@ -17,11 +18,22 @@ async function fetchFeeds(): Promise<Feed[]> {
   return json.data;
 }
 
-async function createFeed(input: { name: string; url: string; type: FeedType; topic: Topic }): Promise<Feed> {
+async function createFeed(input: { name: string; url: string; type: FeedType; topics: string[] }): Promise<Feed> {
   const res = await fetch('/api/feeds', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
+  });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json?.error?.message ?? 'Failed');
+  return json.data as Feed;
+}
+
+async function updateFeedTopics(input: { id: string; topics: string[] }): Promise<Feed> {
+  const res = await fetch(`/api/feeds/${input.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ topics: input.topics }),
   });
   const json = await res.json();
   if (!res.ok) throw new Error(json?.error?.message ?? 'Failed');
@@ -44,7 +56,8 @@ async function refreshFeed(id: string): Promise<void> {
 
 export function FeedManagerPage() {
   const qc = useQueryClient();
-  const [modalOpen, setModalOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [editingFeed, setEditingFeed] = useState<Feed | null>(null);
 
   const { data: feeds = [], isLoading } = useQuery({
     queryKey: ['feeds'],
@@ -54,6 +67,13 @@ export function FeedManagerPage() {
   const createMut = useMutation({
     mutationFn: createFeed,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['feeds'] }),
+  });
+  const editMut = useMutation({
+    mutationFn: updateFeedTopics,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['feeds'] });
+      qc.invalidateQueries({ queryKey: ['feed-items'] });
+    },
   });
   const deleteMut = useMutation({
     mutationFn: deleteFeed,
@@ -66,7 +86,7 @@ export function FeedManagerPage() {
       <TopicsManager />
       <button
         type="button"
-        onClick={() => setModalOpen(true)}
+        onClick={() => setAddOpen(true)}
         data-testid="add-feed-btn"
         className="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm self-start"
       >
@@ -83,9 +103,11 @@ export function FeedManagerPage() {
             data-testid="feed-row"
             className="rounded-lg border border-border bg-card p-3 flex flex-col gap-2"
           >
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <TypeBadge type={feed.type} />
-              <TopicBadge topic={feed.topic} />
+              {feed.topics.map((t) => (
+                <TopicBadge key={t} topic={t} />
+              ))}
               {!feed.isActive && (
                 <span className="text-[10px] uppercase text-destructive">paused</span>
               )}
@@ -102,6 +124,14 @@ export function FeedManagerPage() {
               </button>
               <button
                 type="button"
+                onClick={() => setEditingFeed(feed)}
+                data-testid="feed-edit-btn"
+                className="text-xs px-2 h-7 rounded border border-border"
+              >
+                Edit
+              </button>
+              <button
+                type="button"
                 onClick={() => deleteMut.mutate(feed.id)}
                 data-testid="feed-delete-btn"
                 className="text-xs px-2 h-7 rounded border border-border text-destructive"
@@ -113,10 +143,18 @@ export function FeedManagerPage() {
         ))
       )}
       <AddFeedModal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
         onSubmit={async (data) => {
           await createMut.mutateAsync(data);
+        }}
+      />
+      <EditFeedModal
+        open={editingFeed !== null}
+        feed={editingFeed}
+        onClose={() => setEditingFeed(null)}
+        onSubmit={async (data) => {
+          await editMut.mutateAsync(data);
         }}
       />
     </div>

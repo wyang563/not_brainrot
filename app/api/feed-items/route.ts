@@ -17,10 +17,29 @@ type RawItem = {
   author: string | null;
   publishedAt: Date;
   sourceRank: number | null;
-  feed: { name: string; url: string; type: string; topic: string };
+  feed: { name: string; url: string; type: string; topics: { topicSlug: string }[] };
 };
 
 type SortMode = 'recommended' | 'random' | 'new';
+
+const FEED_INCLUDE = {
+  feed: {
+    select: {
+      name: true,
+      url: true,
+      type: true,
+      topics: { select: { topicSlug: true } },
+    },
+  },
+} as const;
+
+function feedTopicsOf(it: RawItem): string[] {
+  return it.feed.topics.map((t) => t.topicSlug);
+}
+
+function withPrimaryTopic<T extends { feed: { topics: { topicSlug: string }[] } }>(it: T) {
+  return { ...it, feed: { ...it.feed, topic: it.feed.topics[0]?.topicSlug ?? '' } };
+}
 
 function mapItem(it: RawItem) {
   return {
@@ -35,7 +54,7 @@ function mapItem(it: RawItem) {
     feedName: it.feed.name,
     feedUrl: it.feed.url,
     feedType: it.feed.type,
-    feedTopic: it.feed.topic,
+    feedTopics: feedTopicsOf(it),
   };
 }
 
@@ -73,7 +92,7 @@ export async function GET(req: Request) {
     return ok({ items: [], nextCursor: null });
   }
 
-  const feedWhere: { type?: string; topic?: string } = {};
+  const feedWhere: Prisma.FeedWhereInput = {};
   if (typeParam) {
     const t = FeedTypeSchema.safeParse(typeParam);
     if (!t.success) return fail('Invalid type', 'VALIDATION_ERROR', 400);
@@ -82,7 +101,7 @@ export async function GET(req: Request) {
   if (topicParam && topicParam !== 'ALL') {
     const t = TopicSchema.safeParse(topicParam);
     if (!t.success) return fail('Invalid topic', 'VALIDATION_ERROR', 400);
-    feedWhere.topic = t.data;
+    feedWhere.topics = { some: { topicSlug: t.data } };
   }
 
   const where: Prisma.FeedItemWhereInput = {};
@@ -111,7 +130,7 @@ export async function GET(req: Request) {
         { publishedAt: 'desc' },
       ],
       take: RELEVANT_FETCH_SIZE,
-      include: { feed: { select: { name: true, url: true, type: true, topic: true } } },
+      include: FEED_INCLUDE,
     });
 
     const savedTopicCounts = savedLinks.reduce<Record<string, number>>((acc, link) => {
@@ -119,7 +138,7 @@ export async function GET(req: Request) {
       return acc;
     }, {});
 
-    const ranked = recommendItems(items, {
+    const ranked = recommendItems(items.map(withPrimaryTopic), {
       topicCounts: savedTopicCounts,
       applyTopicBalance: topicParam === null || topicParam === 'ALL',
     }).slice(0, limit);
@@ -136,7 +155,7 @@ export async function GET(req: Request) {
       where,
       orderBy: { publishedAt: 'desc' },
       take: RELEVANT_FETCH_SIZE,
-      include: { feed: { select: { name: true, url: true, type: true, topic: true } } },
+      include: FEED_INCLUDE,
     });
 
     const sorted = randomSort(items);
@@ -160,9 +179,7 @@ export async function GET(req: Request) {
     where,
     orderBy: { publishedAt: 'desc' },
     take: limit + 1,
-    include: {
-      feed: { select: { name: true, url: true, type: true, topic: true } },
-    },
+    include: FEED_INCLUDE,
   });
 
   const hasMore = items.length > limit;

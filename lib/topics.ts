@@ -13,3 +13,14 @@ export async function topicExists(slug: string): Promise<boolean> {
   const t = await prisma.topic.findUnique({ where: { slug } });
   return t !== null;
 }
+
+export async function findUnknownTopics(slugs: string[]): Promise<string[]> {
+  if (slugs.length === 0) return [];
+  const unique = Array.from(new Set(slugs));
+  const found = await prisma.topic.findMany({
+    where: { slug: { in: unique } },
+    select: { slug: true },
+  });
+  const foundSet = new Set(found.map((t) => t.slug));
+  return unique.filter((s) => !foundSet.has(s));
+}

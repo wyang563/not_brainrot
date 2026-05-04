@@ -44,14 +44,26 @@ describe('GET /api/feeds', () => {
     expect(body.data[0].type).toBe('FORUM');
   });
 
-  it('filters by topic', async () => {
-    await createFeed({ topic: 'NEWS', url: 'https://a' });
-    await createFeed({ topic: 'MUSIC', url: 'https://b' });
+  it('filters by topic (single-topic feed)', async () => {
+    await createFeed({ topics: ['NEWS'], url: 'https://a' });
+    await createFeed({ topics: ['MUSIC'], url: 'https://b' });
     const GET = await importGet();
     const res = await GET(new Request('http://t/api/feeds?topic=MUSIC'));
     const body = await res.json();
     expect(body.data).toHaveLength(1);
-    expect(body.data[0].topic).toBe('MUSIC');
+    expect(body.data[0].topics).toEqual(['MUSIC']);
+  });
+
+  it('filters by topic (multi-topic feed appears in each)', async () => {
+    await createFeed({ topics: ['NEWS', 'MUSIC'], url: 'https://multi' });
+    await createFeed({ topics: ['TECHNOLOGY'], url: 'https://tech' });
+    const GET = await importGet();
+    const news = await GET(new Request('http://t/api/feeds?topic=NEWS')).then((r) => r.json());
+    const music = await GET(new Request('http://t/api/feeds?topic=MUSIC')).then((r) => r.json());
+    expect(news.data).toHaveLength(1);
+    expect(music.data).toHaveLength(1);
+    expect(news.data[0].url).toBe('https://multi');
+    expect(music.data[0].url).toBe('https://multi');
   });
 
   it('returns 400 on invalid type', async () => {
@@ -71,7 +83,7 @@ describe('POST /api/feeds', () => {
           name: 'HN',
           url: 'https://news.ycombinator.com/rss',
           type: 'FORUM',
-          topic: 'TECHNOLOGY',
+          topics: ['TECHNOLOGY'],
         }),
       }),
     );
@@ -91,7 +103,7 @@ describe('POST /api/feeds', () => {
           name: 'RYM Recs',
           url: 'local/rym_music_recs',
           type: 'BLOG',
-          topic: 'MUSIC',
+          topics: ['MUSIC'],
         }),
       }),
     );
@@ -108,7 +120,7 @@ describe('POST /api/feeds', () => {
       new Request('http://t/api/feeds', {
         method: 'POST',
         body: JSON.stringify({
-          name: 'X', url: 'https://dup', type: 'FORUM', topic: 'NEWS',
+          name: 'X', url: 'https://dup', type: 'FORUM', topics: ['NEWS'],
         }),
       }),
     );
@@ -120,7 +132,7 @@ describe('POST /api/feeds', () => {
     const res = await POST(
       new Request('http://t/api/feeds', {
         method: 'POST',
-        body: JSON.stringify({ name: '', url: 'bad', type: 'X', topic: 'X' }),
+        body: JSON.stringify({ name: '', url: 'bad', type: 'X', topics: ['x'] }),
       }),
     );
     expect(res.status).toBe(400);
@@ -136,20 +148,30 @@ describe('POST /api/feeds', () => {
 });
 
 describe('PATCH /api/feeds/[id]', () => {
-  it('updates topic and isActive', async () => {
+  it('updates topics and isActive', async () => {
     const feed = await createFeed();
     const { PATCH } = await importPatchDel();
     const res = await PATCH(
       new Request('http://t/x', {
         method: 'PATCH',
-        body: JSON.stringify({ topic: 'MUSIC', isActive: false }),
+        body: JSON.stringify({ topics: ['MUSIC', 'NEWS'], isActive: false }),
       }),
       { params: { id: feed.id } },
     );
     const body = await res.json();
     expect(res.status).toBe(200);
-    expect(body.data.topic).toBe('MUSIC');
+    expect(body.data.topics.sort()).toEqual(['MUSIC', 'NEWS']);
     expect(body.data.isActive).toBe(false);
+  });
+
+  it('rejects empty topics array', async () => {
+    const feed = await createFeed();
+    const { PATCH } = await importPatchDel();
+    const res = await PATCH(
+      new Request('http://t/x', { method: 'PATCH', body: JSON.stringify({ topics: [] }) }),
+      { params: { id: feed.id } },
+    );
+    expect(res.status).toBe(400);
   });
 
   it('returns 404 for unknown id', async () => {

@@ -15,17 +15,20 @@ export async function createFeed(overrides: Partial<{
   sourceKind: string;
   type: string;
   topic: string;
+  topics: string[];
   isActive: boolean;
 }> = {}) {
+  const topics = overrides.topics ?? [overrides.topic ?? 'TECHNOLOGY'];
   return prisma.feed.create({
     data: {
       name: overrides.name ?? 'Test Feed',
       url: overrides.url ?? `https://example.com/${Math.random()}.xml`,
       sourceKind: overrides.sourceKind ?? 'RSS',
       type: overrides.type ?? 'FORUM',
-      topic: overrides.topic ?? 'TECHNOLOGY',
       isActive: overrides.isActive ?? true,
+      topics: { create: topics.map((slug) => ({ topicSlug: slug })) },
     },
+    include: { topics: { select: { topicSlug: true } } },
   });
 }
 

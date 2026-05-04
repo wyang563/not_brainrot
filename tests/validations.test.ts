@@ -14,7 +14,7 @@ describe('validations', () => {
       name: 'HN',
       url: 'https://news.ycombinator.com/rss',
       type: 'FORUM',
-      topic: 'TECHNOLOGY',
+      topics: ['TECHNOLOGY'],
     });
     expect(r.success).toBe(true);
   });
@@ -24,7 +24,7 @@ describe('validations', () => {
       name: 'X',
       url: 'not-a-url',
       type: 'FORUM',
-      topic: 'TECHNOLOGY',
+      topics: ['TECHNOLOGY'],
     });
     expect(r.success).toBe(false);
   });
@@ -34,7 +34,7 @@ describe('validations', () => {
       name: 'RYM Recs',
       url: 'local/rym_music_recs',
       type: 'BLOG',
-      topic: 'MUSIC',
+      topics: ['MUSIC'],
     });
     expect(r.success).toBe(true);
   });
@@ -44,7 +44,7 @@ describe('validations', () => {
       name: 'Unknown',
       url: 'local/unknown_recs',
       type: 'BLOG',
-      topic: 'MUSIC',
+      topics: ['MUSIC'],
     });
     expect(r.success).toBe(false);
   });
@@ -55,7 +55,7 @@ describe('validations', () => {
         name: 'Bad local feed',
         url,
         type: 'BLOG',
-        topic: 'MUSIC',
+        topics: ['MUSIC'],
       });
       expect(r.success).toBe(false);
     }
@@ -66,7 +66,7 @@ describe('validations', () => {
       name: 'X',
       url: 'https://x.com/rss',
       type: 'PODCAST',
-      topic: 'TECHNOLOGY',
+      topics: ['TECHNOLOGY'],
     });
     expect(r.success).toBe(false);
   });
@@ -76,7 +76,7 @@ describe('validations', () => {
       name: 'X',
       url: 'https://x.com/rss',
       type: 'BLOG',
-      topic: 'lowercase',
+      topics: ['lowercase'],
     });
     expect(r.success).toBe(false);
   });
@@ -86,14 +86,14 @@ describe('validations', () => {
       name: '',
       url: 'https://x.com/rss',
       type: 'BLOG',
-      topic: 'NEWS',
+      topics: ['NEWS'],
     });
     expect(r.success).toBe(false);
   });
 
   it('UpdateFeedSchema accepts partial payload', () => {
     expect(UpdateFeedSchema.safeParse({ isActive: false }).success).toBe(true);
-    expect(UpdateFeedSchema.safeParse({ topic: 'MUSIC' }).success).toBe(true);
+    expect(UpdateFeedSchema.safeParse({ topics: ['MUSIC'] }).success).toBe(true);
     expect(UpdateFeedSchema.safeParse({}).success).toBe(true);
   });
 

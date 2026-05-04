@@ -58,7 +58,7 @@ describe('GET /api/feed-items', () => {
     expect(body.data.items[0].feedName).toBe('HN');
     expect(body.data.items[0].feedUrl).toBe(feed.url);
     expect(body.data.items[0].feedType).toBe('FORUM');
-    expect(body.data.items[0].feedTopic).toBe('TECHNOLOGY');
+    expect(body.data.items[0].feedTopics).toEqual(['TECHNOLOGY']);
   });
 
   it('filters by feed type', async () => {
@@ -80,7 +80,17 @@ describe('GET /api/feed-items', () => {
     const res = await GET(new Request('http://t/api/feed-items?topic=MUSIC'));
     const body = await res.json();
     expect(body.data.items).toHaveLength(1);
-    expect(body.data.items[0].feedTopic).toBe('MUSIC');
+    expect(body.data.items[0].feedTopics).toContain('MUSIC');
+  });
+
+  it('shows multi-topic feed items under each of its topics', async () => {
+    const multi = await createFeed({ topics: ['NEWS', 'MUSIC'], url: 'https://multi' });
+    await seedItems(multi.id, 1);
+    const news = await GET(new Request('http://t/api/feed-items?topic=NEWS')).then((r) => r.json());
+    const music = await GET(new Request('http://t/api/feed-items?topic=MUSIC')).then((r) => r.json());
+    expect(news.data.items).toHaveLength(1);
+    expect(music.data.items).toHaveLength(1);
+    expect(news.data.items[0].feedTopics.sort()).toEqual(['MUSIC', 'NEWS']);
   });
 
   it('combines type+topic filters', async () => {

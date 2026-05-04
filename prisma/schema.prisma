@@ -11,30 +11,41 @@ generator client {
 // Topic slugs are user-defined; seeded defaults live in lib/constants.ts
 
 model Topic {
-  slug      String   @id
+  slug      String      @id
   label     String
-  createdAt DateTime @default(now())
+  createdAt DateTime    @default(now())
+
+  feeds     FeedTopic[]
 }
 
 model Feed {
-  id              String     @id @default(cuid())
+  id              String      @id @default(cuid())
   name            String
-  url             String     @unique
-  sourceKind      String     @default("RSS")
+  url             String      @unique
+  sourceKind      String      @default("RSS")
   type            String
-  topic           String
-  isActive        Boolean    @default(true)
-  fetchErrorCount Int        @default(0)
+  isActive        Boolean     @default(true)
+  fetchErrorCount Int         @default(0)
   lastFetched     DateTime?
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
 
   items           FeedItem[]
+  topics          FeedTopic[]
 
   @@index([type])
   @@index([sourceKind])
-  @@index([topic])
-  @@index([type, topic])
+}
+
+model FeedTopic {
+  feedId    String
+  topicSlug String
+
+  feed      Feed   @relation(fields: [feedId], references: [id], onDelete: Cascade)
+  topic     Topic  @relation(fields: [topicSlug], references: [slug], onDelete: Cascade)
+
+  @@id([feedId, topicSlug])
+  @@index([topicSlug])
 }
 
 model FeedItem {

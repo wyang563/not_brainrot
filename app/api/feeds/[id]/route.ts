@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { fail, ok, parseJson } from '@/lib/api';
 import { UpdateFeedSchema } from '@/lib/validations';
-import { topicExists } from '@/lib/topics';
+import { findUnknownTopics } from '@/lib/topics';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,15 +15,32 @@ export async function PATCH(
   const existing = await prisma.feed.findUnique({ where: { id: params.id } });
   if (!existing) return fail('Feed not found', 'NOT_FOUND', 404);
 
-  if (parsed.data.topic && !(await topicExists(parsed.data.topic))) {
-    return fail('Unknown topic', 'VALIDATION_ERROR', 400);
+  if (parsed.data.topics) {
+    const unknown = await findUnknownTopics(parsed.data.topics);
+    if (unknown.length > 0) {
+      return fail(`Unknown topic${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`, 'VALIDATION_ERROR', 400);
+    }
   }
 
-  const updated = await prisma.feed.update({
-    where: { id: params.id },
-    data: parsed.data,
+  const { topics, ...scalarUpdates } = parsed.data;
+
+  await prisma.$transaction(async (tx) => {
+    if (Object.keys(scalarUpdates).length > 0) {
+      await tx.feed.update({ where: { id: params.id }, data: scalarUpdates });
+    }
+    if (topics) {
+      await tx.feedTopic.deleteMany({ where: { feedId: params.id } });
+      await tx.feedTopic.createMany({
+        data: topics.map((slug) => ({ feedId: params.id, topicSlug: slug })),
+      });
+    }
   });
-  return ok(updated);
+
+  const updated = await prisma.feed.findUnique({
+    where: { id: params.id },
+    include: { topics: { select: { topicSlug: true } } },
+  });
+  return ok(updated ? { ...updated, topics: updated.topics.map((t) => t.topicSlug) } : null);
 }
 
 export async function DELETE(

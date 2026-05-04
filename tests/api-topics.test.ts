@@ -92,36 +92,46 @@ describe('POST /api/topics', () => {
 });
 
 describe('DELETE /api/topics/[slug]', () => {
-  it('deletes the topic and cascades feeds, items, and saved links', async () => {
+  it('refuses to delete with 409 when it would orphan a single-topic feed', async () => {
     const DELETE = await importTopicDelete();
-    const feed = await createFeed({ topic: 'MUSIC', url: 'https://m' });
-    await prisma.feedItem.create({
-      data: {
-        feedId: feed.id,
-        guid: 'g',
-        title: 't',
-        link: 'l',
-        publishedAt: new Date(),
-      },
+    await createFeed({ topics: ['MUSIC'], name: 'OnlyMusic', url: 'https://m' });
+
+    const res = await DELETE(new Request('http://t/x', { method: 'DELETE' }), {
+      params: { slug: 'MUSIC' },
     });
+    const body = await res.json();
+    expect(res.status).toBe(409);
+    expect(body.error.code).toBe('CONSTRAINT');
+    expect(body.error.message).toContain('OnlyMusic');
+    // Topic must still exist after a refused delete
+    expect(await prisma.topic.findUnique({ where: { slug: 'MUSIC' } })).not.toBeNull();
+  });
+
+  it('deletes the topic and cascades saved links when no feeds would be orphaned', async () => {
+    const DELETE = await importTopicDelete();
+    // Multi-topic feed; deleting MUSIC should leave it with NEWS.
+    await createFeed({ topics: ['MUSIC', 'NEWS'], url: 'https://multi' });
     await prisma.savedLink.create({
       data: { url: 'https://x', title: 'T', topic: 'MUSIC' },
     });
-    // unrelated feed on a different topic should survive
-    await createFeed({ topic: 'NEWS', url: 'https://n' });
+    // Unrelated feed on a different topic should survive untouched.
+    await createFeed({ topics: ['TECHNOLOGY'], url: 'https://n' });
 
     const res = await DELETE(new Request('http://t/x', { method: 'DELETE' }), {
       params: { slug: 'MUSIC' },
     });
     const body = await res.json();
     expect(res.status).toBe(200);
-    expect(body.data.deletedFeeds).toBe(1);
     expect(body.data.deletedSavedLinks).toBe(1);
     expect(await prisma.topic.findUnique({ where: { slug: 'MUSIC' } })).toBeNull();
-    expect(await prisma.feed.count({ where: { topic: 'MUSIC' } })).toBe(0);
-    expect(await prisma.feedItem.count()).toBe(0);
     expect(await prisma.savedLink.count({ where: { topic: 'MUSIC' } })).toBe(0);
-    expect(await prisma.feed.count({ where: { topic: 'NEWS' } })).toBe(1);
+    // Multi-topic feed survives, now with only NEWS.
+    const survivor = await prisma.feed.findUnique({
+      where: { url: 'https://multi' },
+      include: { topics: { select: { topicSlug: true } } },
+    });
+    expect(survivor).not.toBeNull();
+    expect(survivor?.topics.map((t) => t.topicSlug)).toEqual(['NEWS']);
   });
 
   it('returns 404 for unknown topic', async () => {
@@ -143,7 +153,7 @@ describe('topic validation on create', () => {
           name: 'X',
           url: 'https://new',
           type: 'FORUM',
-          topic: 'NONEXISTENT',
+          topics: ['NONEXISTENT'],
         }),
       }),
     );
@@ -181,7 +191,7 @@ describe('topic validation on create', () => {
           name: 'GameDev',
           url: 'https://gd',
           type: 'BLOG',
-          topic: 'GAMING',
+          topics: ['GAMING'],
         }),
       }),
     );

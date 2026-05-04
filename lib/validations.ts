@@ -49,12 +49,12 @@ export const CreateFeedSchema = z.object({
   name: z.string().min(1).max(100),
   url: FeedUrlSchema,
   type: FeedTypeSchema,
-  topic: TopicSchema,
+  topics: z.array(TopicSchema).min(1).max(10),
 });
 
 export const UpdateFeedSchema = z.object({
   name: z.string().min(1).max(100).optional(),
-  topic: TopicSchema.optional(),
+  topics: z.array(TopicSchema).min(1).max(10).optional(),
   isActive: z.boolean().optional(),
 });
 
