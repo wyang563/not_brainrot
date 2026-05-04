@@ -22,6 +22,7 @@ interface AlbumRow {
   artist: string | null;
   release_date: string | null;
   rating: string | null;
+  primary_genres: string | null;
   broad_genres: string | null;
 }
 
@@ -120,10 +121,11 @@ function rymSearchUrl(album: AlbumRow): string {
 }
 
 function itemSummary(album: WeightedAlbum): string {
+  const primaryGenres = splitList(album.row.primary_genres);
   const parts = [
-    album.row.rating ? `RYM ${album.row.rating}` : null,
+    primaryGenres.length > 0 ? primaryGenres.join(', ') : album.genres.join(', '),
     album.row.release_date,
-    album.genres.join(', '),
+    album.row.rating ? `RYM ${album.row.rating}` : null,
   ].filter(Boolean);
   return parts.join(' | ');
 }
@@ -140,7 +142,7 @@ async function loadAlbums(): Promise<AlbumRow[]> {
     '-readonly',
     '-json',
     dbPath,
-    `SELECT id, title, artist, release_date, rating, broad_genres
+    `SELECT id, title, artist, release_date, rating, primary_genres, broad_genres
        FROM albums
       WHERE title IS NOT NULL
         AND artist IS NOT NULL
@@ -172,7 +174,7 @@ export async function rymMusicRecsProvider(
 
   return sampled.map((album, index) => ({
     guid: `rym-album-${album.row.id}`,
-    title: `${album.row.artist} - ${album.row.title}`,
+    title: album.row.title ?? '',
     link: rymSearchUrl(album.row),
     summary: itemSummary(album),
     author: album.row.artist,

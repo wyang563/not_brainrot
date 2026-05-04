@@ -130,8 +130,12 @@ describe('rymMusicRecsProvider', () => {
     });
 
     expect(items.map((item) => item.title).sort()).toEqual([
-      'A - Allowed Rock',
-      'D - Allowed Electronic',
+      'Allowed Electronic',
+      'Allowed Rock',
+    ]);
+    expect(items.map((item) => item.summary).sort()).toEqual([
+      'Electronic | 1 January 2001 | RYM 4.00',
+      'Rock | 1 January 1999 | RYM 4.00',
     ]);
   });
 
@@ -158,7 +162,7 @@ describe('rymMusicRecsProvider', () => {
 
     expect(items).toHaveLength(3);
     expect(new Set(items.map((item) => item.guid)).size).toBe(3);
-    expect(items[0].title).toBe('A - Rock 1');
+    expect(items[0].title).toBe('Rock 1');
     expect(items.map((item) => item.sourceRank)).toEqual([0, 1, 2]);
   });
 

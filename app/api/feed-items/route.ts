@@ -17,7 +17,7 @@ type RawItem = {
   author: string | null;
   publishedAt: Date;
   sourceRank: number | null;
-  feed: { name: string; type: string; topic: string };
+  feed: { name: string; url: string; type: string; topic: string };
 };
 
 type SortMode = 'recommended' | 'random' | 'new';
@@ -33,6 +33,7 @@ function mapItem(it: RawItem) {
     author: it.author,
     publishedAt: it.publishedAt.toISOString(),
     feedName: it.feed.name,
+    feedUrl: it.feed.url,
     feedType: it.feed.type,
     feedTopic: it.feed.topic,
   };
@@ -110,7 +111,7 @@ export async function GET(req: Request) {
         { publishedAt: 'desc' },
       ],
       take: RELEVANT_FETCH_SIZE,
-      include: { feed: { select: { name: true, type: true, topic: true } } },
+      include: { feed: { select: { name: true, url: true, type: true, topic: true } } },
     });
 
     const savedTopicCounts = savedLinks.reduce<Record<string, number>>((acc, link) => {
@@ -135,7 +136,7 @@ export async function GET(req: Request) {
       where,
       orderBy: { publishedAt: 'desc' },
       take: RELEVANT_FETCH_SIZE,
-      include: { feed: { select: { name: true, type: true, topic: true } } },
+      include: { feed: { select: { name: true, url: true, type: true, topic: true } } },
     });
 
     const sorted = randomSort(items);
@@ -160,7 +161,7 @@ export async function GET(req: Request) {
     orderBy: { publishedAt: 'desc' },
     take: limit + 1,
     include: {
-      feed: { select: { name: true, type: true, topic: true } },
+      feed: { select: { name: true, url: true, type: true, topic: true } },
     },
   });
 

@@ -56,6 +56,7 @@ describe('GET /api/feed-items', () => {
     const res = await GET(new Request('http://t/api/feed-items'));
     const body = await res.json();
     expect(body.data.items[0].feedName).toBe('HN');
+    expect(body.data.items[0].feedUrl).toBe(feed.url);
     expect(body.data.items[0].feedType).toBe('FORUM');
     expect(body.data.items[0].feedTopic).toBe('TECHNOLOGY');
   });

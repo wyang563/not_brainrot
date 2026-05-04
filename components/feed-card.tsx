@@ -9,6 +9,8 @@ import { formatRelativeTime } from '@/lib/utils';
 import { detectEmbedKind, extractYouTubeId, extractRedditPost } from '@/lib/embed';
 import { cleanUrl } from '@/lib/archive';
 
+const RYM_MUSIC_RECS_URL = 'local/rym_music_recs';
+
 async function saveItem(item: FeedItem): Promise<void> {
   const res = await fetch('/api/saved-links', {
     method: 'POST',
@@ -33,9 +35,55 @@ async function hideItem(item: FeedItem): Promise<void> {
   }
 }
 
+function truncateSummary(summary: string): string {
+  const words = summary.split(/\s+/);
+  return `${words.slice(0, 20).join(' ')}${words.length > 20 ? '…' : ''}`;
+}
+
+function parseRymMusicRec(item: FeedItem): {
+  albumTitle: string;
+  artistName: string | null;
+  genres: string | null;
+  releaseDate: string | null;
+  rating: string | null;
+} {
+  const artistTitlePrefix = item.author ? `${item.author} - ` : '';
+  const albumTitle = item.title.startsWith(artistTitlePrefix)
+    ? item.title.slice(artistTitlePrefix.length)
+    : item.title;
+  const parts = (item.summary ?? '')
+    .split('|')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const ratingIndex = parts.findIndex((part) => /^RYM\b/i.test(part));
+
+  if (ratingIndex === 0) {
+    return {
+      albumTitle,
+      artistName: item.author,
+      rating: parts[0] ?? null,
+      releaseDate: parts[1] ?? null,
+      genres: parts[2] ?? null,
+    };
+  }
+
+  return {
+    albumTitle,
+    artistName: item.author,
+    genres: parts[0] ?? null,
+    releaseDate: parts[1] ?? null,
+    rating: ratingIndex >= 0 ? parts[ratingIndex] : (parts[2] ?? null),
+  };
+}
+
+function youtubeMusicSearchUrl(albumTitle: string): string {
+  const query = albumTitle.trim().split(/\s+/).map(encodeURIComponent).join('+');
+  return `https://music.youtube.com/search?q=${query}`;
+}
 
 export function FeedCard({ item }: { item: FeedItem }) {
   const qc = useQueryClient();
+  const isRymMusicRec = item.feedUrl === RYM_MUSIC_RECS_URL || item.guid.startsWith('rym-album-');
   const kind = detectEmbedKind(item.link);
   const youTubeId = kind === 'youtube' ? extractYouTubeId(item.link) : null;
   const redditPost = kind === 'reddit' ? extractRedditPost(item.link) : null;
@@ -54,6 +102,93 @@ export function FeedCard({ item }: { item: FeedItem }) {
       void qc.invalidateQueries({ queryKey: ['feed-items'] });
     },
   });
+
+  if (isRymMusicRec) {
+    const album = parseRymMusicRec(item);
+
+    return (
+      <div
+        data-testid="feed-card"
+        className="rounded-lg border border-border bg-card p-4 shadow-sm"
+      >
+        <a
+          href={item.link}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="block active:bg-muted transition"
+        >
+          <div className="flex items-center justify-between gap-2 mb-2 text-xs text-muted-foreground">
+            <span className="font-medium truncate">{item.feedName ?? 'Rate Your Music'}</span>
+            <span className="shrink-0">{formatRelativeTime(item.publishedAt)}</span>
+          </div>
+          <h3 className="text-base font-medium leading-snug text-foreground">
+            {album.albumTitle}
+          </h3>
+          {album.artistName && (
+            <p className="mt-0.5 text-sm text-muted-foreground leading-snug">
+              {album.artistName}
+            </p>
+          )}
+          <div className="mt-3 space-y-1 text-sm text-foreground">
+            {album.genres && <p className="leading-snug">{album.genres}</p>}
+            {album.releaseDate && (
+              <p className="text-muted-foreground leading-snug">{album.releaseDate}</p>
+            )}
+            {album.rating && (
+              <p className="text-muted-foreground leading-snug">{album.rating}</p>
+            )}
+          </div>
+        </a>
+        <div className="mt-2 flex items-center gap-2">
+          {item.feedTopic && <TopicBadge topic={item.feedTopic} />}
+          {item.feedType && <TypeBadge type={item.feedType} />}
+        </div>
+        <div className="mt-3 flex items-center gap-3">
+          {item.feedTopic && (
+            <button
+              type="button"
+              onClick={() => saveMut.mutate()}
+              disabled={saveMut.isPending || saveMut.isSuccess}
+              data-testid="save-feed-item-btn"
+              className="text-xs text-primary hover:underline disabled:opacity-50"
+            >
+              {saveMut.isPending ? 'Saving…' : saveMut.isSuccess ? 'Saved!' : 'Save'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => hideMut.mutate()}
+            disabled={hideMut.isPending || hideMut.isSuccess}
+            data-testid="hide-feed-item-btn"
+            className="text-xs text-muted-foreground hover:underline disabled:opacity-50"
+          >
+            {hideMut.isPending ? 'Hiding…' : hideMut.isSuccess ? 'Hidden' : 'Hide'}
+          </button>
+          <a
+            href={youtubeMusicSearchUrl(album.albumTitle)}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="youtube-music-feed-item-link"
+            className="inline-flex items-center gap-1.5 text-xs text-primary hover:underline"
+          >
+            <img
+              src="/youtube_music_icon.png"
+              alt=""
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0"
+            />
+            YouTube Music
+          </a>
+          {saveMut.isError && (
+            <span className="text-xs text-destructive">{saveMut.error?.message}</span>
+          )}
+          {hideMut.isError && (
+            <span className="text-xs text-destructive">{hideMut.error?.message}</span>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -75,8 +210,7 @@ export function FeedCard({ item }: { item: FeedItem }) {
         </h3>
         {item.summary && (
           <p className="mt-1 text-sm text-muted-foreground leading-snug line-clamp-2">
-            {item.summary.split(/\s+/).slice(0, 20).join(' ')}
-            {item.summary.split(/\s+/).length > 20 ? '…' : ''}
+            {truncateSummary(item.summary)}
           </p>
         )}
       </a>

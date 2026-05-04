@@ -37,6 +37,7 @@ export interface FeedItem {
   author: string | null;
   publishedAt: string;
   feedName?: string;
+  feedUrl?: string;
   feedType?: FeedType;
   feedTopic?: Topic;
 }
