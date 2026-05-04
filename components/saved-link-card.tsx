@@ -3,6 +3,7 @@
 import type { SavedLink } from '@/lib/types';
 import { TopicBadge } from './topic-badge';
 import { formatRelativeTime } from '@/lib/utils';
+import { cleanUrl } from '@/lib/archive';
 
 export function SavedLinkCard({
   link,
@@ -33,14 +34,33 @@ export function SavedLinkCard({
       {link.notes && (
         <p className="mt-2 text-sm text-muted-foreground">{link.notes}</p>
       )}
-      <button
-        type="button"
-        onClick={() => onDelete(link.id)}
-        className="mt-3 text-xs text-destructive hover:underline"
-        data-testid="saved-link-delete"
-      >
-        Delete
-      </button>
+      <div className="mt-3 flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => onDelete(link.id)}
+          className="text-xs text-destructive hover:underline"
+          data-testid="saved-link-delete"
+        >
+          Delete
+        </button>
+        <button
+          type="button"
+          onClick={() => window.open(`https://archive.is/${encodeURIComponent(cleanUrl(link.url))}`, '_blank', 'noopener,noreferrer')}
+          className="text-xs text-primary hover:underline"
+        >
+          archive.*
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            navigator.clipboard.writeText(link.url);
+            window.open('https://pressreleased.alwaysdata.net/', '_blank', 'noopener,noreferrer');
+          }}
+          className="text-xs text-primary hover:underline"
+        >
+          press released
+        </button>
+      </div>
     </div>
   );
 }
