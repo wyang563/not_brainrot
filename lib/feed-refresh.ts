@@ -20,6 +20,7 @@ import {
 import type { FeedSourceKind, FeedType } from './types';
 
 const STALE_SOURCE_RANK = 10_000;
+const RYM_MUSIC_RECS_ITEMS_PER_REFRESH = 30;
 
 export interface RefreshResult {
   refreshed: number;
@@ -100,6 +101,12 @@ async function pruneFeed(feedId: string, keep: number): Promise<void> {
   });
 }
 
+function pruneLimitForFeed(feed: { url: string }): number {
+  return feed.url === 'local/rym_music_recs'
+    ? RYM_MUSIC_RECS_ITEMS_PER_REFRESH
+    : MAX_ITEMS_PER_FEED;
+}
+
 function resolveFeedSourceKind(sourceKind: string): FeedSourceKind {
   if (sourceKind === 'RSS' || sourceKind === 'LOCAL') return sourceKind;
   throw new Error(`Unsupported feed source kind: ${sourceKind}`);
@@ -159,7 +166,7 @@ export async function refreshSingleFeed(
       where: { id: feed.id },
       data: { lastFetched: new Date(), fetchErrorCount: 0 },
     });
-    await pruneFeed(feed.id, MAX_ITEMS_PER_FEED);
+    await pruneFeed(feed.id, pruneLimitForFeed(feed));
     return { newItems: inserted, ok: true };
   } catch (err) {
     const errorCount = feed.fetchErrorCount + 1;
