@@ -11,6 +11,14 @@ import { cleanUrl } from '@/lib/archive';
 
 const RYM_MUSIC_RECS_URL = 'local/rym_music_recs';
 
+function topicBorderColor(topics: string[] | undefined): string {
+  const slug = topics?.[0];
+  if (!slug) return 'hsl(220, 10%, 40%)';
+  let h = 5381;
+  for (let i = 0; i < slug.length; i++) { h = ((h << 5) + h) ^ slug.charCodeAt(i); }
+  return `hsl(${Math.abs(h) % 360}, 70%, 60%)`;
+}
+
 async function saveItem(item: FeedItem): Promise<void> {
   const res = await fetch('/api/saved-links', {
     method: 'POST',
@@ -105,11 +113,13 @@ export function FeedCard({ item }: { item: FeedItem }) {
 
   if (isRymMusicRec) {
     const album = parseRymMusicRec(item);
+    const borderColor = topicBorderColor(item.feedTopics);
 
     return (
       <div
         data-testid="feed-card"
-        className="rounded-lg border border-border bg-card p-4 shadow-sm"
+        className="rounded-lg border-2 bg-card p-4 shadow-sm"
+        style={{ borderColor }}
       >
         <a
           href={item.link}
@@ -190,10 +200,13 @@ export function FeedCard({ item }: { item: FeedItem }) {
     );
   }
 
+  const borderColor = topicBorderColor(item.feedTopics);
+
   return (
     <div
       data-testid="feed-card"
-      className="rounded-lg border border-border bg-card p-4 shadow-sm"
+      className="rounded-lg border-2 bg-card p-4 shadow-sm"
+      style={{ borderColor }}
     >
       <a
         href={item.link}

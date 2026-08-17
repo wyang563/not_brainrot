@@ -40,6 +40,17 @@ async function updateFeedTopics(input: { id: string; topics: string[] }): Promis
   return json.data as Feed;
 }
 
+async function setFeedActive(input: { id: string; isActive: boolean }): Promise<Feed> {
+  const res = await fetch(`/api/feeds/${input.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ isActive: input.isActive }),
+  });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json?.error?.message ?? 'Failed');
+  return json.data as Feed;
+}
+
 async function deleteFeed(id: string): Promise<void> {
   const res = await fetch(`/api/feeds/${id}`, { method: 'DELETE' });
   if (!res.ok) throw new Error('Failed to delete');
@@ -78,6 +89,13 @@ export function FeedManagerPage() {
   const deleteMut = useMutation({
     mutationFn: deleteFeed,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['feeds'] }),
+  });
+  const pauseMut = useMutation({
+    mutationFn: setFeedActive,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['feeds'] });
+      qc.invalidateQueries({ queryKey: ['feed-items'] });
+    },
   });
   const refreshMut = useMutation({ mutationFn: refreshFeed });
 
@@ -118,9 +136,18 @@ export function FeedManagerPage() {
               <button
                 type="button"
                 onClick={() => refreshMut.mutate(feed.id)}
-                className="text-xs px-2 h-7 rounded border border-border"
+                disabled={!feed.isActive}
+                className="text-xs px-2 h-7 rounded border border-border disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Refresh
+              </button>
+              <button
+                type="button"
+                onClick={() => pauseMut.mutate({ id: feed.id, isActive: !feed.isActive })}
+                data-testid="feed-pause-btn"
+                className="text-xs px-2 h-7 rounded border border-border"
+              >
+                {feed.isActive ? 'Pause' : 'Resume'}
               </button>
               <button
                 type="button"

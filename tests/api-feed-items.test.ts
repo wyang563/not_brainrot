@@ -93,6 +93,21 @@ describe('GET /api/feed-items', () => {
     expect(news.data.items[0].feedTopics.sort()).toEqual(['MUSIC', 'NEWS']);
   });
 
+  it('excludes items from paused (isActive=false) feeds', async () => {
+    const active = await createFeed({ url: 'https://active', isActive: true });
+    const paused = await createFeed({ url: 'https://paused', isActive: false });
+    await seedItems(active.id, 2);
+    await seedItems(paused.id, 3);
+
+    for (const sort of ['new', 'recommended', 'random'] as const) {
+      const res = await GET(new Request(`http://t/api/feed-items?sort=${sort}`));
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body.data.items).toHaveLength(2);
+      expect(body.data.items.every((i: { feedId: string }) => i.feedId === active.id)).toBe(true);
+    }
+  });
+
   it('combines type+topic filters', async () => {
     const a = await createFeed({ type: 'FORUM', topic: 'NEWS', url: 'https://a' });
     await createFeed({ type: 'FORUM', topic: 'MUSIC', url: 'https://b' });

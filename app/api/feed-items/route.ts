@@ -92,7 +92,7 @@ export async function GET(req: Request) {
     return ok({ items: [], nextCursor: null });
   }
 
-  const feedWhere: Prisma.FeedWhereInput = {};
+  const feedWhere: Prisma.FeedWhereInput = { isActive: true };
   if (typeParam) {
     const t = FeedTypeSchema.safeParse(typeParam);
     if (!t.success) return fail('Invalid type', 'VALIDATION_ERROR', 400);
@@ -104,10 +104,7 @@ export async function GET(req: Request) {
     feedWhere.topics = { some: { topicSlug: t.data } };
   }
 
-  const where: Prisma.FeedItemWhereInput = {};
-  if (Object.keys(feedWhere).length > 0) {
-    where.feed = feedWhere;
-  }
+  const where: Prisma.FeedItemWhereInput = { feed: feedWhere };
 
   const [savedLinks, hiddenLinks] = await Promise.all([
     prisma.savedLink.findMany({ select: { url: true, topic: true } }),
