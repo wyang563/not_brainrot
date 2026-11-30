@@ -96,6 +96,53 @@ describe('GET /', () => {
     expect(body).toContain('Failed to load feed.');
   });
 
+  it('omits the feeds menu on the All tab and on topics with no active feeds', async () => {
+    createFeed({ name: 'HN', topic: 'TECHNOLOGY' });
+    createFeed({ name: 'Paused', topic: 'MUSIC', url: 'https://paused.example/rss', isActive: false });
+
+    const all = await html('/');
+    expect(all.body).not.toContain('data-testid="feeds-menu-button"');
+    expect(all.body).not.toContain('data-testid="feed-picker-menu"');
+    expect(all.body).toContain('>Refresh feeds<');
+
+    const emptyTopic = await html('/?topic=MUSIC');
+    expect(emptyTopic.body).not.toContain('data-testid="feeds-menu-button"');
+    expect(emptyTopic.body).not.toContain('data-testid="feed-picker-menu"');
+  });
+
+  it('renders a hidden feeds menu on topic tabs with active feeds sorted alphabetically and supports filtering by feed', async () => {
+    const zed = createFeed({ name: 'Zed News', topic: 'NEWS', url: 'https://zed.example/rss' });
+    const alpha = createFeed({ name: 'alpha blog', topic: 'NEWS', url: 'https://alpha.example/rss' });
+    createFeed({ name: 'Paused News', topic: 'NEWS', url: 'https://paused.example/rss', isActive: false });
+    createFeed({ name: 'Other Topic', topic: 'MUSIC', url: 'https://music.example/rss' });
+    seedItems(zed.id, 2);
+    seedItems(alpha.id, 3);
+
+    const topicPage = await html('/?topic=NEWS');
+    expect(topicPage.body).toContain('data-testid="feeds-menu-button"');
+    expect(topicPage.body).toMatch(/data-testid="feeds-menu-button"[^>]*aria-expanded="false"/);
+    expect(topicPage.body).toMatch(/data-testid="feed-picker-menu"[^>]*hidden/);
+    expect(topicPage.body).toMatch(/data-testid="feed-pill-ALL"[^>]*aria-current="true"/);
+    expect(topicPage.body).not.toContain('Paused News');
+    expect(topicPage.body).not.toContain('Other Topic');
+    expect(topicPage.body.indexOf(`data-testid="feed-pill-${alpha.id}"`)).toBeLessThan(
+      topicPage.body.indexOf(`data-testid="feed-pill-${zed.id}"`),
+    );
+    expect(topicPage.body).toContain('>Refresh feeds<');
+    expect(topicPage.body).not.toContain('data-feed-id=');
+    expect(topicPage.body.match(/data-testid="feed-card"/g)).toHaveLength(5);
+
+    const singleFeed = await html(`/?topic=NEWS&feedId=${alpha.id}&sort=new`);
+    expect(singleFeed.body.match(/data-testid="feed-card"/g)).toHaveLength(3);
+    expect(singleFeed.body).toMatch(/data-testid="feeds-menu-button"[^>]*data-active="true"/);
+    expect(singleFeed.body).toContain('>alpha blog<');
+    expect(singleFeed.body).toMatch(new RegExp(`data-testid="feed-pill-${alpha.id}"[^>]*aria-current="true"`));
+    expect(singleFeed.body).not.toMatch(/data-testid="feed-pill-ALL"[^>]*aria-current/);
+    expect(singleFeed.body).toMatch(new RegExp(`data-testid="refresh-button"[^>]*data-feed-id="${alpha.id}"`));
+    expect(singleFeed.body).toContain('>Refresh feed<');
+    expect(singleFeed.body).toContain(`data-q="sort=new&amp;topic=NEWS&amp;feedId=${alpha.id}"`);
+  });
+
   it('excludes saved items from the rendered stream', async () => {
     const feed = createFeed({ topic: 'NEWS' });
     seedItems(feed.id, 2);
@@ -413,6 +460,16 @@ describe('GET /_f/items', () => {
     const next = await html(`/_f/items?sort=new&cursor=${encodeURIComponent(cursor!)}`);
     expect(next.body.match(/data-testid="feed-card"/g)).toHaveLength(25);
     expect(next.body).not.toMatch(/data-testid="sentinel"[^>]*data-cursor=/);
+  });
+
+  it('filters by feedId on /_f/items', async () => {
+    const a = createFeed({ url: 'https://a.example/rss', topic: 'NEWS' });
+    const b = createFeed({ url: 'https://b.example/rss', topic: 'NEWS' });
+    seedItems(a.id, 4);
+    seedItems(b.id, 6);
+    const { res, body } = await html(`/_f/items?topic=NEWS&feedId=${a.id}&sort=new`);
+    expect(res.status).toBe(200);
+    expect(body.match(/data-testid="feed-card"/g)).toHaveLength(4);
   });
 
   it('returns 400 for an invalid sort', async () => {

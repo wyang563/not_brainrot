@@ -95,6 +95,23 @@ export function listFeeds(filter: { topic?: string } = {}): FeedDTO[] {
   return rows.map((r) => mapFeed(r, topics.get(r.id) ?? [], archive));
 }
 
+export interface FeedOption {
+  id: string;
+  name: string;
+}
+
+/** Active feeds belonging to a topic, alphabetically by name (for the feed picker menu). */
+export function listActiveFeedsForTopic(topic: string): FeedOption[] {
+  return getDb()
+    .prepare(
+      `SELECT f."id", f."name" FROM "Feed" f
+       WHERE f."isActive" = 1
+         AND EXISTS (SELECT 1 FROM "FeedTopic" ft WHERE ft."feedId" = f."id" AND ft."topicSlug" = ?)
+       ORDER BY LOWER(f."name") ASC, f."id" ASC`,
+    )
+    .all(topic) as FeedOption[];
+}
+
 export function getFeed(id: string): FeedDTO | null {
   const row = getDb().prepare('SELECT * FROM "Feed" WHERE "id" = ?').get(id) as FeedRow | undefined;
   if (!row) return null;
@@ -105,6 +122,7 @@ export function getFeed(id: string): FeedDTO | null {
 
 export interface FeedItemsQuery {
   topic?: string;
+  feedId?: string;
   sort: SortOrder;
   cursor?: Date;
   limit: number;
@@ -176,6 +194,10 @@ export function listFeedItems(q: FeedItemsQuery): { items: FeedItemDTO[]; nextCu
   if (topicFiltered) {
     where.push('EXISTS (SELECT 1 FROM "FeedTopic" ft WHERE ft."feedId" = f."id" AND ft."topicSlug" = ?)');
     args.push(q.topic);
+  }
+  if (q.feedId) {
+    where.push('f."id" = ?');
+    args.push(q.feedId);
   }
   if (q.sort === 'new' && q.cursor) {
     where.push('i."publishedAt" < ?');

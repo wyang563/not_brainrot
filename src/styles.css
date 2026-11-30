@@ -33,6 +33,12 @@ button { -webkit-user-select: none; user-select: none; }
 .shuffle { transition: background-color .12s, color .12s; }
 .shuffle[aria-pressed='true'] { background: hsl(210 90% 56%); border-color: transparent; color: #fff; }
 .shuffle:active { background: hsl(210 30% 20%); }
+.feeds-btn { transition: background-color .12s, color .12s, border-color .12s; }
+.feeds-btn[data-active='true'] { background: hsl(210 90% 56%); border-color: transparent; color: #fff; }
+.feeds-btn[aria-expanded='true']:not([data-active='true']) { background: hsl(210 30% 20%); border-color: hsl(210 30% 20%); color: hsl(0 0% 98%); }
+.feeds-btn:active { background: hsl(210 30% 20%); }
+.feeds-btn .chev { display: inline-block; transition: transform .15s; font-size: .75rem; line-height: 1; }
+.feeds-btn[aria-expanded='true'] .chev { transform: rotate(180deg); }
 /* The nav bar's Autoplay switch: muted when off, the accent blue when on. */
 .autoplay { color: hsl(0 0% 64%); transition: color .12s; }
 .autoplay[aria-pressed='true'] { color: hsl(210 90% 56%); }

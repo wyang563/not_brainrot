@@ -192,6 +192,38 @@ describe('GET /api/feed-items', () => {
     expect(body.data.items[0].feedTopics).toContain('MUSIC');
   });
 
+  it('filters by feedId in every sort mode and paginates in new mode', async () => {
+    const a = createFeed({ name: 'Feed A', topic: 'NEWS', url: 'https://a.example/rss' });
+    const b = createFeed({ name: 'Feed B', topic: 'NEWS', url: 'https://b.example/rss' });
+    seedItems(a.id, 5);
+    seedItems(b.id, 4);
+
+    for (const sort of ['recommended', 'new', 'random'] as const) {
+      const body = await GET(`?topic=NEWS&feedId=${a.id}&sort=${sort}`).then((r) => r.json());
+      expect(body.data.items).toHaveLength(5);
+      expect(body.data.items.every((i: { feedId: string }) => i.feedId === a.id)).toBe(true);
+    }
+
+    const page1 = await GET(`?topic=NEWS&feedId=${a.id}&sort=new&limit=3`).then((r) => r.json());
+    expect(page1.data.items).toHaveLength(3);
+    expect(page1.data.nextCursor).toBeTruthy();
+    const page2 = await GET(`?topic=NEWS&feedId=${a.id}&sort=new&limit=3&cursor=${encodeURIComponent(page1.data.nextCursor)}`).then((r) => r.json());
+    expect(page2.data.items).toHaveLength(2);
+    expect(page2.data.items.every((i: { feedId: string }) => i.feedId === a.id)).toBe(true);
+    expect(page2.data.nextCursor).toBeNull();
+
+    // Feed outside the requested topic yields no items.
+    const mismatch = await GET(`?topic=MUSIC&feedId=${a.id}`).then((r) => r.json());
+    expect(mismatch.data.items).toHaveLength(0);
+  });
+
+  it('returns 400 on invalid feedId', async () => {
+    const res = await GET(`?feedId=${'a'.repeat(101)}`);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error.message).toBe('Invalid feedId');
+    expect((await GET('?feedId=%20')).status).toBe(400);
+  });
+
   it('shows multi-topic feed items under each of its topics', async () => {
     const multi = createFeed({ topics: ['NEWS', 'MUSIC'], url: 'https://multi' });
     seedItems(multi.id, 1);

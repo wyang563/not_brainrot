@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import type { Child } from 'hono/jsx';
 import { parseFeedItemsQuery } from './api/feed-items';
 import { assets } from './assets';
-import { getItemSummary, listFeedItems, listFeeds, listSavedLinks } from './lib/queries';
+import { getItemSummary, listActiveFeedsForTopic, listFeedItems, listFeeds, listSavedLinks } from './lib/queries';
 import { listTopics } from './lib/topics';
 import type { SortOrder } from './lib/types';
 import { decodeEntities, reflowText } from './lib/utils';
@@ -29,11 +29,13 @@ function render(c: Context, path: string, topic: string, body: Child): Response 
 
 pagesRouter.get('/', (c) => {
   const topic = c.req.query('topic') || 'ALL';
+  const feedId = c.req.query('feedId') || undefined;
   const sortParam = c.req.query('sort') as SortOrder | undefined;
   const sort: SortOrder = sortParam === 'new' || sortParam === 'random' ? sortParam : 'recommended';
-  const q = parseFeedItemsQuery({ topic, sort });
+  const q = parseFeedItemsQuery({ topic, feedId, sort });
   const data = 'error' in q ? q : listFeedItems(q);
-  return render(c, '/', topic, <FeedPage topic={topic} sort={sort} data={data} />);
+  const feeds = topic !== 'ALL' && !('error' in q) ? listActiveFeedsForTopic(topic) : [];
+  return render(c, '/', topic, <FeedPage topic={topic} feedId={feedId} feeds={feeds} sort={sort} data={data} />);
 });
 
 pagesRouter.get('/saved', (c) => {

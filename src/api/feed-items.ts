@@ -34,6 +34,11 @@ export function parseFeedItemsQuery(params: Record<string, string | undefined>):
     if (!t.success) return { error: 'Invalid topic' };
     q.topic = t.data;
   }
+  if (params.feedId !== undefined && params.feedId !== '') {
+    const feedId = params.feedId.trim();
+    if (!feedId || feedId.length > 100) return { error: 'Invalid feedId' };
+    q.feedId = feedId;
+  }
   if (sort === 'new' && params.cursor) {
     const cursor = new Date(params.cursor);
     if (Number.isNaN(cursor.getTime())) return { error: 'Invalid cursor' };

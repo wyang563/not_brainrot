@@ -153,15 +153,19 @@ function swap(html: string, scroll: number | null) {
 function markPills(url: URL) {
   const type = url.pathname === '/saved' ? 'SAVED' : 'FEED';
   const topic = url.searchParams.get('topic') || 'ALL';
+  const feedId = url.searchParams.get('feedId') || 'ALL';
   for (const a of $$('[data-testid^="type-pill-"]')) a.toggleAttribute('aria-current', a.dataset.testid === `type-pill-${type}`);
   for (const a of $$('[data-testid^="topic-pill-"]')) a.toggleAttribute('aria-current', a.dataset.testid === `topic-pill-${topic}`);
+  for (const a of $$('[data-testid^="feed-pill-"]')) a.toggleAttribute('aria-current', a.dataset.testid === `feed-pill-${feedId}`);
 }
 
 async function navigate(href: string, opts: { push?: boolean; scroll?: number | null; force?: boolean } = {}) {
   const url = new URL(href, location.href);
   const fromPath = location.pathname;
   if (url.pathname === '/' && fromPath !== '/') sort = 'recommended';
-  if (url.pathname !== '/') refreshStatus = null;
+  if (url.pathname !== '/' || url.searchParams.get('feedId') !== new URL(location.href).searchParams.get('feedId')) {
+    refreshStatus = null;
+  }
   const key = keyFor(url);
   const token = ++navToken;
   const scroll = opts.scroll === undefined ? 0 : opts.scroll;
@@ -420,6 +424,7 @@ function setSort(next: Sort) {
 }
 
 async function refreshAll(btn: HTMLButtonElement) {
+  const feedId = btn.dataset.feedId;
   const status = $('[data-testid="refresh-status"]')!;
   refreshStatus = null;
   status.hidden = true;
@@ -429,10 +434,15 @@ async function refreshAll(btn: HTMLButtonElement) {
     const r = await api<{ refreshed: number; newItems: number; failed: number }>(
       'POST',
       '/api/feed-items/refresh',
-      {},
+      feedId ? { feedId } : {},
     );
-    refreshStatus =
-      r.failed > 0 ? `Refreshed ${r.refreshed}, ${r.newItems} new, ${r.failed} failed` : `Refreshed ${r.refreshed} · ${r.newItems} new`;
+    refreshStatus = feedId
+      ? r.failed > 0
+        ? 'Refresh failed'
+        : `Refreshed · ${r.newItems} new`
+      : r.failed > 0
+        ? `Refreshed ${r.refreshed}, ${r.newItems} new, ${r.failed} failed`
+        : `Refreshed ${r.refreshed} · ${r.newItems} new`;
     invalidate('feed');
     await reload();
   } catch {
@@ -442,7 +452,7 @@ async function refreshAll(btn: HTMLButtonElement) {
     const b = $<HTMLButtonElement>('[data-testid="refresh-button"]');
     if (b) {
       b.disabled = false;
-      b.textContent = 'Refresh feeds';
+      b.textContent = b.dataset.feedId ? 'Refresh feed' : 'Refresh feeds';
     }
   }
 }
@@ -819,6 +829,14 @@ document.addEventListener('click', (e) => {
       return requestCloseViewer();
     case 'refresh':
       return void refreshAll(btn);
+    case 'toggle-feeds': {
+      const menu = $<HTMLElement>('[data-testid="feed-picker-menu"]');
+      if (!menu) return;
+      const open = menu.hidden;
+      menu.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
+      return;
+    }
     case 'shuffle':
       // Every tap deals a fresh order, so skip the view cache.
       setSort('random');
@@ -866,7 +884,12 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (viewerOpen()) return requestCloseViewer();
   const open = $$<HTMLElement>('[data-modal]').find((m) => !m.hidden);
-  if (open) closeModal(open);
+  if (open) return closeModal(open);
+  const feedMenu = $<HTMLElement>('[data-testid="feed-picker-menu"]');
+  if (feedMenu && !feedMenu.hidden) {
+    feedMenu.hidden = true;
+    $('[data-testid="feeds-menu-button"]')?.setAttribute('aria-expanded', 'false');
+  }
 });
 
 // A gallery's "i / n" counter follows the strip as it is swiped.

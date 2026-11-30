@@ -1,6 +1,6 @@
 import { raw } from 'hono/html';
 import type { Child } from 'hono/jsx';
-import type { FeedDTO, FeedItemDTO, SavedLinkDTO } from '../lib/queries';
+import type { FeedDTO, FeedItemDTO, FeedOption, SavedLinkDTO } from '../lib/queries';
 import type { FilterType, SortOrder, TopicRecord, YouTubeFeedInfo } from '../lib/types';
 import { assets } from '../assets';
 import {
@@ -28,6 +28,15 @@ export function viewHref(type: FilterType, topic: string): string {
   if (topic !== 'ALL') sp.set('topic', topic);
   const q = sp.toString();
   return q ? `${path}?${q}` : path;
+}
+
+/** URL for a feed filtered to one topic and (optionally) one feed. */
+export function feedHref(topic: string, feedId?: string): string {
+  const sp = new URLSearchParams();
+  if (topic !== 'ALL') sp.set('topic', topic);
+  if (feedId) sp.set('feedId', feedId);
+  const q = sp.toString();
+  return q ? `/?${q}` : '/';
 }
 
 export function Document({ children }: { children: Child }) {
@@ -156,16 +165,23 @@ export function FeedItemsChunk({
 
 export function FeedPage({
   topic,
+  feedId,
+  feeds = [],
   sort,
   data,
 }: {
   topic: string;
+  feedId?: string;
+  feeds?: FeedOption[];
   sort: SortOrder;
   data: { items: FeedItemDTO[]; nextCursor: string | null } | { error: string };
 }) {
   const now = new Date();
   const sp = new URLSearchParams({ sort });
   if (topic !== 'ALL') sp.set('topic', topic);
+  if (feedId) sp.set('feedId', feedId);
+  const showFeedsMenu = topic !== 'ALL' && feeds.length > 0;
+  const selectedFeed = showFeedsMenu && feedId ? feeds.find((f) => f.id === feedId) : undefined;
   return (
     <div class="flex flex-col gap-3 pt-3" data-testid="feed-list" data-view="feed" data-current-sort={sort}>
       <div class="flex flex-wrap items-center gap-2">
@@ -173,9 +189,10 @@ export function FeedPage({
           type="button"
           data-act="refresh"
           data-testid="refresh-button"
+          data-feed-id={selectedFeed?.id}
           class="shrink-0 h-9 px-3.5 rounded-full text-sm border border-border bg-transparent active:bg-accent disabled:opacity-50"
         >
-          Refresh feeds
+          {selectedFeed ? 'Refresh feed' : 'Refresh feeds'}
         </button>
         <button
           type="button"
@@ -200,8 +217,51 @@ export function FeedPage({
             </button>
           ))}
         </div>
+        {showFeedsMenu && (
+          <button
+            type="button"
+            data-act="toggle-feeds"
+            data-testid="feeds-menu-button"
+            data-active={selectedFeed ? 'true' : undefined}
+            aria-expanded="false"
+            aria-controls="feed-picker-menu"
+            class="feeds-btn shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-sm border border-border bg-transparent max-w-[180px]"
+          >
+            <span class="truncate">{selectedFeed ? selectedFeed.name : 'Feeds'}</span>
+            <span class="chev" aria-hidden="true">▾</span>
+          </button>
+        )}
         <span class="text-xs text-muted-foreground ml-auto whitespace-nowrap" data-testid="refresh-status" hidden></span>
       </div>
+      {showFeedsMenu && (
+        <div
+          id="feed-picker-menu"
+          data-testid="feed-picker-menu"
+          hidden
+          class="feed-menu rounded-lg border border-border bg-card p-2.5 flex flex-wrap gap-2 max-h-56 overflow-y-auto"
+        >
+          <a
+            href={viewHref('FEED', topic)}
+            data-nav
+            data-testid="feed-pill-ALL"
+            aria-current={!selectedFeed ? 'true' : undefined}
+            class="pill topic-pill inline-flex items-center h-8 px-3 rounded-full text-xs border"
+          >
+            All
+          </a>
+          {feeds.map((f) => (
+            <a
+              href={feedHref(topic, f.id)}
+              data-nav
+              data-testid={`feed-pill-${f.id}`}
+              aria-current={selectedFeed?.id === f.id ? 'true' : undefined}
+              class="pill topic-pill inline-flex items-center h-8 px-3 rounded-full text-xs border max-w-full"
+            >
+              <span class="truncate">{f.name}</span>
+            </a>
+          ))}
+        </div>
+      )}
       <div class="feed-items flex flex-col gap-3">
         {'error' in data ? (
           <EmptyState message="Failed to load feed." />
