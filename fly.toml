@@ -21,6 +21,8 @@ primary_region = 'ams'
   REDLIB_ROBOTS_DISABLE_INDEXING = 'on'
   # Refresh reads each subreddit's posts (with every image and video) from Redlib's RSS output.
   REDLIB_ENABLE_RSS = 'on'
+  # Cloudflare Worker doorbell so the ESP32 only connects to Fly while /led is open.
+  LED_DOORBELL_URL = 'https://not-brainrot-led-doorbell.levelrvstudios.workers.dev/wake'
 
 [[mounts]]
   source = 'data'

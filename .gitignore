@@ -16,3 +16,4 @@ scripts/bench/results/*.tmp
 .DS_Store
 .vscode/
 .idea/
+.wrangler/

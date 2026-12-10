@@ -3,9 +3,10 @@
 // forms.
 
 import { holdAutoplay, initYouTube, playerLive, scheduleAutoplay, stopPlayer, stopPlayerIn, tapVideo, toggleAutoplay, watchVideos } from './youtube';
+import { maybeBackgroundSyncLocation, syncLedPage } from './led';
 
 type Sort = 'recommended' | 'new' | 'random';
-type Kind = 'feed' | 'saved' | 'manage';
+type Kind = 'feed' | 'saved' | 'manage' | 'led';
 interface Entry {
   html?: string;
   at: number;
@@ -60,7 +61,7 @@ function reloadIfStale(res: Response): boolean {
 // ---------- view cache ----------
 
 function kindOf(path: string): Kind {
-  return path === '/saved' ? 'saved' : path === '/manage' ? 'manage' : 'feed';
+  return path === '/saved' ? 'saved' : path === '/manage' ? 'manage' : path === '/led' ? 'led' : 'feed';
 }
 
 /** Cache key = the URL the server renders; "/" carries the client-only sort. */
@@ -151,7 +152,7 @@ function swap(html: string, scroll: number | null) {
 
 /** Instant visual feedback while a view loads: move the pill highlight right away. */
 function markPills(url: URL) {
-  const type = url.pathname === '/saved' ? 'SAVED' : 'FEED';
+  const type = url.pathname === '/saved' ? 'SAVED' : url.pathname === '/led' ? 'LED' : 'FEED';
   const topic = url.searchParams.get('topic') || 'ALL';
   const feedId = url.searchParams.get('feedId') || 'ALL';
   for (const a of $$('[data-testid^="type-pill-"]')) a.toggleAttribute('aria-current', a.dataset.testid === `type-pill-${type}`);
@@ -241,6 +242,7 @@ function hydrate() {
     status.hidden = false;
   }
   watchVideos();
+  syncLedPage();
   observer?.disconnect();
   const sentinel = $<HTMLElement>('.sentinel[data-cursor]');
   if (!sentinel) return;
@@ -945,6 +947,7 @@ if ('serviceWorker' in navigator) {
 
 // Warm the sibling view once the page is idle, so switching Feed/Saved is instant.
 const idle = (window as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback ?? ((cb) => setTimeout(cb, 300));
-window.addEventListener('load', () =>
-  setTimeout(() => idle(() => $$<HTMLAnchorElement>('[data-testid^="type-pill-"]:not([aria-current])').forEach((a) => prefetch(a.href))), 500),
-);
+window.addEventListener('load', () => {
+  setTimeout(() => idle(() => $$<HTMLAnchorElement>('[data-testid^="type-pill-"]:not([aria-current])').forEach((a) => prefetch(a.href))), 500);
+  setTimeout(() => void maybeBackgroundSyncLocation(), 1200);
+});

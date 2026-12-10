@@ -131,6 +131,11 @@ CREATE TABLE IF NOT EXISTS "YouTubeChannel" (
   "filledAt" DATETIME,
   "fillError" TEXT
 );
+CREATE TABLE IF NOT EXISTS "LedSetting" (
+  "key" TEXT NOT NULL PRIMARY KEY,
+  "value" TEXT NOT NULL,
+  "updatedAt" INTEGER NOT NULL
+);
 `);
   dropLegacyFeedType(conn);
   addTopicPosition(conn);

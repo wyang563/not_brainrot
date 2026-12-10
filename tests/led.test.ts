@@ -1,0 +1,445 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { LedHub, ledHub } from '../src/lib/led/hub';
+import { clearWeatherRuntimeCache } from '../src/lib/led/programs/weather';
+import {
+  fetchGoogleWeather,
+  formatHourLabel,
+  mapGoogleCondition,
+  reverseGeocodeLocation,
+} from '../src/lib/led/programs/weather/client';
+import { renderWeatherFrame } from '../src/lib/led/programs/weather/renderer';
+import { resetWeatherLocationCache } from '../src/lib/led/programs/weather/store';
+import { DEFAULT_WEATHER_LOCATION, type WeatherSnapshot } from '../src/lib/led/programs/weather/types';
+import {
+  C64_PALETTE,
+  DEFAULT_DISABLED_PIXELS,
+  applyPixelMask,
+  decodeFrame,
+  decodeHello,
+  decodePalette,
+  encodeFrame,
+  encodeHello,
+  encodePalette,
+} from '../src/lib/led/protocol';
+import { attachLedWebSocket } from '../src/lib/led/ws-server';
+import { request, resetDb } from './helpers';
+
+const ORIG_TOKEN = process.env.LED_AUTH_TOKEN;
+
+beforeEach(async () => {
+  resetDb();
+  resetWeatherLocationCache();
+  clearWeatherRuntimeCache();
+  delete process.env.LED_AUTH_TOKEN;
+  await ledHub.setPower(false);
+  ledHub.selectProgram('weather');
+  ledHub.setDisabledPixels(DEFAULT_DISABLED_PIXELS.map((p) => ({ ...p })));
+});
+
+afterEach(async () => {
+  if (ORIG_TOKEN === undefined) delete process.env.LED_AUTH_TOKEN;
+  else process.env.LED_AUTH_TOKEN = ORIG_TOKEN;
+  await ledHub.setPower(false);
+});
+
+describe('LED wire protocol', () => {
+  it('encodes and decodes 49-byte 0x01 palette messages', () => {
+    const buf = encodePalette(C64_PALETTE);
+    expect(buf.byteLength).toBe(49);
+    expect(buf[0]).toBe(0x01);
+    expect(decodePalette(buf)).toEqual(C64_PALETTE);
+  });
+
+  it('packs pixel indices 8 and 10 into 0x8A, spans row boundaries, and handles odd pixel counts', () => {
+    const pair = encodeFrame(0, 2, 1, new Uint8Array([8, 10]));
+    expect(pair.byteLength).toBe(6);
+    expect(pair[5]).toBe(0x8a);
+
+    const rowSpan = encodeFrame(7, 3, 2, new Uint8Array([1, 2, 8, 10, 14, 15]));
+    expect(Array.from(rowSpan.slice(5))).toEqual([0x12, 0x8a, 0xef]);
+    expect(decodeFrame(rowSpan, 3, 2)).toEqual({
+      frameNumber: 7,
+      pixels: new Uint8Array([1, 2, 8, 10, 14, 15]),
+    });
+
+    const odd = encodeFrame(0x01020304, 3, 3, new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 13]));
+    expect(odd.byteLength).toBe(10);
+    expect(odd[9]).toBe(0xd0);
+    odd[9] = 0xdf;
+    expect(decodeFrame(odd, 3, 3)).toEqual({
+      frameNumber: 0x01020304,
+      pixels: new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 13]),
+    });
+  });
+
+  it('encodes 64x96 frame as 3,077 bytes, decodes 0x03 hello, and masks Board 2 (63, 16)', () => {
+    const hello = encodeHello(64, 96);
+    expect(Array.from(hello)).toEqual([0x03, 0x00, 0x40, 0x00, 0x60]);
+    expect(decodeHello(hello)).toEqual({ width: 64, height: 96 });
+
+    const pixels = new Uint8Array(64 * 96).fill(5);
+    const masked = applyPixelMask(pixels, 64, 96, DEFAULT_DISABLED_PIXELS, 0);
+    expect(masked[48 * 64 + 63]).toBe(0);
+    expect(masked[48 * 64 + 62]).toBe(5);
+    expect(encodeFrame(1, 64, 96, masked).byteLength).toBe(3077);
+  });
+});
+
+describe('LED REST API & /led page', () => {
+  it('renders /led with pill nav, power toggle, canvas, and runnable mini-programs', async () => {
+    const res = await request('/led');
+    const body = await res.text();
+    expect(res.status).toBe(200);
+    expect(body).toContain('data-testid="led-page"');
+    expect(body).toContain('data-testid="type-pill-LED"');
+    expect(body).toContain('data-testid="led-power-toggle"');
+    expect(body).toContain('data-testid="led-canvas"');
+    expect(body).toContain('data-testid="led-program-weather"');
+    expect(body).toContain('data-testid="led-weather-panel"');
+  });
+
+  it('toggles board power and selects mini-programs without exposing backend secrets', async () => {
+    process.env.LED_AUTH_TOKEN = 'super-secret-led-token';
+
+    const pageRes = await request('/led');
+    const pageHtml = await pageRes.text();
+    expect(pageHtml).not.toContain('led-token-input');
+    expect(pageHtml).not.toContain('super-secret-led-token');
+
+    const r0 = await request('/api/led/status');
+    expect(r0.status).toBe(200);
+    const b0 = (await r0.json()) as {
+      data: { power: boolean; programId: string; fps: number; programs: Array<{ id: string }> };
+    };
+    expect(b0.data.power).toBe(false);
+    expect(b0.data.fps).toBe(0);
+    expect(b0.data.programs.map((p) => p.id)).toEqual(['weather']);
+
+    const pOn = await request('/api/led/power', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ power: true }),
+    });
+    expect(pOn.status).toBe(200);
+    const bOn = (await pOn.json()) as { data: { power: boolean; programId: string; fps: number } };
+    expect(bOn.data.power).toBe(true);
+    expect(bOn.data.programId).toBe('weather');
+    expect(bOn.data.fps).toBe(4);
+
+    const pOff = await request('/api/led/power', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ power: false }),
+    });
+    expect(pOff.status).toBe(200);
+    const bOff = (await pOff.json()) as { data: { power: boolean; fps: number } };
+    expect(bOff.data.power).toBe(false);
+    expect(bOff.data.fps).toBe(0);
+
+    const missing = await request('/api/led/program', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ programId: 'does-not-exist' }),
+    });
+    expect(missing.status).toBe(404);
+    const missingBody = (await missing.json()) as { error: { code: string } };
+    expect(missingBody.error.code).toBe('NOT_FOUND');
+  });
+
+  it('persists weather location changes across requests (e.g. San Mateo)', async () => {
+    const r0 = await request('/api/led/weather');
+    expect(r0.status).toBe(200);
+    const b0 = (await r0.json()) as {
+      data: { location: { name: string; lat: number; lon: number }; presets: Array<{ name: string }> };
+    };
+    expect(b0.data.location.name).toBe('SF Bay');
+    expect(b0.data.presets.some((p) => p.name === 'San Mateo')).toBe(true);
+
+    const rPut = await request('/api/led/weather/location', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'San Mateo',
+        region: 'California',
+        country: 'US',
+        lat: 37.563,
+        lon: -122.3255,
+      }),
+    });
+    expect(rPut.status).toBe(200);
+    const bPut = (await rPut.json()) as { data: { location: { name: string; lat: number; lon: number } } };
+    expect(bPut.data.location.name).toBe('San Mateo');
+
+    // Clear in-memory cache to verify SQLite persistence
+    resetWeatherLocationCache();
+    const r1 = await request('/api/led/weather');
+    const b1 = (await r1.json()) as {
+      data: { location: { name: string; lat: number; source: string }; autoLocation: boolean };
+    };
+    expect(b1.data.location.name).toBe('San Mateo');
+    expect(b1.data.location.lat).toBeCloseTo(37.563, 3);
+    expect(b1.data.autoLocation).toBe(false);
+
+    // Background auto-sync should NOT overwrite a manually pinned city unless forced
+    const rSkip = await request('/api/led/weather/location', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Oakland', lat: 37.8044, lon: -122.2712, source: 'auto' }),
+    });
+    expect(rSkip.status).toBe(200);
+    const bSkip = (await rSkip.json()) as { data: { skipped?: boolean; location: { name: string } } };
+    expect(bSkip.data.skipped).toBe(true);
+    expect(bSkip.data.location.name).toBe('San Mateo');
+
+    // Bearer-authenticated iOS Shortcut webhook (POST /api/led/weather/location)
+    process.env.LED_AUTH_TOKEN = 'shortcut-secret-xyz';
+    const rUnauth = await request('/api/led/weather/location', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ latitude: 37.4419, longitude: -122.143, name: 'Palo Alto' }),
+    });
+    expect(rUnauth.status).toBe(401);
+
+    const rShortcut = await request('/api/led/weather/location', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer shortcut-secret-xyz',
+      },
+      body: JSON.stringify({ latitude: 37.4419, longitude: -122.143, name: 'Palo Alto' }),
+    });
+    expect(rShortcut.status).toBe(200);
+    const bShortcut = (await rShortcut.json()) as {
+      data: { autoLocation: boolean; location: { name: string; source: string } };
+    };
+    expect(bShortcut.data.location.name).toBe('Palo Alto');
+    expect(bShortcut.data.location.source).toBe('shortcut');
+    expect(bShortcut.data.autoLocation).toBe(true);
+  });
+
+  it('reverse-geocodes detailed neighborhood, city, state, and postal code via Nominatim', async () => {
+    const fakeFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          address: {
+            suburb: 'Mission',
+            city: 'San Francisco',
+            state: 'California',
+            postcode: '94110',
+            country_code: 'us',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+
+    const loc = await reverseGeocodeLocation(37.7599, -122.4148, fakeFetch);
+    expect(loc).toEqual({
+      name: 'San Francisco',
+      neighborhood: 'Mission',
+      region: 'California',
+      postalCode: '94110',
+      country: 'US',
+      lat: 37.7599,
+      lon: -122.4148,
+    });
+  });
+});
+
+describe('Weather mini-program', () => {
+  it('maps Google Weather conditions and formats hour labels cleanly', () => {
+    expect(mapGoogleCondition('CLEAR', true)).toBe('sunny');
+    expect(mapGoogleCondition('CLEAR', false)).toBe('clear_night');
+    expect(mapGoogleCondition('MOSTLY_CLEAR', true)).toBe('partly_cloudy');
+    expect(mapGoogleCondition('LIGHT_RAIN', true)).toBe('rain');
+    expect(mapGoogleCondition('THUNDERSTORM', true)).toBe('storm');
+    expect(mapGoogleCondition('FOG', true)).toBe('fog');
+    expect(mapGoogleCondition('HEAVY_SNOW', false)).toBe('snow');
+
+    expect(formatHourLabel(0)).toBe('12A');
+    expect(formatHourLabel(7)).toBe('7A');
+    expect(formatHourLabel(12)).toBe('12P');
+    expect(formatHourLabel(17)).toBe('5P');
+  });
+
+  it('parses Google Weather currentConditions + hourly forecast responses', async () => {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('currentConditions:lookup')) {
+        return new Response(
+          JSON.stringify({
+            timeZone: { id: 'America/Los_Angeles' },
+            isDaytime: true,
+            weatherCondition: { type: 'PARTLY_CLOUDY', description: { text: 'Partly cloudy' } },
+            temperature: { degrees: 62.4 },
+            feelsLikeTemperature: { degrees: 60.1 },
+            relativeHumidity: 68,
+            wind: { speed: { value: 11 } },
+            precipitation: { probability: { percent: 15 } },
+            currentConditionsHistory: { maxTemperature: { degrees: 66.2 }, minTemperature: { degrees: 53.7 } },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          forecastHours: Array.from({ length: 18 }, (_, i) => ({
+            displayDateTime: { hours: (9 + i) % 24 },
+            temperature: { degrees: 58 + Math.round(Math.sin(i / 4) * 8) },
+            precipitation: { probability: { percent: 10 } },
+          })),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+
+    const snap = await fetchGoogleWeather(DEFAULT_WEATHER_LOCATION, {
+      apiKey: 'test-key',
+      fetchImpl: fakeFetch,
+    });
+    expect(snap.temp).toBe(62);
+    expect(snap.feelsLike).toBe(60);
+    expect(snap.humidity).toBe(68);
+    expect(snap.windMph).toBe(11);
+    expect(snap.rainPct).toBe(15);
+    expect(snap.condition).toBe('partly_cloudy');
+    expect(snap.hourly.length).toBe(5);
+    expect(snap.high).toBeGreaterThanOrEqual(66);
+    expect(snap.low).toBeLessThanOrEqual(54);
+  });
+
+  it('renders valid 16-color 64x96 sky + temperature curve frames across conditions', () => {
+    const base: WeatherSnapshot = {
+      location: { name: 'San Mateo', region: 'California', country: 'US', lat: 37.563, lon: -122.3255 },
+      temp: 63,
+      feelsLike: 61,
+      high: 68,
+      low: 54,
+      humidity: 64,
+      windMph: 10,
+      rainPct: 10,
+      isDaytime: true,
+      condition: 'partly_cloudy',
+      conditionLabel: 'PARTLY CLOUDY',
+      timeZone: 'America/Los_Angeles',
+      hourly: [
+        { label: '9A', temp: 58, rainPct: 5 },
+        { label: '12P', temp: 64, rainPct: 10 },
+        { label: '3P', temp: 68, rainPct: 10 },
+        { label: '6P', temp: 62, rainPct: 15 },
+        { label: '9P', temp: 56, rainPct: 10 },
+        { label: '12A', temp: 54, rainPct: 5 },
+      ],
+      fetchedAt: Date.now(),
+    };
+
+    for (const cond of ['sunny', 'partly_cloudy', 'cloudy', 'fog', 'rain', 'storm', 'snow', 'clear_night'] as const) {
+      const frame = renderWeatherFrame(64, 96, { ...base, condition: cond }, base.location, 22, null);
+      expect(frame.palette).toHaveLength(16);
+      expect(frame.pixels.length).toBe(64 * 96);
+      expect(Math.max(...frame.pixels)).toBeLessThan(16);
+    }
+
+    const loadingFrame = renderWeatherFrame(64, 96, null, base.location, 3, null);
+    expect(loadingFrame.palette).toHaveLength(16);
+    expect(loadingFrame.pixels.length).toBe(64 * 96);
+  });
+});
+
+describe('LED WebSocket server (/ws/led)', () => {
+  it('enforces Bearer auth for ESP32, stays ON after viewer closes, and blanks + disconnects on Power OFF', async () => {
+    process.env.LED_AUTH_TOKEN = 'ws-test-token-123';
+    const events: string[] = [];
+    const fakeDoorbell = {
+      enabled: () => true,
+      ring: async (ttlMs?: number) => {
+        events.push(`ring:${ttlMs ?? 0}`);
+      },
+      clear: async () => {
+        events.push('clear');
+      },
+    };
+
+    const hub = new LedHub({ doorbell: fakeDoorbell, doorbellRefreshMs: 5_000, doorbellTtlMs: 45_000 });
+    const server = createServer();
+    const wss = attachLedWebSocket(server, hub);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      // 1. Unauthorized device socket is rejected with 401
+      const unauthStatus = await new Promise<number>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/led`);
+        ws.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
+        ws.on('open', () => reject(new Error('Should have rejected unauthorized socket')));
+        ws.on('error', () => {
+          // expected after 401
+        });
+      });
+      expect(unauthStatus).toBe(401);
+
+      // 2. While power is OFF, opening /led viewer does NOT ring the doorbell, and stray ESP32 gets blanked + closed (4000)
+      const viewerWs = new WebSocket(`ws://127.0.0.1:${port}/ws/led?role=viewer`);
+      await new Promise<void>((resolve, reject) => {
+        viewerWs.once('open', () => resolve());
+        viewerWs.once('error', reject);
+      });
+      expect(events).toEqual([]);
+
+      const strayWs = new WebSocket(`ws://127.0.0.1:${port}/ws/led`, {
+        headers: { Authorization: 'Bearer ws-test-token-123' },
+      });
+      const strayClose = new Promise<number>((resolve) => strayWs.once('close', (code) => resolve(code)));
+      await new Promise<void>((resolve, reject) => {
+        strayWs.once('open', () => resolve());
+        strayWs.once('error', reject);
+      });
+      strayWs.send(encodeHello(64, 96));
+      expect(await strayClose).toBe(4000);
+
+      // 3. Turn Power ON -> rings doorbell, ESP32 connects and receives masked Weather frames
+      await hub.setPower(true);
+      expect(events).toContain('ring:45000');
+
+      const received: Uint8Array[] = [];
+      const deviceWs = new WebSocket(`ws://127.0.0.1:${port}/ws/led`, {
+        headers: { Authorization: 'Bearer ws-test-token-123' },
+      });
+      await new Promise<void>((resolve, reject) => {
+        deviceWs.once('open', () => resolve());
+        deviceWs.once('error', reject);
+      });
+      deviceWs.on('message', (data) => received.push(new Uint8Array(data as Buffer)));
+      deviceWs.send(encodeHello(64, 96));
+
+      await new Promise<void>((resolve) => {
+        const check = () => (received.length >= 2 ? resolve() : setTimeout(check, 15));
+        check();
+      });
+      const pal = decodePalette(received[0]);
+      const frame = decodeFrame(received[1], 64, 96);
+      expect(pal[frame.pixels[48 * 64 + 63]]).toEqual([0, 0, 0]);
+      expect(hub.getStatus(true).connected).toBe(true);
+
+      // 4. Closing /led viewer while Power is ON keeps ESP32 connected and streaming (no doorbell clear!)
+      viewerWs.close();
+      await new Promise((r) => setTimeout(r, 120));
+      expect(hub.getStatus(true).connected).toBe(true);
+      expect(events).not.toContain('clear');
+
+      // 5. Turning Power OFF clears doorbell, sends blank black frame, and closes ESP32 with code 4000
+      const powerOffClose = new Promise<number>((resolve) => deviceWs.once('close', (code) => resolve(code)));
+      await hub.setPower(false);
+      expect(await powerOffClose).toBe(4000);
+      expect(events).toContain('clear');
+      const blankPal = decodePalette(received[received.length - 2]);
+      expect(blankPal[0]).toEqual([0, 0, 0]);
+    } finally {
+      await hub.shutdown();
+      wss.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

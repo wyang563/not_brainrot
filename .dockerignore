@@ -8,3 +8,4 @@ data/dev.db*
 coverage
 scripts/bench/results
 .git
+cron-worker

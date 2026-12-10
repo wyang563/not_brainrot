@@ -3,9 +3,13 @@ import type { Child } from 'hono/jsx';
 import { parseFeedItemsQuery } from './api/feed-items';
 import { assets } from './assets';
 import { getItemSummary, listActiveFeedsForTopic, listFeedItems, listFeeds, listSavedLinks } from './lib/queries';
+import { isLedAuthRequired } from './lib/led/auth';
+import { ledHub } from './lib/led/hub';
+import { getAutoWeatherLocation, getWeatherLocation } from './lib/led/programs/weather/store';
 import { listTopics } from './lib/topics';
 import type { SortOrder } from './lib/types';
 import { decodeEntities, reflowText } from './lib/utils';
+import { LedPage } from './views/led';
 import { Document, FeedItemsChunk, FeedPage, Main, ManagePage, NavBar, SavedPage } from './views/pages';
 
 export const pagesRouter = new Hono();
@@ -45,6 +49,19 @@ pagesRouter.get('/saved', (c) => {
 
 pagesRouter.get('/manage', (c) => {
   return render(c, '/manage', 'ALL', <ManagePage topics={listTopics()} feeds={listFeeds()} />);
+});
+
+pagesRouter.get('/led', (c) => {
+  return render(
+    c,
+    '/led',
+    'ALL',
+    <LedPage
+      status={ledHub.getStatus(isLedAuthRequired())}
+      weatherLocation={getWeatherLocation()}
+      weatherAutoLocation={getAutoWeatherLocation()}
+    />,
+  );
 });
 
 /** Next page of cards for infinite scroll (New sort). */

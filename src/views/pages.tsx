@@ -77,7 +77,8 @@ export function Document({ children }: { children: Child }) {
 
 export function NavBar({ path, topic, topics }: { path: string; topic: string; topics: TopicRecord[] }) {
   const onFeedRoute = path === '/' || path === '/saved';
-  const type: FilterType = path === '/saved' ? 'SAVED' : 'FEED';
+  const showTypeRow = onFeedRoute || path === '/led';
+  const type: FilterType | 'LED' = path === '/saved' ? 'SAVED' : path === '/led' ? 'LED' : 'FEED';
   return (
     <header
       data-testid="nav-bar"
@@ -103,7 +104,7 @@ export function NavBar({ path, topic, topics }: { path: string; topic: string; t
           </a>
         </div>
       </div>
-      {onFeedRoute && (
+      {showTypeRow && (
         <div class="mx-auto max-w-2xl">
           <div class="pill-row flex gap-2 overflow-x-auto scrollbar-hide px-3 pb-2" data-testid="type-filter-row">
             {TYPE_OPTIONS.map((opt) => (
@@ -117,20 +118,31 @@ export function NavBar({ path, topic, topics }: { path: string; topic: string; t
                 {opt.label}
               </a>
             ))}
+            <a
+              href="/led"
+              data-nav
+              data-testid="type-pill-LED"
+              aria-current={type === 'LED' ? 'true' : undefined}
+              class="pill type-pill shrink-0 inline-flex items-center justify-center h-9 min-w-[64px] px-3.5 rounded-full text-sm border"
+            >
+              LED
+            </a>
           </div>
-          <div class="pill-row flex gap-2 overflow-x-auto scrollbar-hide px-3 pb-2.5" data-testid="topic-filter-row">
-            {[{ slug: 'ALL', label: 'All' }, ...topics].map((t) => (
-              <a
-                href={viewHref(type, t.slug)}
-                data-nav
-                data-testid={`topic-pill-${t.slug}`}
-                aria-current={topic === t.slug ? 'true' : undefined}
-                class="pill topic-pill shrink-0 inline-flex items-center h-8 px-3 rounded-full text-xs border"
-              >
-                {t.label}
-              </a>
-            ))}
-          </div>
+          {onFeedRoute && (
+            <div class="pill-row flex gap-2 overflow-x-auto scrollbar-hide px-3 pb-2.5" data-testid="topic-filter-row">
+              {[{ slug: 'ALL', label: 'All' }, ...topics].map((t) => (
+                <a
+                  href={viewHref(type as FilterType, t.slug)}
+                  data-nav
+                  data-testid={`topic-pill-${t.slug}`}
+                  aria-current={topic === t.slug ? 'true' : undefined}
+                  class="pill topic-pill shrink-0 inline-flex items-center h-8 px-3 rounded-full text-xs border"
+                >
+                  {t.label}
+                </a>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </header>

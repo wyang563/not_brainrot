@@ -8,6 +8,7 @@ import { feedsApi } from './api/feeds';
 import { feedItemsApi } from './api/feed-items';
 import { savedLinksApi } from './api/saved-links';
 import { hiddenLinksApi } from './api/hidden-links';
+import { ledApi } from './api/led';
 import { pagesRouter } from './pages';
 import { imageCache } from './image-cache';
 import { redlibProxy } from './redlib';
@@ -24,7 +25,7 @@ export const CSP = [
   "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
   "img-src 'self' data: https: blob:",
   "font-src 'self' data:",
-  "connect-src 'self'",
+  "connect-src 'self' ws: wss:",
   "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com",
   // Nothing frames our pages, so a link inside a Redlib frame that reaches one of them can't nest the app.
   "frame-ancestors 'none'",
@@ -166,6 +167,7 @@ export function createApp(opts: { staticRoots?: string[] } = {}): Hono {
   app.route('/api/feed-items', feedItemsApi);
   app.route('/api/saved-links', savedLinksApi);
   app.route('/api/hidden-links', hiddenLinksApi);
+  app.route('/api/led', ledApi);
   app.route('/', pagesRouter);
   return app;
 }
