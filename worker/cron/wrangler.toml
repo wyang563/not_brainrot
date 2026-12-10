@@ -1,0 +1,12 @@
+name = "not-brainrot-cron"
+main = "index.js"
+compatibility_date = "2026-11-24"
+workers_dev = false
+
+[triggers]
+# Fires each minute from :15 to :29; the Worker picks one pseudo-random minute per hour
+# plus a random 0–59s delay for full 0–15 minute jitter without long setTimeout sleeps.
+crons = ["15-29 * * * *"]
+
+[observability]
+enabled = true
