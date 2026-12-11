@@ -5,7 +5,7 @@ import { assets } from './assets';
 import { getItemSummary, listActiveFeedsForTopic, listFeedItems, listFeeds, listSavedLinks } from './lib/queries';
 import { isLedAuthRequired } from './lib/led/auth';
 import { ledHub } from './lib/led/hub';
-import { getAutoWeatherLocation, getWeatherLocation } from './lib/led/programs/weather/store';
+import { getAutoLedLocation, getLedLocation } from './lib/led/location';
 import { listTopics } from './lib/topics';
 import type { SortOrder } from './lib/types';
 import { decodeEntities, reflowText } from './lib/utils';
@@ -58,8 +58,8 @@ pagesRouter.get('/led', (c) => {
     'ALL',
     <LedPage
       status={ledHub.getStatus(isLedAuthRequired())}
-      weatherLocation={getWeatherLocation()}
-      weatherAutoLocation={getAutoWeatherLocation()}
+      location={getLedLocation()}
+      autoLocation={getAutoLedLocation()}
     />,
   );
 });

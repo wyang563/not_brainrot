@@ -1,16 +1,18 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { fail, ok, parseJson } from '../lib/api';
 import { isLedAuthRequired, verifyLedBearerHeader } from '../lib/led/auth';
 import { ledHub } from '../lib/led/hub';
-import { getWeatherRuntimeStatus } from '../lib/led/programs/weather';
-import { reverseGeocodeLocation, searchWeatherLocations } from '../lib/led/programs/weather/client';
 import {
-  getAutoWeatherLocation,
-  setAutoWeatherLocation,
-  setWeatherLocation,
-} from '../lib/led/programs/weather/store';
-import { WEATHER_LOCATION_PRESETS } from '../lib/led/programs/weather/types';
+  LED_LOCATION_PRESETS,
+  getAutoLedLocation,
+  getLedLocation,
+  reverseGeocodeLocation,
+  searchLocations,
+  setAutoLedLocation,
+  setLedLocation,
+} from '../lib/led/location';
+import { getWeatherRuntimeStatus } from '../lib/led/programs/weather';
 
 const SetPowerSchema = z.object({
   power: z.boolean(),
@@ -39,7 +41,7 @@ const DisabledPixelsSchema = z.object({
     .max(256),
 });
 
-const WeatherLocationSchema = z.object({
+const LedLocationSchema = z.object({
   name: z.string().trim().min(1).max(48).optional(),
   neighborhood: z.string().trim().max(48).optional(),
   region: z.string().trim().max(48).optional(),
@@ -47,11 +49,12 @@ const WeatherLocationSchema = z.object({
   country: z.string().trim().max(16).optional(),
   lat: z.number().min(-90).max(90),
   lon: z.number().min(-180).max(180),
+  timeZone: z.string().trim().min(1).max(64).optional(),
   source: z.enum(['auto', 'manual']).optional(),
   force: z.boolean().optional(),
 });
 
-const WeatherAutoSchema = z.object({
+const LocationAutoSchema = z.object({
   auto: z.boolean(),
 });
 
@@ -62,11 +65,80 @@ const ShortcutLocationSchema = z
     latitude: z.number().min(-90).max(90).optional(),
     longitude: z.number().min(-180).max(180).optional(),
     name: z.string().trim().min(1).max(48).optional(),
+    timeZone: z.string().trim().min(1).max(64).optional(),
   })
   .refine(
     (d) => (d.lat !== undefined || d.latitude !== undefined) && (d.lon !== undefined || d.longitude !== undefined),
     { message: 'lat/lon (or latitude/longitude) are required' },
   );
+
+async function handlePutLocation(c: Context) {
+  const parsed = await parseJson(c, LedLocationSchema);
+  if (!parsed.ok) return parsed.response;
+  const { name, neighborhood, region, postalCode, country, lat, lon, timeZone, source, force } = parsed.data;
+  const isAutoPush = source === 'auto';
+
+  // Background phone auto-sync respects manual pins unless explicitly forced
+  if (isAutoPush && !force && !getAutoLedLocation()) {
+    return ok(c, {
+      ...getWeatherRuntimeStatus(),
+      skipped: true,
+      presets: LED_LOCATION_PRESETS,
+    });
+  }
+
+  const resolved = name
+    ? { name, neighborhood, region, postalCode, country, lat, lon, timeZone }
+    : { ...(await reverseGeocodeLocation(lat, lon)), timeZone };
+
+  setAutoLedLocation(isAutoPush);
+
+  const saved = setLedLocation({
+    ...resolved,
+    source: isAutoPush ? 'auto' : 'manual',
+    updatedAt: Date.now(),
+  });
+  return ok(c, {
+    ...getWeatherRuntimeStatus(),
+    location: saved,
+    presets: LED_LOCATION_PRESETS,
+  });
+}
+
+async function handlePostShortcutLocation(c: Context) {
+  if (!verifyLedBearerHeader(c.req.header('authorization'))) {
+    return fail(c, 'Unauthorized', 'UNAUTHORIZED', 401);
+  }
+  const parsed = await parseJson(c, ShortcutLocationSchema);
+  if (!parsed.ok) return parsed.response;
+  const lat = parsed.data.lat ?? parsed.data.latitude!;
+  const lon = parsed.data.lon ?? parsed.data.longitude!;
+  const resolved = parsed.data.name
+    ? { name: parsed.data.name, lat, lon, timeZone: parsed.data.timeZone }
+    : { ...(await reverseGeocodeLocation(lat, lon)), timeZone: parsed.data.timeZone };
+
+  setAutoLedLocation(true);
+  const saved = setLedLocation({
+    ...resolved,
+    source: 'shortcut',
+    updatedAt: Date.now(),
+  });
+  return ok(c, {
+    ...getWeatherRuntimeStatus(),
+    location: saved,
+  });
+}
+
+async function handleSearchLocations(c: Context) {
+  const q = (c.req.query('q') ?? '').trim();
+  if (q.length < 2) return ok(c, { results: [] });
+  try {
+    const results = await searchLocations(q);
+    return ok(c, { results });
+  } catch {
+    return fail(c, 'Location search failed', 'UPSTREAM_ERROR', 502);
+  }
+}
 
 export const ledApi = new Hono();
 
@@ -104,95 +176,37 @@ ledApi.put('/disabled-pixels', async (c) => {
   return ok(c, ledHub.getStatus(isLedAuthRequired()));
 });
 
+// Canonical shared LED location endpoints (used by Weather, Clock, and future location-aware mini-programs)
+ledApi.get('/location', (c) => {
+  return ok(c, {
+    location: getLedLocation(),
+    autoLocation: getAutoLedLocation(),
+    presets: LED_LOCATION_PRESETS,
+  });
+});
+
+ledApi.put('/location', handlePutLocation);
+ledApi.post('/location', handlePostShortcutLocation);
+ledApi.get('/location/search', handleSearchLocations);
+
+// Weather status + legacy aliases kept compatible with existing clients and iOS Shortcuts
 ledApi.get('/weather', (c) => {
   return ok(c, {
     ...getWeatherRuntimeStatus(),
-    presets: WEATHER_LOCATION_PRESETS,
+    presets: LED_LOCATION_PRESETS,
   });
 });
 
 ledApi.put('/weather/auto', async (c) => {
-  const parsed = await parseJson(c, WeatherAutoSchema);
+  const parsed = await parseJson(c, LocationAutoSchema);
   if (!parsed.ok) return parsed.response;
-  setAutoWeatherLocation(parsed.data.auto);
+  setAutoLedLocation(parsed.data.auto);
   return ok(c, {
     ...getWeatherRuntimeStatus(),
-    presets: WEATHER_LOCATION_PRESETS,
+    presets: LED_LOCATION_PRESETS,
   });
 });
 
-ledApi.put('/weather/location', async (c) => {
-  const parsed = await parseJson(c, WeatherLocationSchema);
-  if (!parsed.ok) return parsed.response;
-  const { name, neighborhood, region, postalCode, country, lat, lon, source, force } = parsed.data;
-  const isAutoPush = source === 'auto';
-
-  // Background phone auto-sync respects manual pins unless explicitly forced
-  if (isAutoPush && !force && !getAutoWeatherLocation()) {
-    return ok(c, {
-      ...getWeatherRuntimeStatus(),
-      skipped: true,
-      presets: WEATHER_LOCATION_PRESETS,
-    });
-  }
-
-  const resolved = name
-    ? { name, neighborhood, region, postalCode, country, lat, lon }
-    : await reverseGeocodeLocation(lat, lon);
-
-  if (isAutoPush) {
-    setAutoWeatherLocation(true);
-  } else {
-    setAutoWeatherLocation(false);
-  }
-
-  const saved = setWeatherLocation({
-    ...resolved,
-    source: isAutoPush ? 'auto' : 'manual',
-    updatedAt: Date.now(),
-  });
-  return ok(c, {
-    ...getWeatherRuntimeStatus(),
-    location: saved,
-    presets: WEATHER_LOCATION_PRESETS,
-  });
-});
-
-/**
- * Bearer-authenticated webhook for Apple Shortcuts / automated phone GPS pushes.
- * Example POST body: { "lat": 37.563, "lon": -122.3255 } (or { "latitude", "longitude" })
- */
-ledApi.post('/weather/location', async (c) => {
-  if (!verifyLedBearerHeader(c.req.header('authorization'))) {
-    return fail(c, 'Unauthorized', 'UNAUTHORIZED', 401);
-  }
-  const parsed = await parseJson(c, ShortcutLocationSchema);
-  if (!parsed.ok) return parsed.response;
-  const lat = parsed.data.lat ?? parsed.data.latitude!;
-  const lon = parsed.data.lon ?? parsed.data.longitude!;
-  const resolved = parsed.data.name
-    ? { name: parsed.data.name, lat, lon }
-    : await reverseGeocodeLocation(lat, lon);
-
-  setAutoWeatherLocation(true);
-  const saved = setWeatherLocation({
-    ...resolved,
-    source: 'shortcut',
-    updatedAt: Date.now(),
-  });
-  return ok(c, {
-    ...getWeatherRuntimeStatus(),
-    location: saved,
-  });
-});
-
-ledApi.get('/weather/search', async (c) => {
-  const q = (c.req.query('q') ?? '').trim();
-  if (q.length < 2) return ok(c, { results: [] });
-  try {
-    const results = await searchWeatherLocations(q);
-    return ok(c, { results });
-  } catch {
-    return fail(c, 'Location search failed', 'UPSTREAM_ERROR', 502);
-  }
-});
+ledApi.put('/weather/location', handlePutLocation);
+ledApi.post('/weather/location', handlePostShortcutLocation);
+ledApi.get('/weather/search', handleSearchLocations);

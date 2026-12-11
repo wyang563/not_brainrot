@@ -82,10 +82,11 @@ export async function maybeBackgroundSyncLocation(): Promise<void> {
       writeLastSync(lat, lon);
       return;
     }
-    const res = await fetch('/api/led/weather/location', {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+    const res = await fetch('/api/led/location', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lat, lon, source: 'auto' }),
+      body: JSON.stringify({ lat, lon, timeZone, source: 'auto' }),
     });
     if (res.ok) writeLastSync(lat, lon);
   } catch {
@@ -293,12 +294,9 @@ export function syncLedPage(): void {
       btn.classList.toggle('border-border', !isActive);
       btn.classList.toggle('bg-card', !isActive);
     }
-    if (weatherPanel) {
-      weatherPanel.hidden = activeProgramId !== 'weather';
-      if (activeProgramId === 'weather' && autoLocation && !autoSyncAttempted) {
-        autoSyncAttempted = true;
-        void syncPhoneLocation(false);
-      }
+    if (weatherPanel && autoLocation && !autoSyncAttempted) {
+      autoSyncAttempted = true;
+      void syncPhoneLocation(false);
     }
   }
 
@@ -384,7 +382,7 @@ export function syncLedPage(): void {
     programListeners.push([btn, handler]);
   }
 
-  interface WeatherLoc {
+  interface LedLoc {
     name?: string;
     neighborhood?: string;
     region?: string;
@@ -392,10 +390,11 @@ export function syncLedPage(): void {
     country?: string;
     lat: number;
     lon: number;
+    timeZone?: string;
     source?: 'auto' | 'manual' | 'shortcut';
   }
 
-  function formatLoc(loc: WeatherLoc): string {
+  function formatLoc(loc: LedLoc): string {
     const parts: string[] = [];
     if (loc.neighborhood && loc.name && loc.neighborhood.toLowerCase() !== loc.name.toLowerCase()) {
       parts.push(loc.neighborhood);
@@ -418,7 +417,7 @@ export function syncLedPage(): void {
     }
   }
 
-  function applyAutoUI(enabled: boolean, source?: WeatherLoc['source']) {
+  function applyAutoUI(enabled: boolean, source?: LedLoc['source']) {
     autoLocation = enabled;
     if (weatherPanel) weatherPanel.dataset.weatherAuto = enabled ? '1' : '0';
     if (weatherSourceBadge) {
@@ -427,19 +426,19 @@ export function syncLedPage(): void {
     }
   }
 
-  async function saveWeatherLocation(
-    loc: WeatherLoc,
+  async function saveLocation(
+    loc: LedLoc,
     opts: { source: 'auto' | 'manual'; force?: boolean; quiet?: boolean },
   ) {
     if (!opts.quiet) setWeatherStatus('Updating location…');
     try {
-      const res = await fetch('/api/led/weather/location', {
+      const res = await fetch('/api/led/location', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...loc, source: opts.source, force: opts.force }),
       });
       const body = (await res.json().catch(() => null)) as {
-        data?: { location: WeatherLoc; autoLocation?: boolean; skipped?: boolean };
+        data?: { location: LedLoc; autoLocation?: boolean; skipped?: boolean };
         error?: { message?: string };
       } | null;
       if (!res.ok || !body?.data) {
@@ -489,8 +488,9 @@ export function syncLedPage(): void {
             resolve();
             return;
           }
-          void saveWeatherLocation(
-            { lat, lon },
+          const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+          void saveLocation(
+            { lat, lon, timeZone },
             { source: 'auto', force, quiet: !force },
           ).finally(resolve);
         },
@@ -514,9 +514,9 @@ export function syncLedPage(): void {
     if (q.length < 2) return;
     setWeatherStatus('Searching…');
     try {
-      const res = await fetch(`/api/led/weather/search?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`/api/led/location/search?q=${encodeURIComponent(q)}`);
       const body = (await res.json().catch(() => null)) as {
-        data?: { results: WeatherLoc[] };
+        data?: { results: LedLoc[] };
         error?: { message?: string };
       } | null;
       if (!res.ok || !body?.data) {
@@ -545,7 +545,7 @@ export function syncLedPage(): void {
         coords.textContent = `${r.lat.toFixed(2)}, ${r.lon.toFixed(2)}`;
         item.append(label, coords);
         item.addEventListener('click', () => {
-          void saveWeatherLocation(r, { source: 'manual' });
+          void saveLocation(r, { source: 'manual' });
         });
         weatherSearchResults.appendChild(item);
       }
@@ -559,7 +559,7 @@ export function syncLedPage(): void {
   renderCanvas();
   connectViewer();
   pollTimer = window.setInterval(() => void pollStatus(), 3000);
-  if (autoLocation && activeProgramId === 'weather') {
+  if (autoLocation) {
     autoSyncAttempted = true;
     void syncPhoneLocation(false);
   }

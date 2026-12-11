@@ -1,11 +1,11 @@
 import type { LedStatus } from '../lib/led/hub';
 import {
-  DEFAULT_WEATHER_LOCATION,
+  DEFAULT_LED_LOCATION,
   formatDetailedLocation,
-  type WeatherLocation,
-} from '../lib/led/programs/weather/types';
+  type LedLocation,
+} from '../lib/led/location';
 
-function sourceLabel(source: WeatherLocation['source'], autoLocation: boolean): string {
+function sourceLabel(source: LedLocation['source'], autoLocation: boolean): string {
   if (source === 'shortcut') return 'Shortcut';
   if (autoLocation || source === 'auto') return 'Phone Auto';
   return 'Manual';
@@ -13,12 +13,12 @@ function sourceLabel(source: WeatherLocation['source'], autoLocation: boolean): 
 
 export function LedPage({
   status,
-  weatherLocation = DEFAULT_WEATHER_LOCATION,
-  weatherAutoLocation = true,
+  location = DEFAULT_LED_LOCATION,
+  autoLocation = true,
 }: {
   status: LedStatus;
-  weatherLocation?: WeatherLocation;
-  weatherAutoLocation?: boolean;
+  location?: LedLocation;
+  autoLocation?: boolean;
 }) {
   return (
     <div
@@ -158,25 +158,24 @@ export function LedPage({
       <section
         data-led-weather-panel
         data-testid="led-weather-panel"
-        data-weather-auto={weatherAutoLocation ? '1' : '0'}
-        hidden={status.programId !== 'weather'}
+        data-weather-auto={autoLocation ? '1' : '0'}
         class="rounded-lg border border-border bg-card p-4 flex flex-col gap-3"
       >
         <div class="flex items-start justify-between gap-2 flex-wrap">
           <div class="flex flex-col gap-0.5">
             <div class="flex items-center gap-2">
-              <h2 class="text-sm font-bold">Weather Location</h2>
+              <h2 class="text-sm font-bold">Location</h2>
               <span
                 data-weather-source-badge
                 class="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-background border border-border text-muted-foreground"
               >
-                {sourceLabel(weatherLocation.source, weatherAutoLocation)}
+                {sourceLabel(location.source, autoLocation)}
               </span>
             </div>
             <p class="text-xs text-muted-foreground">
               Active:{' '}
               <strong data-weather-active-label class="text-foreground">
-                {formatDetailedLocation(weatherLocation)}
+                {formatDetailedLocation(location)}
               </strong>
             </p>
           </div>

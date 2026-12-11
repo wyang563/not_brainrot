@@ -3,16 +3,24 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { LedHub, ledHub } from '../src/lib/led/hub';
+import {
+  DEFAULT_LED_LOCATION,
+  getLedLocation,
+  patchLedLocationTimeZone,
+  resetLedLocationCache,
+  resolveLocationTimeZone,
+  reverseGeocodeLocation,
+  setLedLocation,
+} from '../src/lib/led/location';
 import { clearWeatherRuntimeCache } from '../src/lib/led/programs/weather';
 import {
   fetchGoogleWeather,
   formatHourLabel,
   mapGoogleCondition,
-  reverseGeocodeLocation,
 } from '../src/lib/led/programs/weather/client';
 import { renderWeatherFrame } from '../src/lib/led/programs/weather/renderer';
-import { resetWeatherLocationCache } from '../src/lib/led/programs/weather/store';
-import { DEFAULT_WEATHER_LOCATION, type WeatherSnapshot } from '../src/lib/led/programs/weather/types';
+import type { WeatherSnapshot } from '../src/lib/led/programs/weather/types';
+import { computeSunTimes } from '../src/lib/led/solar';
 import {
   C64_PALETTE,
   DEFAULT_DISABLED_PIXELS,
@@ -31,7 +39,7 @@ const ORIG_TOKEN = process.env.LED_AUTH_TOKEN;
 
 beforeEach(async () => {
   resetDb();
-  resetWeatherLocationCache();
+  resetLedLocationCache();
   clearWeatherRuntimeCache();
   delete process.env.LED_AUTH_TOKEN;
   await ledHub.setPower(false);
@@ -179,7 +187,7 @@ describe('LED REST API & /led page', () => {
     expect(bPut.data.location.name).toBe('San Mateo');
 
     // Clear in-memory cache to verify SQLite persistence
-    resetWeatherLocationCache();
+    resetLedLocationCache();
     const r1 = await request('/api/led/weather');
     const b1 = (await r1.json()) as {
       data: { location: { name: string; lat: number; source: string }; autoLocation: boolean };
@@ -251,6 +259,49 @@ describe('LED REST API & /led page', () => {
       lon: -122.4148,
     });
   });
+
+  it('persists shared LED location & timezone via /api/led/location and patchLedLocationTimeZone', async () => {
+    const putRes = await request('/api/led/location', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Tokyo',
+        country: 'JP',
+        lat: 35.6762,
+        lon: 139.6503,
+        timeZone: 'Asia/Tokyo',
+        source: 'manual',
+      }),
+    });
+    expect(putRes.status).toBe(200);
+
+    const getRes = await request('/api/led/location');
+    expect(getRes.status).toBe(200);
+    const body = (await getRes.json()) as { data: { location: { name: string; timeZone?: string } } };
+    expect(body.data.location.name).toBe('Tokyo');
+    expect(body.data.location.timeZone).toBe('Asia/Tokyo');
+    expect(resolveLocationTimeZone(getLedLocation())).toBe('Asia/Tokyo');
+
+    // Patching timezone on a location with no initial timezone persists it cleanly
+    setLedLocation({ name: 'New York', region: 'New York', country: 'US', lat: 40.7128, lon: -74.006 });
+    expect(getLedLocation().timeZone).toBeUndefined();
+    patchLedLocationTimeZone({ lat: 40.7128, lon: -74.006 }, 'America/New_York');
+    expect(getLedLocation().timeZone).toBe('America/New_York');
+  });
+
+  it('computes accurate NOAA sunrise and sunset times across timezones', () => {
+    // San Mateo on Dec 10 (PST): sunrise ~7:14, sunset ~4:51
+    const sfDec = computeSunTimes(37.563, -122.3255, new Date('2026-12-10T20:00:00Z'), 'America/Los_Angeles');
+    expect(sfDec.sunrise).not.toBeNull();
+    expect(sfDec.sunset).not.toBeNull();
+    expect(sfDec.sunriseLabel).toMatch(/^7:1[2-6]$/);
+    expect(sfDec.sunsetLabel).toMatch(/^4:5[0-3]$/);
+
+    // Tokyo on Dec 10 (JST): sunrise ~6:39, sunset ~4:28
+    const tokyoDec = computeSunTimes(35.6762, 139.6503, new Date('2026-12-10T03:00:00Z'), 'Asia/Tokyo');
+    expect(tokyoDec.sunriseLabel).toMatch(/^6:(3[8-9]|4[0-2])$/);
+    expect(tokyoDec.sunsetLabel).toMatch(/^4:2[6-9]$/);
+  });
 });
 
 describe('Weather mini-program', () => {
@@ -300,7 +351,7 @@ describe('Weather mini-program', () => {
       );
     };
 
-    const snap = await fetchGoogleWeather(DEFAULT_WEATHER_LOCATION, {
+    const snap = await fetchGoogleWeather(DEFAULT_LED_LOCATION, {
       apiKey: 'test-key',
       fetchImpl: fakeFetch,
     });

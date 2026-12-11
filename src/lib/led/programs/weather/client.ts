@@ -1,12 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import type {
-  WeatherConditionKind,
-  WeatherHourlyPoint,
-  WeatherLocation,
-  WeatherSnapshot,
-} from './types';
+import type { FetchLike, LedLocation } from '../../location';
+import type { WeatherConditionKind, WeatherHourlyPoint, WeatherSnapshot } from './types';
 
 const GOOGLE_WEATHER_BASE = 'https://weather.googleapis.com/v1';
 
@@ -106,10 +102,8 @@ interface GoogleHourlyResponse {
   }>;
 }
 
-export type FetchLike = typeof fetch;
-
 export async function fetchGoogleWeather(
-  location: WeatherLocation,
+  location: LedLocation,
   options: { apiKey?: string; signal?: AbortSignal; fetchImpl?: FetchLike } = {},
 ): Promise<WeatherSnapshot> {
   const apiKey = options.apiKey ?? resolveGoogleWeatherApiKey();
@@ -198,152 +192,5 @@ export async function fetchGoogleWeather(
     timeZone: current.timeZone?.id ?? 'America/Los_Angeles',
     hourly: sampled,
     fetchedAt: Date.now(),
-  };
-}
-
-interface OpenMeteoGeocodeResult {
-  results?: Array<{
-    name?: string;
-    admin1?: string;
-    country_code?: string;
-    latitude?: number;
-    longitude?: number;
-  }>;
-}
-
-/** Search cities globally via Open-Meteo's free no-key geocoding API (prioritizing US results when ambiguous). */
-export async function searchWeatherLocations(
-  query: string,
-  fetchImpl: FetchLike = fetch,
-): Promise<WeatherLocation[]> {
-  const q = query.trim();
-  if (!q) return [];
-  const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=en&format=json`;
-  const res = await fetchImpl(url);
-  if (!res.ok) return [];
-  const data = (await res.json()) as OpenMeteoGeocodeResult;
-  const rows = (data.results ?? [])
-    .filter(
-      (r): r is Required<Pick<typeof r, 'name' | 'latitude' | 'longitude'>> & typeof r =>
-        typeof r.name === 'string' && typeof r.latitude === 'number' && typeof r.longitude === 'number',
-    )
-    .map((r) => ({
-      name: r.name,
-      region: r.admin1,
-      country: r.country_code,
-      lat: Number(r.latitude.toFixed(4)),
-      lon: Number(r.longitude.toFixed(4)),
-    }));
-
-  // Surface US matches first when the query didn't specify a foreign country
-  rows.sort((a, b) => (a.country === 'US' ? 0 : 1) - (b.country === 'US' ? 0 : 1));
-  return rows.slice(0, 6);
-}
-
-interface NominatimReverseResponse {
-  address?: {
-    neighbourhood?: string;
-    suburb?: string;
-    quarter?: string;
-    hamlet?: string;
-    city?: string;
-    town?: string;
-    village?: string;
-    municipality?: string;
-    county?: string;
-    state?: string;
-    postcode?: string;
-    country_code?: string;
-  };
-}
-
-interface BigDataCloudReverseResponse {
-  city?: string;
-  locality?: string;
-  principalSubdivision?: string;
-  postcode?: string;
-  countryCode?: string;
-}
-
-/**
- * Detailed reverse geocoding from phone GPS coordinates.
- * Primary: OpenStreetMap Nominatim (returns neighborhood/suburb, city, state, postal code).
- * Fallback: BigDataCloud free reverse geocode, then formatted coordinates.
- */
-export async function reverseGeocodeLocation(
-  lat: number,
-  lon: number,
-  fetchImpl: FetchLike = fetch,
-): Promise<WeatherLocation> {
-  const rLat = Number(lat.toFixed(4));
-  const rLon = Number(lon.toFixed(4));
-
-  try {
-    const nomUrl = `https://nominatim.openstreetmap.org/reverse?lat=${encodeURIComponent(rLat)}&lon=${encodeURIComponent(rLon)}&format=jsonv2&zoom=16&addressdetails=1`;
-    const res = await fetchImpl(nomUrl, {
-      headers: { 'User-Agent': 'not-brainrot-led/1.0' },
-    });
-    if (res.ok) {
-      const data = (await res.json()) as NominatimReverseResponse;
-      const addr = data.address;
-      if (addr) {
-        const city = (
-          addr.city ||
-          addr.town ||
-          addr.village ||
-          addr.municipality ||
-          addr.county ||
-          ''
-        ).trim();
-        const neighborhood = (
-          addr.neighbourhood ||
-          addr.suburb ||
-          addr.quarter ||
-          addr.hamlet ||
-          ''
-        ).trim();
-        const name = city || neighborhood;
-        if (name) {
-          return {
-            name,
-            neighborhood: neighborhood && neighborhood !== name ? neighborhood : undefined,
-            region: addr.state?.trim() || undefined,
-            postalCode: addr.postcode?.trim() || undefined,
-            country: addr.country_code?.trim().toUpperCase() || undefined,
-            lat: rLat,
-            lon: rLon,
-          };
-        }
-      }
-    }
-  } catch {
-    // Fall through to secondary reverse geocoder
-  }
-
-  try {
-    const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(rLat)}&longitude=${encodeURIComponent(rLon)}&localityLanguage=en`;
-    const res = await fetchImpl(bdcUrl);
-    if (res.ok) {
-      const data = (await res.json()) as BigDataCloudReverseResponse;
-      const name = (data.city || data.locality || '').trim();
-      if (name) {
-        return {
-          name,
-          region: data.principalSubdivision || undefined,
-          postalCode: data.postcode || undefined,
-          country: data.countryCode || undefined,
-          lat: rLat,
-          lon: rLon,
-        };
-      }
-    }
-  } catch {
-    // Fall back to formatted coordinates
-  }
-
-  return {
-    name: `${rLat.toFixed(2)}, ${rLon.toFixed(2)}`,
-    lat: rLat,
-    lon: rLon,
   };
 }
