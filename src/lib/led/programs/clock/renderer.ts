@@ -1,6 +1,5 @@
 import type { LedFrame } from '../../program';
 import type { Palette } from '../../protocol';
-import type { WeatherConditionKind } from '../weather/types';
 import { TETROMINO_DIGIT_TILINGS, type TetrominoKind } from './tetrominoes';
 
 export interface ClockRenderInput {
@@ -13,9 +12,6 @@ export interface ClockRenderInput {
   second: number;
   /** Seconds elapsed inside the current 15-second refresh cycle (0..15) */
   cycleSec: number;
-  /** Monotonic animation tick (at 30 FPS) for subtle weather icon motion */
-  tick: number;
-  weather: WeatherConditionKind;
   sunriseLabel: string;
   sunsetLabel: string;
 }
@@ -25,8 +21,8 @@ export const TETRIS_CLOCK_PALETTE: Palette = [
   [0x08, 0x0b, 0x12], // 1: Deep obsidian bg
   [0x11, 0x16, 0x22], // 2: Subtle rounded card bay bg
   [0x1e, 0x29, 0x3e], // 3: Hairline / rail track
-  [0x00, 0xe5, 0xff], // 4: I - Cyan (also rain & AM/PM accent)
-  [0xff, 0xd6, 0x28], // 5: O - Yellow (also sun & sunrise ▲)
+  [0x00, 0xe5, 0xff], // 4: I - Cyan (also AM/PM & rail tip)
+  [0xff, 0xd6, 0x28], // 5: O - Yellow (also sunrise ▲)
   [0xc0, 0x62, 0xff], // 6: T - Purple
   [0x32, 0xec, 0x72], // 7: S - Green
   [0xff, 0x4b, 0x5c], // 8: Z - Red
@@ -34,8 +30,8 @@ export const TETRIS_CLOCK_PALETTE: Palette = [
   [0xff, 0x8f, 0x26], // 10: L - Orange (also sunset ▼)
   [0xff, 0xff, 0xff], // 11: Crisp lock flash & brick top-left highlight
   [0x94, 0xa3, 0xb8], // 12: Header date & sunset time silver
-  [0x4e, 0x60, 0x78], // 13: Muted cloud shadow / fog
-  [0xe8, 0xee, 0xf7], // 14: Bright white cloud / sunrise time
+  [0x4e, 0x60, 0x78], // 13: Muted slate
+  [0xe8, 0xee, 0xf7], // 14: Bright sunrise time
   [0x1b, 0x24, 0x36], // 15: AM/PM pill bg
 ];
 
@@ -90,87 +86,6 @@ const FONT_3X5: Record<string, readonly string[]> = {
   '-': ['000', '000', '111', '000', '000'],
   ' ': ['00', '00', '00', '00', '00'],
 };
-
-// Handcrafted 11x7 pixel-art weather icons (fluffy two-bump clouds, 3-tone sun, crescent moon)
-const ICON_SUN_11X7 = [
-  '.....O.....',
-  '..O.SSS.O..',
-  '...SSWSS...',
-  '.O.SSSSS.O.',
-  '...SSSSS...',
-  '..O.SSS.O..',
-  '.....O.....',
-];
-
-const ICON_PARTLY_CLOUDY_11X7 = [
-  '......O.O..',
-  '.....OSSSS.',
-  '..CCC.SSSSO',
-  '.CCCCC.SSS.',
-  'CCCCCCCCCD.',
-  '.DDDDDDDD..',
-  '...........',
-];
-
-const ICON_CLOUDY_11X7 = [
-  '...........',
-  '...CCC.....',
-  '..CCCCC.CC.',
-  '.CCCCCCCCCC',
-  'CCCCCCCCCCD',
-  '.DDDDDDDDD.',
-  '...........',
-];
-
-const ICON_FOG_11X7 = [
-  '...CCC.....',
-  '..CCCCC.CC.',
-  '.DDDDDDDDD.',
-  '...........',
-  '.CCCCCC....',
-  '...DDDDDDD.',
-  '.CCCCC.....',
-];
-
-const ICON_RAIN_11X7 = [
-  '...CCC.....',
-  '..CCCCC.CC.',
-  '.CCCCCCCCCC',
-  '.DDDDDDDDD.',
-  '..R...R..R.',
-  '.R...R..R..',
-  '....R......',
-];
-
-const ICON_STORM_11X7 = [
-  '...CCC.....',
-  '..CCCCC.CC.',
-  '.DDDDDDDDDD',
-  '.SSSSSSSSSS',
-  '....BB..R..',
-  '...BB..R...',
-  '....B......',
-];
-
-const ICON_SNOW_11X7 = [
-  '...CCC.....',
-  '..CCCCC.CC.',
-  '.CCCCCCCCCC',
-  '.DDDDDDDDD.',
-  '.F..F...F..',
-  '...F..F....',
-  '.F.....F...',
-];
-
-const ICON_NIGHT_11X7 = [
-  '....MM..T..',
-  '...MM......',
-  '..MMO......',
-  '..MMO....T.',
-  '...MMO.....',
-  '....MMM....',
-  '...........',
-];
 
 const ICON_TRIANGLE_UP_5X5 = ['.....', '..1..', '.111.', '11111', '.....'];
 const ICON_TRIANGLE_DOWN_5X5 = ['.....', '11111', '.111.', '..1..', '.....'];
@@ -237,127 +152,6 @@ function drawText(buf: Uint8Array, w: number, h: number, x: number, y: number, t
       }
     }
     cx += glyph[0].length + 1;
-  }
-}
-
-function drawWeatherIcon(
-  buf: Uint8Array,
-  w: number,
-  h: number,
-  x: number,
-  y: number,
-  weather: WeatherConditionKind,
-  tick: number,
-): void {
-  if (weather === 'sunny') {
-    const pulse = Math.floor(tick / 14) % 2;
-    for (let gy = 0; gy < ICON_SUN_11X7.length; gy++) {
-      const row = ICON_SUN_11X7[gy];
-      for (let gx = 0; gx < row.length; gx++) {
-        const ch = row[gx];
-        if (ch === 'W') setPx(buf, w, h, x + gx, y + gy, 11);
-        else if (ch === 'S') setPx(buf, w, h, x + gx, y + gy, 5);
-        else if (ch === 'O') {
-          if (pulse === 1 && (gx + gy) % 2 === 1) continue;
-          setPx(buf, w, h, x + gx, y + gy, 10);
-        }
-      }
-    }
-    return;
-  }
-
-  if (weather === 'partly_cloudy') {
-    for (let gy = 0; gy < ICON_PARTLY_CLOUDY_11X7.length; gy++) {
-      const row = ICON_PARTLY_CLOUDY_11X7[gy];
-      for (let gx = 0; gx < row.length; gx++) {
-        const ch = row[gx];
-        if (ch === 'S') setPx(buf, w, h, x + gx, y + gy, 5);
-        else if (ch === 'O') setPx(buf, w, h, x + gx, y + gy, 10);
-        else if (ch === 'C') setPx(buf, w, h, x + gx, y + gy, 14);
-        else if (ch === 'D') setPx(buf, w, h, x + gx, y + gy, 12);
-      }
-    }
-    return;
-  }
-
-  if (weather === 'cloudy') {
-    for (let gy = 0; gy < ICON_CLOUDY_11X7.length; gy++) {
-      const row = ICON_CLOUDY_11X7[gy];
-      for (let gx = 0; gx < row.length; gx++) {
-        if (row[gx] === 'C') setPx(buf, w, h, x + gx, y + gy, 14);
-        else if (row[gx] === 'D') setPx(buf, w, h, x + gx, y + gy, 12);
-      }
-    }
-    return;
-  }
-
-  if (weather === 'fog') {
-    const shift = Math.floor(tick / 18) % 2;
-    for (let gy = 0; gy < ICON_FOG_11X7.length; gy++) {
-      const row = ICON_FOG_11X7[gy];
-      const dx = gy >= 4 ? (gy === 5 ? -shift : shift) : 0;
-      for (let gx = 0; gx < row.length; gx++) {
-        if (row[gx] === 'C') setPx(buf, w, h, x + gx + dx, y + gy, gy < 3 ? 14 : 12);
-        else if (row[gx] === 'D') setPx(buf, w, h, x + gx + dx, y + gy, gy < 3 ? 12 : 13);
-      }
-    }
-    return;
-  }
-
-  if (weather === 'rain') {
-    const dropShift = Math.floor(tick / 6) % 2;
-    for (let gy = 0; gy < ICON_RAIN_11X7.length; gy++) {
-      const row = ICON_RAIN_11X7[gy];
-      for (let gx = 0; gx < row.length; gx++) {
-        const ch = row[gx];
-        if (ch === 'C') setPx(buf, w, h, x + gx, y + gy, 14);
-        else if (ch === 'D') setPx(buf, w, h, x + gx, y + gy, 12);
-        else if (ch === 'R') setPx(buf, w, h, x + gx, y + gy + (gy < 6 ? dropShift : 0), 4);
-      }
-    }
-    return;
-  }
-
-  if (weather === 'storm') {
-    const boltFlash = Math.floor(tick / 8) % 3 === 0 ? 11 : 5;
-    for (let gy = 0; gy < ICON_STORM_11X7.length; gy++) {
-      const row = ICON_STORM_11X7[gy];
-      for (let gx = 0; gx < row.length; gx++) {
-        const ch = row[gx];
-        if (ch === 'C') setPx(buf, w, h, x + gx, y + gy, 14);
-        else if (ch === 'D') setPx(buf, w, h, x + gx, y + gy, 12);
-        else if (ch === 'S') setPx(buf, w, h, x + gx, y + gy, 13);
-        else if (ch === 'B') setPx(buf, w, h, x + gx, y + gy, boltFlash);
-        else if (ch === 'R') setPx(buf, w, h, x + gx, y + gy, 4);
-      }
-    }
-    return;
-  }
-
-  if (weather === 'snow') {
-    const flakeShift = Math.floor(tick / 10) % 2;
-    for (let gy = 0; gy < ICON_SNOW_11X7.length; gy++) {
-      const row = ICON_SNOW_11X7[gy];
-      for (let gx = 0; gx < row.length; gx++) {
-        const ch = row[gx];
-        if (ch === 'C') setPx(buf, w, h, x + gx, y + gy, 14);
-        else if (ch === 'D') setPx(buf, w, h, x + gx, y + gy, 12);
-        else if (ch === 'F') setPx(buf, w, h, x + gx, y + gy + (gy < 6 ? flakeShift : 0), 11);
-      }
-    }
-    return;
-  }
-
-  // clear_night
-  const twinkle = Math.floor(tick / 10) % 3;
-  for (let gy = 0; gy < ICON_NIGHT_11X7.length; gy++) {
-    const row = ICON_NIGHT_11X7[gy];
-    for (let gx = 0; gx < row.length; gx++) {
-      const ch = row[gx];
-      if (ch === 'M') setPx(buf, w, h, x + gx, y + gy, 5);
-      else if (ch === 'O') setPx(buf, w, h, x + gx, y + gy, 10);
-      else if (ch === 'T' && (gx + gy + twinkle) % 3 !== 0) setPx(buf, w, h, x + gx, y + gy, 11);
-    }
   }
 }
 
@@ -461,24 +255,22 @@ export function renderTetrisClockFrame(
   }
   setPx(pixels, width, height, 2 + sec, 83, 11);
 
-  // Compact footer: 11x7 weather pixel icon + ▲ sunrise + ▼ sunset
-  drawWeatherIcon(pixels, width, height, 1, 87, input.weather, input.tick);
-
+  // Clean symmetric footer: ▲ sunrise    ▼ sunset
   for (let gy = 0; gy < ICON_TRIANGLE_UP_5X5.length; gy++) {
     const row = ICON_TRIANGLE_UP_5X5[gy];
     for (let gx = 0; gx < row.length; gx++) {
-      if (row[gx] === '1') setPx(pixels, width, height, 15 + gx, 88 + gy, 5);
+      if (row[gx] === '1') setPx(pixels, width, height, 8 + gx, 88 + gy, 5);
     }
   }
-  drawText(pixels, width, height, 21, 88, input.sunriseLabel, 14);
+  drawText(pixels, width, height, 14, 88, input.sunriseLabel, 14);
 
   for (let gy = 0; gy < ICON_TRIANGLE_DOWN_5X5.length; gy++) {
     const row = ICON_TRIANGLE_DOWN_5X5[gy];
     for (let gx = 0; gx < row.length; gx++) {
-      if (row[gx] === '1') setPx(pixels, width, height, 40 + gx, 88 + gy, 10);
+      if (row[gx] === '1') setPx(pixels, width, height, 37 + gx, 88 + gy, 10);
     }
   }
-  drawText(pixels, width, height, 46, 88, input.sunsetLabel, 12);
+  drawText(pixels, width, height, 43, 88, input.sunsetLabel, 12);
 
   return { palette: TETRIS_CLOCK_PALETTE, pixels };
 }

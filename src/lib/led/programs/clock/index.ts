@@ -7,12 +7,6 @@ import {
 } from '../../location';
 import type { LedProgramDefinition, LedProgramInstance } from '../../program';
 import { computeSunTimes, type SunTimes } from '../../solar';
-import {
-  WEATHER_POLL_INTERVAL_MS,
-  getCachedWeatherSnapshot,
-  refreshWeatherSnapshot,
-} from '../weather';
-import type { WeatherConditionKind, WeatherSnapshot } from '../weather/types';
 import { renderTetrisClockFrame } from './renderer';
 
 export const CLOCK_FPS = 30;
@@ -77,7 +71,6 @@ export function formatZonedWallClock(now: Date, timeZone: string): ZonedWallCloc
     }
   }
 
-  // Fallback safeguard if locale emits non-standard short names
   if (!WEEKDAYS.includes(weekday as (typeof WEEKDAYS)[number])) weekday = 'MON';
   if (!MONTHS.includes(month as (typeof MONTHS)[number])) month = 'JAN';
 
@@ -95,49 +88,17 @@ export function formatZonedWallClock(now: Date, timeZone: string): ZonedWallCloc
   };
 }
 
-function fallbackWeatherKind(hour24: number, sun: SunTimes, now: Date): WeatherConditionKind {
-  if (sun.sunrise && sun.sunset) {
-    return now >= sun.sunrise && now < sun.sunset ? 'sunny' : 'clear_night';
-  }
-  return hour24 >= 6 && hour24 < 19 ? 'sunny' : 'clear_night';
-}
-
 export const clockProgram: LedProgramDefinition = {
   id: 'clock',
   name: 'Tetris Clock',
   kind: 'animation',
-  description: '30 FPS Kinetic Tetris clock (refreshes every 15s) with local sunrise/sunset & weather icon.',
+  description: '30 FPS Kinetic Tetris clock (refreshes every 15s) with local sunrise & sunset.',
   create(width: number, height: number): LedProgramInstance {
     let location: LedLocation = getLedLocation();
-    let weatherSnapshot: WeatherSnapshot | null = getCachedWeatherSnapshot(location);
     let sunCache: { key: string; times: SunTimes } | null = null;
     let startedAtMs = Date.now();
     let disposed = false;
-    let abortCtrl: AbortController | null = null;
-    let pollTimer: NodeJS.Timeout | null = null;
     const pixelScratch = new Uint8Array(width * height);
-
-    const doFetchWeather = async (force = false) => {
-      if (disposed) return;
-      abortCtrl?.abort();
-      abortCtrl = new AbortController();
-      try {
-        const next = await refreshWeatherSnapshot(location, { force, signal: abortCtrl.signal });
-        if (disposed) return;
-        weatherSnapshot = next;
-      } catch (err) {
-        if (disposed || (err instanceof Error && err.name === 'AbortError')) return;
-        // Clock stays fully functional even without Google Weather API key (falls back to day/night icon)
-      }
-    };
-
-    const schedulePoll = () => {
-      if (pollTimer) clearInterval(pollTimer);
-      pollTimer = setInterval(() => {
-        void doFetchWeather(true);
-      }, WEATHER_POLL_INTERVAL_MS);
-      pollTimer.unref?.();
-    };
 
     const unsubscribe = subscribeLedLocation((nextLoc) => {
       if (disposed) return;
@@ -148,19 +109,13 @@ export const clockProgram: LedProgramDefinition = {
         sunCache = null;
       }
       if (coordsChanged) {
-        weatherSnapshot = getCachedWeatherSnapshot(nextLoc);
         startedAtMs = Date.now();
-        schedulePoll();
-        void doFetchWeather(true);
       }
     });
 
-    void doFetchWeather(false);
-    schedulePoll();
-
     return {
       fps: CLOCK_FPS,
-      render(tick: number) {
+      render() {
         const now = new Date();
         const timeZone = resolveLocationTimeZone(location);
         const wall = formatZonedWallClock(now, timeZone);
@@ -175,8 +130,6 @@ export const clockProgram: LedProgramDefinition = {
 
         const elapsedSec = Math.max(0, (now.getTime() - startedAtMs) / 1000);
         const cycleSec = elapsedSec % CLOCK_REFRESH_INTERVAL_SEC;
-        const weatherKind: WeatherConditionKind =
-          weatherSnapshot?.condition ?? fallbackWeatherKind(wall.hour24, sunCache.times, now);
 
         return renderTetrisClockFrame(
           width,
@@ -187,8 +140,6 @@ export const clockProgram: LedProgramDefinition = {
             dateLabel: wall.dateLabel,
             second: wall.second,
             cycleSec,
-            tick,
-            weather: weatherKind,
             sunriseLabel: sunCache.times.sunriseLabel,
             sunsetLabel: sunCache.times.sunsetLabel,
           },
@@ -198,12 +149,6 @@ export const clockProgram: LedProgramDefinition = {
       dispose() {
         disposed = true;
         unsubscribe();
-        if (pollTimer) {
-          clearInterval(pollTimer);
-          pollTimer = null;
-        }
-        abortCtrl?.abort();
-        abortCtrl = null;
       },
     };
   },

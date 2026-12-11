@@ -335,7 +335,7 @@ describe('Tetris Clock mini-program', () => {
     }
   });
 
-  it('formats zoned wall clock across timezones and renders all weather icons cleanly', () => {
+  it('formats zoned wall clock across timezones and renders clean 16-color 64x96 frames', () => {
     const instant = new Date('2026-12-10T22:45:18Z');
     const pst = formatZonedWallClock(instant, 'America/Los_Angeles');
     expect(pst.digits).toBe('0245');
@@ -348,9 +348,8 @@ describe('Tetris Clock mini-program', () => {
     expect(jst.ampm).toBe('AM');
     expect(jst.dateLabel).toBe('FRI DEC 11');
 
-    const kinds = ['sunny', 'partly_cloudy', 'cloudy', 'fog', 'rain', 'storm', 'snow', 'clear_night'] as const;
     const scratch = new Uint8Array(64 * 96);
-    for (const weather of kinds) {
+    for (const cycleSec of [0.5, 2.5, 6.0]) {
       const frame = renderTetrisClockFrame(
         64,
         96,
@@ -359,9 +358,7 @@ describe('Tetris Clock mini-program', () => {
           ampm: 'PM',
           dateLabel: 'THU DEC 10',
           second: 30,
-          cycleSec: 2.5,
-          tick: 75,
-          weather,
+          cycleSec,
           sunriseLabel: '7:13',
           sunsetLabel: '4:50',
         },
