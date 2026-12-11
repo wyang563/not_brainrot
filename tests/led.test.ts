@@ -81,10 +81,15 @@ describe('LED wire protocol', () => {
     expect(decodeHello(hello)).toEqual({ width: 64, height: 96 });
 
     const pixels = new Uint8Array(64 * 96).fill(5);
-    const masked = applyPixelMask(pixels, 64, 96, DEFAULT_DISABLED_PIXELS, 0);
+    const maskTarget = new Uint8Array(64 * 96);
+    const masked = applyPixelMask(pixels, 64, 96, DEFAULT_DISABLED_PIXELS, 0, maskTarget);
+    expect(masked).toBe(maskTarget);
     expect(masked[48 * 64 + 63]).toBe(0);
     expect(masked[48 * 64 + 62]).toBe(5);
-    expect(encodeFrame(1, 64, 96, masked).byteLength).toBe(3077);
+    const frameTarget = new Uint8Array(3077);
+    const encoded = encodeFrame(1, 64, 96, masked, frameTarget);
+    expect(encoded).toBe(frameTarget);
+    expect(encoded.byteLength).toBe(3077);
   });
 });
 

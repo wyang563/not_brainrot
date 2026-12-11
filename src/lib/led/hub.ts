@@ -7,11 +7,13 @@ import {
   DEFAULT_DISABLED_PIXELS,
   DEFAULT_LOGICAL_HEIGHT,
   DEFAULT_LOGICAL_WIDTH,
-  applyPixelMask,
+  FRAME_HEADER_BYTES,
   darkestPaletteIndex,
   decodeHello,
   encodeFrame,
   encodePalette,
+  framePayloadBytes,
+  resolveDisabledPixels,
   type DisabledPixel,
   type Palette,
 } from './protocol';
@@ -45,7 +47,9 @@ interface DeviceConn {
   remoteIp: string;
 }
 
-const MAX_BUFFERED_BYTES = 16 * 1024;
+const MAX_BUFFERED_BYTES = 32 * 1024;
+const FRAME_POOL_SIZE = 16;
+const MAX_LOOP_FPS = 120;
 const POWER_OFF_CLOSE_CODE = 4000;
 
 function rawDataToUint8Array(data: RawData): Uint8Array {
@@ -73,8 +77,13 @@ export class LedHub {
   private tick = 0;
   private frameNumber = 0;
   private timer: NodeJS.Timeout | null = null;
+  private nextTickAtMs = 0;
   private doorbellRefreshTimer: NodeJS.Timeout | null = null;
   private disabledPixels: DisabledPixel[] = DEFAULT_DISABLED_PIXELS.map((p) => ({ ...p }));
+  private resolvedDisabledCoords: Array<[number, number]> = [];
+  private maskScratch: Uint8Array | null = null;
+  private framePool: Uint8Array[] = [];
+  private framePoolIdx = 0;
   private lastPalette: Palette | null = null;
   private lastPaletteMsg: Uint8Array | null = null;
   private lastFrameMsg: Uint8Array | null = null;
@@ -87,6 +96,7 @@ export class LedHub {
     this.doorbell = opts.doorbell ?? defaultDoorbellClient;
     this.doorbellRefreshMs = opts.doorbellRefreshMs ?? 25_000;
     this.doorbellTtlMs = opts.doorbellTtlMs ?? 45_000;
+    this.rebuildBuffersForDimensions();
     this.prepareBlankSnapshot();
   }
 
@@ -168,6 +178,7 @@ export class LedHub {
 
   setDisabledPixels(list: DisabledPixel[]): void {
     this.disabledPixels = list.map((p) => ({ ...p }));
+    this.resolvedDisabledCoords = resolveDisabledPixels(this.disabledPixels, this.width, this.height);
     if (this.power) {
       this.pushTick(true);
     }
@@ -233,6 +244,9 @@ export class LedHub {
       const dimsChanged = dims.width !== this.width || dims.height !== this.height;
       this.width = dims.width;
       this.height = dims.height;
+      if (dimsChanged) {
+        this.rebuildBuffersForDimensions();
+      }
       this.device = { ws, width: dims.width, height: dims.height, connectedAt: Date.now(), remoteIp };
       console.log(`[led] ESP32 connected from ${remoteIp} (${dims.width}x${dims.height})`);
 
@@ -350,11 +364,31 @@ export class LedHub {
     this.updateLoop();
   }
 
+  private rebuildBuffersForDimensions(): void {
+    const pixelCount = this.width * this.height;
+    const msgBytes = FRAME_HEADER_BYTES + framePayloadBytes(this.width, this.height);
+    this.maskScratch = new Uint8Array(pixelCount);
+    this.framePool = Array.from({ length: FRAME_POOL_SIZE }, () => new Uint8Array(msgBytes));
+    this.framePoolIdx = 0;
+    this.resolvedDisabledCoords = resolveDisabledPixels(this.disabledPixels, this.width, this.height);
+  }
+
+  private nextFrameBuffer(): Uint8Array {
+    const expectedLen = FRAME_HEADER_BYTES + framePayloadBytes(this.width, this.height);
+    if (this.framePool.length !== FRAME_POOL_SIZE || this.framePool[0].byteLength !== expectedLen) {
+      this.rebuildBuffersForDimensions();
+    }
+    const buf = this.framePool[this.framePoolIdx];
+    this.framePoolIdx = (this.framePoolIdx + 1) % this.framePool.length;
+    return buf;
+  }
+
   private stopTimer(): void {
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = null;
     }
+    this.nextTickAtMs = 0;
   }
 
   private hasClients(): boolean {
@@ -365,24 +399,59 @@ export class LedHub {
   private updateLoop(): void {
     this.stopTimer();
     if (!this.power) return;
-    const fps = this.instance?.fps ?? 0;
-    if (fps <= 0 || !this.hasClients()) return;
-    const intervalMs = Math.max(16, Math.round(1000 / fps));
-    this.timer = setInterval(() => this.pushTick(false, true), intervalMs);
+    const rawFps = this.instance?.fps ?? 0;
+    if (rawFps <= 0 || !this.hasClients()) return;
+    const periodMs = 1000 / Math.min(MAX_LOOP_FPS, rawFps);
+    this.nextTickAtMs = performance.now() + periodMs;
+    this.scheduleNextTick(periodMs);
+  }
+
+  private scheduleNextTick(periodMs: number): void {
+    const delayMs = Math.max(1, Math.round(this.nextTickAtMs - performance.now()));
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (!this.power || !this.hasClients() || !this.instance) return;
+      this.pushTick(false, true);
+      const now = performance.now();
+      this.nextTickAtMs += periodMs;
+      // Snap forward instead of bursting stale frames if the event loop stalled.
+      if (this.nextTickAtMs < now - periodMs * 2) {
+        this.nextTickAtMs = now + periodMs;
+      }
+      this.scheduleNextTick(periodMs);
+    }, delayMs);
+    this.timer.unref?.();
   }
 
   private pushTick(forcePalette: boolean, sendToClients = true): void {
     if (!this.power || !this.instance) return;
     const frame = this.instance.render(this.tick++);
     const offIndex = darkestPaletteIndex(frame.palette);
-    const maskedPixels = applyPixelMask(frame.pixels, this.width, this.height, this.disabledPixels, offIndex);
+    let maskedPixels = frame.pixels;
+    if (this.resolvedDisabledCoords.length > 0) {
+      if (!this.maskScratch || this.maskScratch.length !== frame.pixels.length) {
+        this.maskScratch = new Uint8Array(frame.pixels.length);
+      }
+      this.maskScratch.set(frame.pixels);
+      const masked = offIndex & 0x0f;
+      for (const [x, y] of this.resolvedDisabledCoords) {
+        this.maskScratch[y * this.width + x] = masked;
+      }
+      maskedPixels = this.maskScratch;
+    }
     const paletteChanged = forcePalette || !palettesEqual(this.lastPalette, frame.palette);
 
     if (paletteChanged) {
       this.lastPalette = frame.palette;
       this.lastPaletteMsg = encodePalette(frame.palette);
     }
-    this.lastFrameMsg = encodeFrame(this.frameNumber++, this.width, this.height, maskedPixels);
+    this.lastFrameMsg = encodeFrame(
+      this.frameNumber++,
+      this.width,
+      this.height,
+      maskedPixels,
+      this.nextFrameBuffer(),
+    );
 
     if (!sendToClients) return;
     if (paletteChanged && this.lastPaletteMsg) {

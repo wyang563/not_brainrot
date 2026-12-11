@@ -131,14 +131,24 @@ export function decodePalette(data: Uint8Array): Rgb[] {
   return palette;
 }
 
-export function encodeFrame(frameNumber: number, width: number, height: number, pixels: Uint8Array): Uint8Array {
+export function encodeFrame(
+  frameNumber: number,
+  width: number,
+  height: number,
+  pixels: Uint8Array,
+  target?: Uint8Array,
+): Uint8Array {
   const pixelCount = width * height;
   if (pixels.length !== pixelCount) {
     throw new RangeError(`Expected ${pixelCount} pixels for ${width}x${height}, got ${pixels.length}`);
   }
   const payloadLen = framePayloadBytes(width, height);
-  const out = new Uint8Array(FRAME_HEADER_BYTES + payloadLen);
-  const view = new DataView(out.buffer);
+  const totalLen = FRAME_HEADER_BYTES + payloadLen;
+  if (target && target.byteLength !== totalLen) {
+    throw new RangeError(`Target buffer must be ${totalLen} bytes, got ${target.byteLength}`);
+  }
+  const out = target ?? new Uint8Array(totalLen);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
   out[0] = FRAME_MSG_TYPE;
   view.setUint32(1, frameNumber >>> 0, false);
 
@@ -219,12 +229,15 @@ export function applyPixelMask(
   height: number,
   disabled: readonly DisabledPixel[],
   offIndex: number,
+  target?: Uint8Array,
 ): Uint8Array {
   const coords = resolveDisabledPixels(disabled, width, height);
   if (coords.length === 0) return pixels;
-  const out = new Uint8Array(pixels);
+  const out = target && target.length === pixels.length ? target : new Uint8Array(pixels.length);
+  out.set(pixels);
+  const masked = offIndex & 0x0f;
   for (const [x, y] of coords) {
-    out[y * width + x] = offIndex & 0x0f;
+    out[y * width + x] = masked;
   }
   return out;
 }

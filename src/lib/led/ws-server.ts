@@ -14,13 +14,22 @@ function rejectUpgrade(socket: Duplex, status: number, text: string): void {
 }
 
 export function attachLedWebSocket(server: UpgradeCapableServer, hub: LedHub): WebSocketServer {
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 64 * 1024,
+    perMessageDeflate: false,
+  });
 
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname !== '/ws/led') {
       rejectUpgrade(socket, 404, 'Not Found');
       return;
+    }
+
+    // Disable Nagle's algorithm so 40-60 FPS binary frames flush immediately without TCP coalescing delay.
+    if ('setNoDelay' in socket && typeof (socket as { setNoDelay?: (noDelay?: boolean) => void }).setNoDelay === 'function') {
+      (socket as { setNoDelay: (noDelay?: boolean) => void }).setNoDelay(true);
     }
 
     const role = url.searchParams.get('role');
