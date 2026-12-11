@@ -12,6 +12,19 @@ import {
   reverseGeocodeLocation,
   setLedLocation,
 } from '../src/lib/led/location';
+import {
+  CALTRAIN_FPS,
+  CALTRAIN_PALETTE,
+  classifyCaltrainTier,
+  clearCaltrainGtfsCache,
+  clearCaltrainRuntimeCache,
+  fetchCaltrainSnapshot,
+  findClosestCaltrainStation,
+  formatCountdownLabel,
+  parseFive11VehicleMonitoring,
+  renderCaltrainFrame,
+} from '../src/lib/led/programs/caltrain';
+import type { CaltrainGtfsData } from '../src/lib/led/programs/caltrain/gtfs';
 import { CLOCK_FPS, formatZonedWallClock } from '../src/lib/led/programs/clock';
 import { renderTetrisClockFrame } from '../src/lib/led/programs/clock/renderer';
 import { TETROMINO_DIGIT_TILINGS } from '../src/lib/led/programs/clock/tetrominoes';
@@ -50,6 +63,8 @@ beforeEach(async () => {
   resetDb();
   resetLedLocationCache();
   clearWeatherRuntimeCache();
+  clearCaltrainRuntimeCache();
+  clearCaltrainGtfsCache();
   delete process.env.LED_AUTH_TOKEN;
   await ledHub.setPower(false);
   ledHub.selectProgram('weather');
@@ -122,6 +137,7 @@ describe('LED REST API & /led page', () => {
     expect(body).toContain('data-testid="led-program-weather"');
     expect(body).toContain('data-testid="led-program-clock"');
     expect(body).toContain('data-testid="led-program-nyan-cat"');
+    expect(body).toContain('data-testid="led-program-caltrain"');
     expect(body).toContain('data-testid="led-weather-panel"');
   });
 
@@ -140,7 +156,7 @@ describe('LED REST API & /led page', () => {
     };
     expect(b0.data.power).toBe(false);
     expect(b0.data.fps).toBe(0);
-    expect(b0.data.programs.map((p) => p.id)).toEqual(['weather', 'clock', 'nyan-cat']);
+    expect(b0.data.programs.map((p) => p.id)).toEqual(['weather', 'clock', 'nyan-cat', 'caltrain']);
 
     const pOn = await request('/api/led/power', {
       method: 'POST',
@@ -639,5 +655,171 @@ describe('Nyan Cat mini-program', () => {
     const body = (await res.json()) as { data: { programId: string; fps: number } };
     expect(body.data.programId).toBe('nyan-cat');
     expect(body.data.fps).toBe(NYAN_FPS);
+  });
+});
+
+describe('Caltrain mini-program (Design 1A)', () => {
+  it('picks Hillsdale as closest station for Hillsdale coords and groups Express + Limited together', () => {
+    const hld = findClosestCaltrainStation(37.5416, -122.3041);
+    expect(hld.station.id).toBe('hillsdale');
+    expect(hld.station.shortName).toBe('HILLSDALE');
+    expect(hld.distanceMiles).toBeLessThan(0.25);
+
+    const pa = findClosestCaltrainStation(37.4432, -122.1643);
+    expect(pa.station.id).toBe('palo_alto');
+
+    expect(classifyCaltrainTier('Express', '508')).toBe('express');
+    expect(classifyCaltrainTier('Limited', '411')).toBe('express');
+    expect(classifyCaltrainTier('', '414')).toBe('express');
+    expect(classifyCaltrainTier('Local Weekday', '122')).toBe('local');
+    expect(classifyCaltrainTier('South County', '802')).toBe('local');
+  });
+
+  it('parses BOM-prefixed 511 VehicleMonitoring JSON, merges GTFS fallback, and renders Design 1A cleanly', async () => {
+    const now = new Date('2026-12-11T16:30:00Z'); // 08:30:00 AM Pacific (Friday)
+    const nowMs = now.getTime();
+    const stopToStation = new Map<string, string>([
+      ['70111', 'hillsdale'],
+      ['70112', 'hillsdale'],
+      ['70011', 'san_francisco'],
+      ['70262', 'sj_diridon'],
+    ]);
+
+    const fakeGtfs: CaltrainGtfsData = {
+      fetchedAt: nowMs,
+      stopToStation,
+      calendars: [
+        {
+          serviceId: 'wkdy',
+          days: [false, true, true, true, true, true, false],
+          startDate: '20260101',
+          endDate: '20271231',
+        },
+      ],
+      exceptions: [],
+      trips: [
+        {
+          tripId: '120',
+          trainNum: '120',
+          serviceId: 'wkdy',
+          direction: 'N',
+          tier: 'local',
+          calls: [
+            { stationId: 'sj_diridon', secOfDay: 8 * 3600 + 10 * 60, trackFrac: 1.0 },
+            { stationId: 'hillsdale', secOfDay: 8 * 3600 + 42 * 60, trackFrac: 0.46 },
+            { stationId: 'san_francisco', secOfDay: 9 * 3600 + 10 * 60, trackFrac: 0.0 },
+          ],
+        },
+        {
+          tripId: '411',
+          trainNum: '411',
+          serviceId: 'wkdy',
+          direction: 'S',
+          tier: 'express',
+          calls: [
+            { stationId: 'san_francisco', secOfDay: 8 * 3600 + 20 * 60, trackFrac: 0.0 },
+            { stationId: 'hillsdale', secOfDay: 8 * 3600 + 44 * 60, trackFrac: 0.46 },
+            { stationId: 'sj_diridon', secOfDay: 9 * 3600 + 15 * 60, trackFrac: 1.0 },
+          ],
+        },
+      ],
+    };
+
+    const siriBomJson =
+      '\uFEFF' +
+      JSON.stringify({
+        Siri: {
+          ServiceDelivery: {
+            VehicleMonitoringDelivery: {
+              VehicleActivity: [
+                {
+                  MonitoredVehicleJourney: {
+                    PublishedLineName: 'Limited',
+                    DirectionRef: 'N',
+                    FramedVehicleJourneyRef: { DatedVehicleJourneyRef: '408' },
+                    VehicleLocation: { Latitude: '37.4859', Longitude: '-122.2315' },
+                    OnwardCalls: {
+                      OnwardCall: [
+                        {
+                          StopPointRef: '70111',
+                          ExpectedDepartureTime: new Date(nowMs + 4 * 60_000).toISOString(),
+                        },
+                      ],
+                    },
+                  },
+                },
+                {
+                  MonitoredVehicleJourney: {
+                    PublishedLineName: 'Local Weekday',
+                    DirectionRef: 'S',
+                    FramedVehicleJourneyRef: { DatedVehicleJourneyRef: '121' },
+                    VehicleLocation: { Latitude: '37.5999', Longitude: '-122.3868' },
+                    MonitoredCall: {
+                      StopPointRef: '70112',
+                      ExpectedArrivalTime: new Date(nowMs + 9 * 60_000).toISOString(),
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      });
+
+    const parsedLive = parseFive11VehicleMonitoring(siriBomJson, stopToStation, nowMs);
+    expect(parsedLive.trains).toHaveLength(2);
+    expect(parsedLive.trains[0].tier).toBe('express'); // Limited grouped into express
+    expect(parsedLive.trains[0].direction).toBe('N');
+    expect(parsedLive.trains[1].tier).toBe('local');
+    expect(parsedLive.trains[1].direction).toBe('S');
+
+    const hillsdaleLoc = {
+      ...DEFAULT_LED_LOCATION,
+      name: 'San Mateo',
+      neighborhood: 'Hillsdale',
+      lat: 37.5416,
+      lon: -122.3041,
+    };
+
+    const snap = await fetchCaltrainSnapshot(hillsdaleLoc, {
+      now,
+      gtfsData: fakeGtfs,
+      apiKey: 'fake-511-key',
+      fetchFn: async () => new Response(siriBomJson, { status: 200 }),
+    });
+
+    expect(snap.source).toBe('511-live');
+    expect(snap.station.id).toBe('hillsdale');
+    expect(snap.trains).toHaveLength(2);
+    expect(formatCountdownLabel(snap.nextExpress.nbMs, nowMs)).toEqual({ label: '4M', soon: true });
+    expect(formatCountdownLabel(snap.nextLocal.sbMs, nowMs)).toEqual({ label: '9M', soon: false });
+    // Static GTFS fills in upcoming directions not yet in 511 live OnwardCalls
+    expect(formatCountdownLabel(snap.nextLocal.nbMs, nowMs)).toEqual({ label: '12M', soon: false });
+    expect(formatCountdownLabel(snap.nextExpress.sbMs, nowMs)).toEqual({ label: '14M', soon: false });
+
+    const scratch = new Uint8Array(64 * 96);
+    const f0 = renderCaltrainFrame(64, 96, snap, hillsdaleLoc, 0, nowMs, scratch);
+    expect(f0.palette).toEqual(CALTRAIN_PALETTE);
+    expect(f0.pixels).toBe(scratch);
+    const f0Copy = new Uint8Array(f0.pixels);
+    const f3 = new Uint8Array(renderCaltrainFrame(64, 96, snap, hillsdaleLoc, 3, nowMs, scratch).pixels);
+    expect(f3).not.toEqual(f0Copy); // Animated forward Blue/Orange direction pulse advances
+  });
+
+  it('activates caltrain at 12 FPS via /api/led/program when powered on', async () => {
+    await request('/api/led/power', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ power: true }),
+    });
+    const res = await request('/api/led/program', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ programId: 'caltrain' }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: { programId: string; fps: number } };
+    expect(body.data.programId).toBe('caltrain');
+    expect(body.data.fps).toBe(CALTRAIN_FPS);
   });
 });
