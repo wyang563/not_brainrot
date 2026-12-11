@@ -15,6 +15,12 @@ import {
 import { CLOCK_FPS, formatZonedWallClock } from '../src/lib/led/programs/clock';
 import { renderTetrisClockFrame } from '../src/lib/led/programs/clock/renderer';
 import { TETROMINO_DIGIT_TILINGS } from '../src/lib/led/programs/clock/tetrominoes';
+import {
+  NYAN_FPS,
+  NYAN_LOOP_FRAMES,
+  NYAN_PALETTE,
+  renderNyanCatFrame,
+} from '../src/lib/led/programs/nyan-cat';
 import { clearWeatherRuntimeCache } from '../src/lib/led/programs/weather';
 import {
   fetchGoogleWeather,
@@ -115,6 +121,7 @@ describe('LED REST API & /led page', () => {
     expect(body).toContain('data-testid="led-canvas"');
     expect(body).toContain('data-testid="led-program-weather"');
     expect(body).toContain('data-testid="led-program-clock"');
+    expect(body).toContain('data-testid="led-program-nyan-cat"');
     expect(body).toContain('data-testid="led-weather-panel"');
   });
 
@@ -133,7 +140,7 @@ describe('LED REST API & /led page', () => {
     };
     expect(b0.data.power).toBe(false);
     expect(b0.data.fps).toBe(0);
-    expect(b0.data.programs.map((p) => p.id)).toEqual(['weather', 'clock']);
+    expect(b0.data.programs.map((p) => p.id)).toEqual(['weather', 'clock', 'nyan-cat']);
 
     const pOn = await request('/api/led/power', {
       method: 'POST',
@@ -585,5 +592,52 @@ describe('LED WebSocket server (/ws/led)', () => {
       wss.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+describe('Nyan Cat mini-program', () => {
+  it('renders a seamless 72-frame 64x96 16-color loop with rainbow, Pop-Tart, cat face, and stars', () => {
+    expect(NYAN_PALETTE).toHaveLength(16);
+
+    const scratch = new Uint8Array(64 * 96);
+    const f0 = renderNyanCatFrame(64, 96, 0, scratch);
+    expect(f0.pixels).toBe(scratch);
+    const f0Copy = new Uint8Array(f0.pixels);
+
+    // Every pixel is a valid 4-bit palette index
+    const usedColors = new Set<number>();
+    for (const px of f0Copy) {
+      expect(px).toBeGreaterThanOrEqual(0);
+      expect(px).toBeLessThan(16);
+      usedColors.add(px);
+    }
+    // Rainbow (10..15), Pop-Tart tan/pink/sprinkle (6..8), blush (9), gray (4), white (3), space (1), outline (0)
+    for (const idx of [0, 1, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) {
+      expect(usedColors.has(idx)).toBe(true);
+    }
+
+    // Animation advances between frames and loops cleanly back to frame 0 at NYAN_LOOP_FRAMES
+    const f3 = new Uint8Array(renderNyanCatFrame(64, 96, 3, scratch).pixels);
+    expect(f3).not.toEqual(f0Copy);
+
+    const fLoop = new Uint8Array(renderNyanCatFrame(64, 96, NYAN_LOOP_FRAMES, scratch).pixels);
+    expect(fLoop).toEqual(f0Copy);
+  });
+
+  it('activates nyan-cat at 12 FPS via /api/led/program when powered on', async () => {
+    await request('/api/led/power', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ power: true }),
+    });
+    const res = await request('/api/led/program', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ programId: 'nyan-cat' }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: { programId: string; fps: number } };
+    expect(body.data.programId).toBe('nyan-cat');
+    expect(body.data.fps).toBe(NYAN_FPS);
   });
 });
