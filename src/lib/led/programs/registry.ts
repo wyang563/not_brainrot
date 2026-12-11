@@ -1,4 +1,5 @@
 import type { LedProgramDefinition, LedProgramSummary } from '../program';
+import { clockProgram } from './clock';
 import { weatherProgram } from './weather';
 
 /**
@@ -6,7 +7,7 @@ import { weatherProgram } from './weather';
  * Each program lives in its own subfolder (`programs/<id>/index.ts`).
  * Add future games, static images, GIFs, or feed widgets here to expose them on /led and /api/led.
  */
-const PROGRAMS: readonly LedProgramDefinition[] = [weatherProgram];
+const PROGRAMS: readonly LedProgramDefinition[] = [weatherProgram, clockProgram];
 
 const BY_ID = new Map<string, LedProgramDefinition>(PROGRAMS.map((p) => [p.id, p]));
 

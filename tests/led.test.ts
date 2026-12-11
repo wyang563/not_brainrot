@@ -12,6 +12,9 @@ import {
   reverseGeocodeLocation,
   setLedLocation,
 } from '../src/lib/led/location';
+import { CLOCK_FPS, formatZonedWallClock } from '../src/lib/led/programs/clock';
+import { renderTetrisClockFrame } from '../src/lib/led/programs/clock/renderer';
+import { TETROMINO_DIGIT_TILINGS } from '../src/lib/led/programs/clock/tetrominoes';
 import { clearWeatherRuntimeCache } from '../src/lib/led/programs/weather';
 import {
   fetchGoogleWeather,
@@ -111,6 +114,7 @@ describe('LED REST API & /led page', () => {
     expect(body).toContain('data-testid="led-power-toggle"');
     expect(body).toContain('data-testid="led-canvas"');
     expect(body).toContain('data-testid="led-program-weather"');
+    expect(body).toContain('data-testid="led-program-clock"');
     expect(body).toContain('data-testid="led-weather-panel"');
   });
 
@@ -129,7 +133,7 @@ describe('LED REST API & /led page', () => {
     };
     expect(b0.data.power).toBe(false);
     expect(b0.data.fps).toBe(0);
-    expect(b0.data.programs.map((p) => p.id)).toEqual(['weather']);
+    expect(b0.data.programs.map((p) => p.id)).toEqual(['weather', 'clock']);
 
     const pOn = await request('/api/led/power', {
       method: 'POST',
@@ -301,6 +305,93 @@ describe('LED REST API & /led page', () => {
     const tokyoDec = computeSunTimes(35.6762, 139.6503, new Date('2026-12-10T03:00:00Z'), 'Asia/Tokyo');
     expect(tokyoDec.sunriseLabel).toMatch(/^6:(3[8-9]|4[0-2])$/);
     expect(tokyoDec.sunsetLabel).toMatch(/^4:2[6-9]$/);
+  });
+});
+
+describe('Tetris Clock mini-program', () => {
+  it('has valid non-overlapping acyclic gravity-drop tetromino tilings for digits 0-9', () => {
+    for (let d = 0; d <= 9; d++) {
+      const pieces = TETROMINO_DIGIT_TILINGS[String(d)];
+      expect(pieces.length).toBeGreaterThanOrEqual(6);
+      const occupied = new Set<string>();
+      for (const piece of pieces) {
+        expect(piece.cells.length).toBe(4);
+        for (const [cx, cy] of piece.cells) {
+          expect(cx).toBeGreaterThanOrEqual(0);
+          expect(cx).toBeLessThan(6);
+          expect(cy).toBeGreaterThanOrEqual(0);
+          expect(cy).toBeLessThan(8);
+          // No previously landed piece may sit strictly above a cell of this piece in the same column
+          for (let aboveY = 0; aboveY < cy; aboveY++) {
+            expect(occupied.has(`${cx},${aboveY}`)).toBe(false);
+          }
+        }
+        for (const [cx, cy] of piece.cells) {
+          const key = `${cx},${cy}`;
+          expect(occupied.has(key)).toBe(false);
+          occupied.add(key);
+        }
+      }
+    }
+  });
+
+  it('formats zoned wall clock across timezones and renders all weather icons cleanly', () => {
+    const instant = new Date('2026-12-10T22:45:18Z');
+    const pst = formatZonedWallClock(instant, 'America/Los_Angeles');
+    expect(pst.digits).toBe('0245');
+    expect(pst.ampm).toBe('PM');
+    expect(pst.dateLabel).toBe('THU DEC 10');
+    expect(pst.second).toBe(18);
+
+    const jst = formatZonedWallClock(instant, 'Asia/Tokyo');
+    expect(jst.digits).toBe('0745');
+    expect(jst.ampm).toBe('AM');
+    expect(jst.dateLabel).toBe('FRI DEC 11');
+
+    const kinds = ['sunny', 'partly_cloudy', 'cloudy', 'fog', 'rain', 'storm', 'snow', 'clear_night'] as const;
+    const scratch = new Uint8Array(64 * 96);
+    for (const weather of kinds) {
+      const frame = renderTetrisClockFrame(
+        64,
+        96,
+        {
+          digits: '1014',
+          ampm: 'PM',
+          dateLabel: 'THU DEC 10',
+          second: 30,
+          cycleSec: 2.5,
+          tick: 75,
+          weather,
+          sunriseLabel: '7:13',
+          sunsetLabel: '4:50',
+        },
+        scratch,
+      );
+      expect(frame.palette.length).toBe(16);
+      expect(frame.pixels).toBe(scratch);
+      expect(frame.pixels.length).toBe(64 * 96);
+      for (const px of frame.pixels) {
+        expect(px).toBeGreaterThanOrEqual(0);
+        expect(px).toBeLessThan(16);
+      }
+    }
+  });
+
+  it('activates clock program at 30 FPS via /api/led/program', async () => {
+    await request('/api/led/power', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ power: true }),
+    });
+    const res = await request('/api/led/program', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ programId: 'clock' }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { data: { programId: string; fps: number } };
+    expect(body.data.programId).toBe('clock');
+    expect(body.data.fps).toBe(CLOCK_FPS);
   });
 });
 
