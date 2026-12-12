@@ -10,6 +10,7 @@ import {
 import {
   classifyCaltrainTier,
   findClosestCaltrainStation,
+  getStationTrackFrac,
   projectGeoToTrackFrac,
   type CaltrainDirection,
   type CaltrainStation,
@@ -18,13 +19,23 @@ import {
 
 const FIVE11_VEHICLE_MONITORING_URL = 'https://api.511.org/transit/VehicleMonitoring';
 
+export interface TrainTrackCall {
+  arrMs: number;
+  depMs: number;
+  trackFrac: number;
+}
+
 export interface LiveTrainMarker {
   id: string;
   direction: CaltrainDirection;
   tier: CaltrainTier;
-  /** Position along the SF (0.0) -> SJ (1.0) rail corridor. */
+  /** Position along the SF (0.0) -> SJ (1.0) rail corridor at snapshot time. */
   trackFrac: number;
   live: boolean;
+  /** Optional real-time stop timeline for smooth, consistent live interpolation between polls. */
+  timeline?: TrainTrackCall[];
+  /** True when the live GPS coordinate was fresh at fetch time (before falling back to call interpolation). */
+  gpsFresh?: boolean;
 }
 
 export interface CaltrainNextPair {
@@ -73,6 +84,7 @@ interface Five11Journey {
   LineRef?: string;
   PublishedLineName?: string;
   DirectionRef?: string;
+  DestinationName?: string;
   FramedVehicleJourneyRef?: { DatedVehicleJourneyRef?: string };
   VehicleRef?: string;
   VehicleLocation?: { Latitude?: string | number; Longitude?: string | number };
@@ -112,7 +124,65 @@ function parseIsoMs(iso?: string): number | null {
 }
 
 /**
+ * Interpolate a train's position along the SF (0.0) -> SJ (1.0) corridor at `nowMs` from its
+ * stop timeline. Returns `null` if the train has already finished its trip or hasn't started yet.
+ */
+export function interpolateTimelineFrac(
+  timeline: readonly TrainTrackCall[],
+  nowMs: number,
+  options: { preDepartureGraceMs?: number; postTerminalGraceMs?: number } = {},
+): number | null {
+  if (timeline.length === 0) return null;
+  const preGrace = options.preDepartureGraceMs ?? 15 * 60_000;
+  const postGrace = options.postTerminalGraceMs ?? 60_000;
+  const first = timeline[0];
+  const last = timeline[timeline.length - 1];
+
+  if (nowMs < first.arrMs - preGrace) return null;
+  if (nowMs > last.depMs + postGrace) return null;
+  if (nowMs <= first.depMs) return first.trackFrac;
+  if (nowMs >= last.arrMs) return last.trackFrac;
+
+  for (let i = 0; i < timeline.length; i++) {
+    const c = timeline[i];
+    // Dwelling at station i
+    if (nowMs >= c.arrMs && nowMs <= c.depMs) {
+      return c.trackFrac;
+    }
+    // Moving between station i and station i + 1
+    if (i + 1 < timeline.length) {
+      const next = timeline[i + 1];
+      if (nowMs >= c.depMs && nowMs <= next.arrMs) {
+        const span = Math.max(1, next.arrMs - c.depMs);
+        const u = (nowMs - c.depMs) / span;
+        return c.trackFrac + u * (next.trackFrac - c.trackFrac);
+      }
+    }
+  }
+  return last.trackFrac;
+}
+
+/**
+ * Resolve the effective on-track position of a train marker at `nowMs` (returns null if finished/unstarted).
+ */
+export function resolveTrainTrackFrac(train: LiveTrainMarker, nowMs: number): number | null {
+  if (train.timeline && train.timeline.length >= 2 && !train.gpsFresh) {
+    return interpolateTimelineFrac(train.timeline, nowMs);
+  }
+  if (train.timeline && train.timeline.length >= 1) {
+    const first = train.timeline[0];
+    const last = train.timeline[train.timeline.length - 1];
+    if (nowMs < first.arrMs - 15 * 60_000 || nowMs > last.depMs + 90_000) {
+      return null;
+    }
+  }
+  return train.trackFrac;
+}
+
+/**
  * Parse 511.org SIRI VehicleMonitoring JSON (handles UTF-8 BOM + single-item vs array quirks).
+ * Filters out finished ghost trains and unstarted far-future consist assignments, and falls back
+ * to OnwardCalls ETA interpolation whenever 511's GPS telemetry lags > 2 min behind live time.
  */
 export function parseFive11VehicleMonitoring(
   rawText: string,
@@ -132,47 +202,105 @@ export function parseFive11VehicleMonitoring(
 
     const lat = Number(j.VehicleLocation?.Latitude);
     const lon = Number(j.VehicleLocation?.Longitude);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat === 0 || lon === 0) continue;
+    const hasGps = Number.isFinite(lat) && Number.isFinite(lon) && lat !== 0 && lon !== 0;
 
     const dirRaw = String(j.DirectionRef ?? '').toUpperCase();
     const direction: CaltrainDirection = dirRaw.startsWith('S') || dirRaw === '1' ? 'S' : 'N';
     const trainNum = j.FramedVehicleJourneyRef?.DatedVehicleJourneyRef || j.VehicleRef || '';
     const lineName = j.PublishedLineName || j.LineRef || '';
     const tier = classifyCaltrainTier(lineName, trainNum);
-    const trackFrac = projectGeoToTrackFrac(lat, lon);
-
-    trains.push({
-      id: trainNum || `${direction}-${trains.length}`,
-      direction,
-      tier,
-      trackFrac,
-      live: true,
-    });
 
     // Collect live predicted arrival times across MonitoredCall + OnwardCalls
     const allCalls: Five11Call[] = [];
     if (j.MonitoredCall) allCalls.push(j.MonitoredCall);
     for (const c of asArray(j.OnwardCalls?.OnwardCall)) allCalls.push(c);
 
+    const timeline: TrainTrackCall[] = [];
     for (const call of allCalls) {
       const stopRef = call.StopPointRef ? String(call.StopPointRef) : '';
       const stationId = stopToStation.get(stopRef);
       if (!stationId) continue;
-      const etaMs =
-        parseIsoMs(call.ExpectedDepartureTime) ??
+      const arrMs =
         parseIsoMs(call.ExpectedArrivalTime) ??
+        parseIsoMs(call.AimedArrivalTime) ??
+        parseIsoMs(call.ExpectedDepartureTime) ??
+        parseIsoMs(call.AimedDepartureTime);
+      const depMs =
+        parseIsoMs(call.ExpectedDepartureTime) ??
         parseIsoMs(call.AimedDepartureTime) ??
-        parseIsoMs(call.AimedArrivalTime);
-      if (etaMs === null || etaMs < nowMs - 30_000) continue;
+        arrMs;
+      if (arrMs === null || depMs === null) continue;
 
-      const key = `${stationId}|${tier}|${direction}`;
-      let list = stationEtas.get(key);
-      if (!list) {
-        list = [];
-        stationEtas.set(key, list);
+      timeline.push({
+        arrMs,
+        depMs: Math.max(arrMs, depMs),
+        trackFrac: getStationTrackFrac(stationId),
+      });
+
+      if (arrMs >= nowMs - 30_000) {
+        const key = `${stationId}|${tier}|${direction}`;
+        let list = stationEtas.get(key);
+        if (!list) {
+          list = [];
+          stationEtas.set(key, list);
+        }
+        list.push(arrMs);
       }
-      list.push(etaMs);
     }
+
+    // 511 omits the final terminus from OnwardCalls (e.g. stops at 22nd Street 4 min before SF).
+    // Synthesize the terminal arrival call when DestinationName is SF or San Jose so trains glide cleanly to terminus.
+    if (timeline.length > 0) {
+      const last = timeline[timeline.length - 1];
+      const dest = (j.DestinationName ?? '').toLowerCase();
+      if (direction === 'N' && dest.includes('san francisco') && last.trackFrac > 0.01) {
+        timeline.push({
+          arrMs: last.depMs + 4 * 60_000,
+          depMs: last.depMs + 4 * 60_000,
+          trackFrac: 0.0,
+        });
+      } else if (direction === 'S' && (dest.includes('san jose') || dest.includes('tamien')) && last.trackFrac < 0.99) {
+        timeline.push({
+          arrMs: last.depMs + 4 * 60_000,
+          depMs: last.depMs + 4 * 60_000,
+          trackFrac: 1.0,
+        });
+      }
+    }
+
+    // Drop trains with no stop timeline (usually yard/parked transponders)
+    if (timeline.length === 0) {
+      continue;
+    }
+
+    const firstCall = timeline[0];
+    const lastCall = timeline[timeline.length - 1];
+
+    // Drop finished ghost trains (> 60s past final terminus) and unstarted far-future trips (> 15m before first stop,
+    // allowing up to 15m between Express stops while still filtering 20m+ terminal/yard ghost trips).
+    if (nowMs > lastCall.depMs + 60_000) continue;
+    if (nowMs < firstCall.arrMs - 15 * 60_000) continue;
+
+    // Validate 511's GPS telemetry freshness AND spatial consistency with live OnwardCalls ETAs:
+    // 511 occasionally freezes VehicleLocation for 15-25 min while OnwardCalls keep advancing.
+    const interpolated = interpolateTimelineFrac(timeline, nowMs);
+    const gpsFrac = hasGps ? projectGeoToTrackFrac(lat, lon) : null;
+    const gpsCloseToTimeline =
+      gpsFrac !== null && (interpolated === null || Math.abs(gpsFrac - interpolated) <= 0.12);
+    const gpsFresh = hasGps && firstCall.depMs >= nowMs - 2 * 60_000 && gpsCloseToTimeline;
+    const trackFrac = gpsFresh && gpsFrac !== null
+      ? gpsFrac
+      : interpolated ?? gpsFrac ?? firstCall.trackFrac;
+
+    trains.push({
+      id: trainNum || `${direction}-${trains.length}`,
+      direction,
+      tier,
+      trackFrac: Math.max(0.01, Math.min(0.99, trackFrac)),
+      live: true,
+      timeline,
+      gpsFresh,
+    });
   }
 
   for (const list of stationEtas.values()) {

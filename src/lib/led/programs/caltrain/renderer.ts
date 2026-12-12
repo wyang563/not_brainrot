@@ -1,7 +1,7 @@
 import type { LedLocation } from '../../location';
 import type { LedFrame } from '../../program';
 import type { Palette } from '../../protocol';
-import type { CaltrainSnapshot } from './client';
+import { resolveTrainTrackFrac, type CaltrainSnapshot } from './client';
 import {
   findClosestCaltrainStation,
   geoToMapPx,
@@ -409,10 +409,12 @@ export function renderCaltrainFrame(
   // Design 1A: Draw every live train centered squarely ON the rail with animated forward Blue/Orange direction pulse
   const trains = snapshot?.trains ?? [];
   for (const tr of trains) {
-    const frac = Math.max(0.02, Math.min(0.98, tr.trackFrac));
+    const resolvedFrac = resolveTrainTrackFrac(tr, nowMs);
+    if (resolvedFrac === null) continue;
+    const frac = Math.max(0.02, Math.min(0.98, resolvedFrac));
     const [tx, ty] = trackFracToMapPx(frac);
-    const ix = Math.round(tx);
-    const iy = Math.round(ty);
+    const ix = Math.round(tx - 0.5);
+    const iy = Math.round(ty - 0.5);
     const bodyColor = tr.tier === 'express' ? RED : WHITE;
     const dirColor = tr.direction === 'N' ? BLUE : ORANGE;
 

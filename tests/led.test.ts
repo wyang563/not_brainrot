@@ -822,4 +822,87 @@ describe('Caltrain mini-program (Design 1A)', () => {
     expect(body.data.programId).toBe('caltrain');
     expect(body.data.fps).toBe(CALTRAIN_FPS);
   });
+
+  it('filters finished/unstarted 511 ghost trains and interpolates when 511 GPS freezes', () => {
+    const nowMs = Date.parse('2026-12-12T20:03:00Z');
+    const stopToStation = new Map<string, string>([
+      ['70021', '22nd_street'],
+      ['70111', 'hillsdale'],
+      ['70141', 'redwood_city'],
+      ['70221', 'sunnyvale'],
+    ]);
+
+    const payload = JSON.stringify({
+      Siri: {
+        ServiceDelivery: {
+          VehicleMonitoringDelivery: {
+            VehicleActivity: [
+              // 1. Finished ghost train (arrived 22nd St 10m ago, frozen GPS at Hillsdale!)
+              {
+                MonitoredVehicleJourney: {
+                  PublishedLineName: 'Local Weekend',
+                  DirectionRef: 'N',
+                  DestinationName: 'San Francisco',
+                  FramedVehicleJourneyRef: { DatedVehicleJourneyRef: '613' },
+                  VehicleLocation: { Latitude: '37.5424', Longitude: '-122.3016' },
+                  MonitoredCall: {
+                    StopPointRef: '70021',
+                    ExpectedArrivalTime: new Date(nowMs - 10 * 60_000).toISOString(),
+                  },
+                },
+              },
+              // 2. Far-future unstarted ghost trip (2.5 hours in the future)
+              {
+                MonitoredVehicleJourney: {
+                  PublishedLineName: 'Local Weekend',
+                  DirectionRef: 'N',
+                  DestinationName: 'San Francisco',
+                  FramedVehicleJourneyRef: { DatedVehicleJourneyRef: '627' },
+                  VehicleLocation: { Latitude: '37.5424', Longitude: '-122.3016' },
+                  MonitoredCall: {
+                    StopPointRef: '70141',
+                    ExpectedArrivalTime: new Date(nowMs + 150 * 60_000).toISOString(),
+                  },
+                },
+              },
+              // 3. Active train whose GPS froze 20m ago at Sunnyvale, while OnwardCalls bracket Redwood City -> Hillsdale NOW!
+              {
+                MonitoredVehicleJourney: {
+                  PublishedLineName: 'Local Weekend',
+                  DirectionRef: 'N',
+                  DestinationName: 'San Francisco',
+                  FramedVehicleJourneyRef: { DatedVehicleJourneyRef: '619' },
+                  VehicleLocation: { Latitude: '37.3789', Longitude: '-122.0315' },
+                  MonitoredCall: {
+                    StopPointRef: '70221',
+                    ExpectedArrivalTime: new Date(nowMs - 20 * 60_000).toISOString(),
+                  },
+                  OnwardCalls: {
+                    OnwardCall: [
+                      {
+                        StopPointRef: '70141',
+                        ExpectedArrivalTime: new Date(nowMs - 2 * 60_000).toISOString(),
+                        ExpectedDepartureTime: new Date(nowMs - 2 * 60_000).toISOString(),
+                      },
+                      {
+                        StopPointRef: '70111',
+                        ExpectedArrivalTime: new Date(nowMs + 6 * 60_000).toISOString(),
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    const parsed = parseFive11VehicleMonitoring(payload, stopToStation, nowMs);
+    expect(parsed.trains.map((t) => t.id)).toEqual(['619']);
+    expect(parsed.trains[0].gpsFresh).toBe(false);
+    // Interpolated ~25% of the way from Redwood City (~0.55) to Hillsdale (~0.41) -> ~0.51, NOT frozen at Sunnyvale (~0.83)!
+    expect(parsed.trains[0].trackFrac).toBeGreaterThan(0.45);
+    expect(parsed.trains[0].trackFrac).toBeLessThan(0.56);
+  });
 });
