@@ -14,28 +14,28 @@ export const CALTRAIN_FPS = 12;
 const MAP_W = 64;
 const MAP_H = 64;
 
-// Design 1A: Midnight Bay Atlas 16-color palette
+// Design 1A (Option C): Warm Bronze Rail + Pure-Black LED Cutouts + White LOC / Red EXP
 export const CALTRAIN_PALETTE: Palette = [
-  [0x04, 0x0b, 0x1a], // 0: Deep Bay / Ocean water
-  [0x0b, 0x15, 0x28], // 1: Footer card bg
-  [0x18, 0x1e, 0x2a], // 2: Peninsula & East Bay land (charcoal slate)
-  [0x28, 0x35, 0x4a], // 3: Subtle coastline edge / bridges / dividers
-  [0x74, 0x92, 0xb8], // 4: Distinct luminous Caltrain rail line
-  [0xb8, 0xc8, 0xdc], // 5: Secondary crisp text (silver)
+  [0x00, 0x00, 0x00], // 0: Pure Black (true LED off — optical bloom cutout around trains & rail casing)
+  [0x04, 0x0c, 0x1e], // 1: Deep Bay / Ocean water
+  [0x13, 0x18, 0x23], // 2: Peninsula & East Bay land (dark charcoal slate)
+  [0x20, 0x2c, 0x40], // 3: Subtle coastline edge / bridges / dividers
+  [0x62, 0x54, 0x42], // 4: Warm Bronze/Taupe Caltrain rail (opposite color wheel from Blue ▲N & White LOC!)
+  [0xa8, 0xb8, 0xce], // 5: Secondary crisp text (silver)
   [0xff, 0xff, 0xff], // 6: Pure White (Local trains / primary numbers)
-  [0xff, 0x22, 0x38], // 7: Caltrain Red (Express/Limited trains & badge)
+  [0xff, 0x1a, 0x30], // 7: Blazing Caltrain Red (Express/Limited trains & badge)
   [0x46, 0x52, 0x66], // 8: LOC badge bg
-  [0x98, 0x14, 0x22], // 9: Dark Red accent
+  [0x0b, 0x13, 0x24], // 9: Footer card bg
   [0x1b, 0x4a, 0x86], // 10: Dim Blue accent
-  [0xff, 0xca, 0x28], // 11: Amber Gold (closest station beacon)
-  [0x78, 0x52, 0x0c], // 12: Dark Amber (station halo)
-  [0x2a, 0xe6, 0x6a], // 13: Live Green (arriving soon / live dot)
-  [0x48, 0xa2, 0xff], // 14: Bright Sky Blue (NB ▲ SF arrow + NB pulse)
-  [0xff, 0x82, 0x28], // 15: Bright Orange (SB ▼ SJ arrow + SB pulse)
+  [0xff, 0xc8, 0x24], // 11: Amber Gold (closest station beacon)
+  [0x74, 0x4e, 0x0a], // 12: Dark Amber (station halo)
+  [0x28, 0xee, 0x6e], // 13: Live Green (arriving soon / live dot)
+  [0x28, 0xb8, 0xff], // 14: Vivid Electric Blue (NB ▲ SF arrow + NB pulse)
+  [0xff, 0x78, 0x18], // 15: Vivid Orange (SB ▼ SJ arrow + SB pulse)
 ];
 
-const WATER = 0;
-const CARD = 1;
+const BLACK = 0;
+const WATER = 1;
 const LAND = 2;
 const COAST = 3;
 const RAIL = 4;
@@ -43,6 +43,7 @@ const SILVER = 5;
 const WHITE = 6;
 const RED = 7;
 const LOC_BG = 8;
+const CARD = 9;
 const AMBER = 11;
 const AMBER_DARK = 12;
 const GREEN = 13;
@@ -242,7 +243,7 @@ function buildBaseBayMap(): Uint8Array {
       const ny = ry + dy;
       if (nx >= 0 && nx < MAP_W && ny >= 0 && ny < MAP_H) {
         const nIdx = ny * MAP_W + nx;
-        if (!trackSet.has(nIdx)) buf[nIdx] = WATER;
+        if (!trackSet.has(nIdx)) buf[nIdx] = BLACK;
       }
     }
   }
@@ -406,12 +407,26 @@ export function renderCaltrainFrame(
   setPx(buf, width, height, uix, uiy + 1, AMBER);
   setPx(buf, width, height, uix, uiy, pulse ? WHITE : AMBER);
 
-  // Design 1A: Draw every live train centered squarely ON the rail with animated forward Blue/Orange direction pulse.
+  // Design 1A (Option C): Draw every live train centered squarely ON the rail inside a 1px pure-black LED bloom cutout
+  // with an animated forward Electric-Blue (▲N) / Orange (▼S) directional pulse.
   // Alternate draw order every ~1s so opposing NB/SB trains passing at the same pixel both stay visible on-track,
   // and skip South County trains south of the SF-SJ map frame so they don't pile up on SJ Diridon.
   const trains = snapshot?.trains ?? [];
   const flipOrder = Math.floor(tick / CALTRAIN_FPS) % 2 === 1;
   const count = trains.length;
+
+  interface ResolvedTrainDraw {
+    ix: number;
+    iy: number;
+    bodyColor: number;
+    dirColor: number;
+    a1x: number;
+    a1y: number;
+    a2x: number;
+    a2y: number;
+  }
+  const draws: ResolvedTrainDraw[] = [];
+
   for (let i = 0; i < count; i++) {
     const tr = trains[flipOrder ? count - 1 - i : i];
     if (tr.southOfMap) continue;
@@ -421,21 +436,39 @@ export function renderCaltrainFrame(
     const [tx, ty] = trackFracToMapPx(frac);
     const ix = Math.round(tx - 0.5);
     const iy = Math.round(ty - 0.5);
-    const bodyColor = tr.tier === 'express' ? RED : WHITE;
-    const dirColor = tr.direction === 'N' ? BLUE : ORANGE;
+    const ahead1 = trackFracToMapPx(tr.direction === 'N' ? frac - 0.026 : frac + 0.026);
+    const ahead2 = trackFracToMapPx(tr.direction === 'N' ? frac - 0.052 : frac + 0.052);
+    draws.push({
+      ix,
+      iy,
+      bodyColor: tr.tier === 'express' ? RED : WHITE,
+      dirColor: tr.direction === 'N' ? BLUE : ORANGE,
+      a1x: Math.round(ahead1[0]),
+      a1y: Math.round(ahead1[1]),
+      a2x: Math.round(ahead2[0]),
+      a2y: Math.round(ahead2[1]),
+    });
 
-    const ahead1 = trackFracToMapPx(tr.direction === 'N' ? frac - 0.024 : frac + 0.024);
-    const ahead2 = trackFracToMapPx(tr.direction === 'N' ? frac - 0.048 : frac + 0.048);
-
-    fillRect(buf, width, height, ix, iy, 2, 2, bodyColor);
-    if (anim3 === 0) {
-      setPx(buf, width, height, Math.round(ahead1[0]), Math.round(ahead1[1]), dirColor);
-    } else if (anim3 === 1) {
-      setPx(buf, width, height, Math.round(ahead1[0]), Math.round(ahead1[1]), dirColor);
-      setPx(buf, width, height, Math.round(ahead2[0]), Math.round(ahead2[1]), dirColor);
-    } else {
-      setPx(buf, width, height, Math.round(ahead2[0]), Math.round(ahead2[1]), dirColor);
+    // Pass 1: Carve a rounded 4x4 pure-black optical pocket so rail LEDs never bleed into train dots
+    for (let dy = -1; dy <= 2; dy++) {
+      for (let dx = -1; dx <= 2; dx++) {
+        if ((dx === -1 || dx === 2) && (dy === -1 || dy === 2)) continue;
+        setPx(buf, width, height, ix + dx, iy + dy, BLACK);
+      }
     }
+  }
+
+  // Pass 2: Draw bright train dots + forward directional pulses on top of all cutouts
+  for (const d of draws) {
+    if (anim3 === 0) {
+      setPx(buf, width, height, d.a1x, d.a1y, d.dirColor);
+    } else if (anim3 === 1) {
+      setPx(buf, width, height, d.a1x, d.a1y, d.dirColor);
+      setPx(buf, width, height, d.a2x, d.a2y, d.dirColor);
+    } else {
+      setPx(buf, width, height, d.a2x, d.a2y, d.dirColor);
+    }
+    fillRect(buf, width, height, d.ix, d.iy, 2, 2, d.bodyColor);
   }
 
   // Board 3 Footer (y=64..95): Closest Station + Next Local & Next Express/Limited NB & SB timetable
