@@ -12,8 +12,11 @@ import {
 } from './stations';
 
 export const CALTRAIN_FPS = 12;
-export const CALTRAIN_PANE_DURATION_SEC = 15;
-export const CALTRAIN_PANE_TICKS = CALTRAIN_FPS * CALTRAIN_PANE_DURATION_SEC; // 180 ticks per 15s pane
+export const CALTRAIN_MAP_PANE_SEC = 20;
+export const CALTRAIN_STATIONS_PANE_SEC = 10;
+export const CALTRAIN_MAP_PANE_TICKS = CALTRAIN_FPS * CALTRAIN_MAP_PANE_SEC; // 240 ticks (20s)
+export const CALTRAIN_STATIONS_PANE_TICKS = CALTRAIN_FPS * CALTRAIN_STATIONS_PANE_SEC; // 120 ticks (10s)
+export const CALTRAIN_CYCLE_TICKS = CALTRAIN_MAP_PANE_TICKS + CALTRAIN_STATIONS_PANE_TICKS; // 360 ticks (30s)
 
 const MAP_W = 64;
 const MAP_H = 64;
@@ -623,14 +626,18 @@ export function renderCaltrainStationsPane(
   const viewH = Math.max(1, clipY1 - clipY0 - 8);
   const maxScroll = Math.max(0, totalTrackH - viewH);
 
-  // Smooth 15s pan profile: hold 1.5s at San Francisco, ease smoothly to San Jose over 11.5s, hold 2.0s at San Jose
-  const tickInPane = ((tick % CALTRAIN_PANE_TICKS) + CALTRAIN_PANE_TICKS) % CALTRAIN_PANE_TICKS;
+  // Smooth 10s pan profile: hold 1.0s at San Francisco, ease smoothly to San Jose over 7.5s, hold 1.5s at San Jose
+  const tickInCycle = ((tick % CALTRAIN_CYCLE_TICKS) + CALTRAIN_CYCLE_TICKS) % CALTRAIN_CYCLE_TICKS;
+  const tickInPane =
+    tickInCycle >= CALTRAIN_MAP_PANE_TICKS
+      ? tickInCycle - CALTRAIN_MAP_PANE_TICKS
+      : tickInCycle % CALTRAIN_STATIONS_PANE_TICKS;
   const secInPane = tickInPane / CALTRAIN_FPS;
   let panFrac = 0;
-  if (secInPane < 1.5) {
+  if (secInPane < 1.0) {
     panFrac = 0;
-  } else if (secInPane < 13.0) {
-    const u = (secInPane - 1.5) / 11.5;
+  } else if (secInPane < 8.5) {
+    const u = (secInPane - 1.0) / 7.5;
     panFrac = u * u * (3 - 2 * u);
   } else {
     panFrac = 1;
@@ -773,9 +780,9 @@ export function renderCaltrainStationsPane(
 }
 
 /**
- * Render the active Caltrain frame, alternating every 15 seconds between:
- * - Pane 1: SF Bay Area live map + closest-station LOC/EXP footer
- * - Pane 2: Smooth vertical pan across all SF -> San Jose stations on a two-way track
+ * Render the active Caltrain frame, alternating in a 30-second cycle:
+ * - Pane 1 (20s): SF Bay Area live map + closest-station LOC/EXP footer
+ * - Pane 2 (10s): Smooth vertical pan across all SF -> San Jose stations on a two-way track
  */
 export function renderCaltrainFrame(
   width: number,
@@ -787,8 +794,9 @@ export function renderCaltrainFrame(
   target?: Uint8Array,
   paneOverride?: 'map' | 'stations',
 ): LedFrame {
+  const tickInCycle = ((Math.floor(tick) % CALTRAIN_CYCLE_TICKS) + CALTRAIN_CYCLE_TICKS) % CALTRAIN_CYCLE_TICKS;
   const pane: 'map' | 'stations' =
-    paneOverride ?? (Math.floor(Math.max(0, tick) / CALTRAIN_PANE_TICKS) % 2 === 0 ? 'map' : 'stations');
+    paneOverride ?? (tickInCycle < CALTRAIN_MAP_PANE_TICKS ? 'map' : 'stations');
   if (pane === 'stations') {
     return renderCaltrainStationsPane(width, height, snapshot, location, tick, nowMs, target);
   }

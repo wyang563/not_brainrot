@@ -29,10 +29,13 @@ export {
 } from './client';
 export { clearCaltrainGtfsCache, computeScheduledState, parseCaltrainGtfsZip } from './gtfs';
 export {
+  CALTRAIN_CYCLE_TICKS,
   CALTRAIN_FPS,
+  CALTRAIN_MAP_PANE_SEC,
+  CALTRAIN_MAP_PANE_TICKS,
   CALTRAIN_PALETTE,
-  CALTRAIN_PANE_DURATION_SEC,
-  CALTRAIN_PANE_TICKS,
+  CALTRAIN_STATIONS_PANE_SEC,
+  CALTRAIN_STATIONS_PANE_TICKS,
   formatCountdownLabel,
   renderCaltrainFrame,
   renderCaltrainMapPane,
@@ -56,7 +59,7 @@ export const caltrainProgram: LedProgramDefinition = {
   id: 'caltrain',
   name: 'Caltrain',
   kind: 'animation',
-  description: 'Alternates every 15s between the SF Bay Area live map (with LOC/EXP footer) and a scrolling all-stations two-way track.',
+  description: 'Alternates between the SF Bay Area live map (20s, with LOC/EXP footer) and a scrolling all-stations track (10s).',
   create(width: number, height: number): LedProgramInstance {
     let location: LedLocation = getLedLocation();
     let snapshot: CaltrainSnapshot | null =

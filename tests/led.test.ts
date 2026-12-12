@@ -13,9 +13,11 @@ import {
   setLedLocation,
 } from '../src/lib/led/location';
 import {
+  CALTRAIN_CYCLE_TICKS,
   CALTRAIN_FPS,
+  CALTRAIN_MAP_PANE_TICKS,
   CALTRAIN_PALETTE,
-  CALTRAIN_PANE_TICKS,
+  CALTRAIN_STATIONS_PANE_TICKS,
   classifyCaltrainTier,
   clearCaltrainGtfsCache,
   clearCaltrainRuntimeCache,
@@ -1041,7 +1043,7 @@ describe('Caltrain mini-program (Design 1A)', () => {
     expect(s1.trains[0].southOfMap).toBe(true);
   });
 
-  it('alternates every 15s between Pane 1 (Bay Map) and Pane 2 (smooth scrolling all-stations track)', () => {
+  it('alternates 20s on Pane 1 (Bay Map) and 10s on Pane 2 (smooth scrolling all-stations track)', () => {
     const nowMs = Date.parse('2026-12-12T20:00:00Z');
     const loc = { ...DEFAULT_LED_LOCATION, name: 'San Mateo', neighborhood: 'Hillsdale', lat: 37.5416, lon: -122.3041 };
     const snap = {
@@ -1057,25 +1059,38 @@ describe('Caltrain mini-program (Design 1A)', () => {
       nextExpress: { nbMs: nowMs + 14 * 60_000, sbMs: nowMs + 7 * 60_000 },
     };
 
+    expect(CALTRAIN_MAP_PANE_TICKS).toBe(240);
+    expect(CALTRAIN_STATIONS_PANE_TICKS).toBe(120);
+    expect(CALTRAIN_CYCLE_TICKS).toBe(360);
+
     const p1Tick0 = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, 0, nowMs).pixels);
     const explicitMap = new Uint8Array(renderCaltrainMapPane(64, 96, snap, loc, 0, nowMs).pixels);
     expect(p1Tick0).toEqual(explicitMap);
 
-    // At tick = CALTRAIN_PANE_TICKS (15s = 180 ticks), automatically flips to Pane 2 (All Stations)!
-    const p2Start = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_PANE_TICKS, nowMs).pixels);
-    const explicitP2 = new Uint8Array(renderCaltrainStationsPane(64, 96, snap, loc, CALTRAIN_PANE_TICKS, nowMs).pixels);
+    // Still on Pane 1 at 19.9s (tick 239)
+    const p1End = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_MAP_PANE_TICKS - 1, nowMs).pixels);
+    const explicitMapEnd = new Uint8Array(
+      renderCaltrainMapPane(64, 96, snap, loc, CALTRAIN_MAP_PANE_TICKS - 1, nowMs).pixels,
+    );
+    expect(p1End).toEqual(explicitMapEnd);
+
+    // At tick = 240 (20s), automatically flips to Pane 2 (All Stations)!
+    const p2Start = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_MAP_PANE_TICKS, nowMs).pixels);
+    const explicitP2 = new Uint8Array(
+      renderCaltrainStationsPane(64, 96, snap, loc, CALTRAIN_MAP_PANE_TICKS, nowMs).pixels,
+    );
     expect(p2Start).toEqual(explicitP2);
     expect(p2Start).not.toEqual(p1Tick0);
 
-    // Smooth vertical scroll progresses across the 15s Pane 2 window (start at SF -> mid corridor -> end at SJ)
-    const p2Mid = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_PANE_TICKS + 90, nowMs).pixels);
-    const p2End = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_PANE_TICKS + 170, nowMs).pixels);
+    // Smooth vertical scroll progresses across the 10s Pane 2 window (start at SF -> mid corridor -> end at SJ)
+    const p2Mid = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_MAP_PANE_TICKS + 60, nowMs).pixels);
+    const p2End = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_MAP_PANE_TICKS + 110, nowMs).pixels);
     expect(p2Mid).not.toEqual(p2Start);
     expect(p2End).not.toEqual(p2Mid);
 
-    // At tick = 2 * CALTRAIN_PANE_TICKS (30s = 360 ticks), flips cleanly back to Pane 1!
-    const p1Again = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_PANE_TICKS * 2, nowMs).pixels);
-    const explicitMap2 = new Uint8Array(renderCaltrainMapPane(64, 96, snap, loc, CALTRAIN_PANE_TICKS * 2, nowMs).pixels);
+    // At tick = 360 (30s), flips cleanly back to Pane 1!
+    const p1Again = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_CYCLE_TICKS, nowMs).pixels);
+    const explicitMap2 = new Uint8Array(renderCaltrainMapPane(64, 96, snap, loc, CALTRAIN_CYCLE_TICKS, nowMs).pixels);
     expect(p1Again).toEqual(explicitMap2);
   });
 });
