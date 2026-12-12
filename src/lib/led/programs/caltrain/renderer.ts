@@ -3,13 +3,17 @@ import type { LedFrame } from '../../program';
 import type { Palette } from '../../protocol';
 import { resolveTrainTrackFrac, type CaltrainSnapshot } from './client';
 import {
+  CORE_STATIONS,
   findClosestCaltrainStation,
   geoToMapPx,
   getCoreTrackPoints,
+  trackFracToCoreStationIndex,
   trackFracToMapPx,
 } from './stations';
 
 export const CALTRAIN_FPS = 12;
+export const CALTRAIN_PANE_DURATION_SEC = 15;
+export const CALTRAIN_PANE_TICKS = CALTRAIN_FPS * CALTRAIN_PANE_DURATION_SEC; // 180 ticks per 15s pane
 
 const MAP_W = 64;
 const MAP_H = 64;
@@ -153,6 +157,13 @@ const FONT_3X5: Readonly<Record<string, readonly string[]>> = {
   ' ': ['00', '00', '00', '00', '00'],
 };
 
+// Proportional 3x5 overrides for Pane 2 full station names (narrower I and 1px space fit SAN FRANCISCO & MOUNTAIN VIEW cleanly).
+const PROP_FONT_3X5: Readonly<Record<string, readonly string[]>> = {
+  ...FONT_3X5,
+  I: ['1', '1', '1', '1', '1'],
+  ' ': ['0', '0', '0', '0', '0'],
+};
+
 function pointInPoly(px: number, py: number, poly: readonly [number, number][]): boolean {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -289,6 +300,44 @@ function hline(buf: Uint8Array, w: number, h: number, x0: number, x1: number, y:
   }
 }
 
+function vline(buf: Uint8Array, w: number, h: number, x: number, y0: number, y1: number, c: number): void {
+  if (x < 0 || x >= w) return;
+  for (let y = Math.max(0, y0); y <= Math.min(h - 1, y1); y++) {
+    buf[y * w + x] = c;
+  }
+}
+
+function drawTextPropClipped(
+  buf: Uint8Array,
+  w: number,
+  h: number,
+  text: string,
+  x0: number,
+  y0: number,
+  c: number,
+  clipY0: number,
+  clipY1: number,
+): number {
+  let x = x0;
+  for (const ch of text.toUpperCase()) {
+    const g = PROP_FONT_3X5[ch];
+    if (!g) {
+      x += 2;
+      continue;
+    }
+    for (let dy = 0; dy < g.length; dy++) {
+      const py = y0 + dy;
+      if (py < clipY0 || py > clipY1) continue;
+      const row = g[dy];
+      for (let dx = 0; dx < row.length; dx++) {
+        if (row[dx] === '1') setPx(buf, w, h, x + dx, py, c);
+      }
+    }
+    x += g[0].length + 1;
+  }
+  return x;
+}
+
 function measureText3x5(text: string, spacing = 1): number {
   let width = 0;
   const upper = text.toUpperCase();
@@ -352,9 +401,9 @@ export function formatCountdownLabel(targetMs: number | null, nowMs: number): { 
 }
 
 /**
- * Render Design 1A (Midnight Bay Atlas + On-Track Dot + Animated Forward Direction Pulse + LOC/EXP Footer).
+ * Pane 1: Render Design 1A (Option C — Warm Bronze Rail SF Bay Area Map + On-Track Train Cutouts + LOC/EXP Footer).
  */
-export function renderCaltrainFrame(
+export function renderCaltrainMapPane(
   width: number,
   height: number,
   snapshot: CaltrainSnapshot | null,
@@ -535,4 +584,213 @@ export function renderCaltrainFrame(
   );
 
   return { palette: CALTRAIN_PALETTE, pixels: buf };
+}
+
+/**
+ * Pane 2 (Option 2): Smooth 15s vertical pan across ALL core SF -> San Jose stations with full unabbreviated
+ * station names on twin warm-bronze SB (left) / NB (right) rails and live on-track train positions.
+ */
+export function renderCaltrainStationsPane(
+  width: number,
+  height: number,
+  snapshot: CaltrainSnapshot | null,
+  location: LedLocation,
+  tick: number,
+  nowMs = Date.now(),
+  target?: Uint8Array,
+): LedFrame {
+  const pixelCount = width * height;
+  const buf = target && target.length === pixelCount ? target : new Uint8Array(pixelCount);
+  buf.fill(WATER);
+
+  const pulse = Math.floor(tick / 6) % 2 === 0;
+  const anim3 = Math.floor(tick / 3) % 3;
+  const xSb = 4;
+  const xNb = 11;
+
+  // Compact top header (y=0..9) showing ▼S (orange) left track, ▲N (blue) right track, and ALL STATIONS
+  fillRect(buf, width, height, 0, 0, width, 9, CARD);
+  hline(buf, width, height, 0, width - 1, 9, RED);
+  drawTinyDown(buf, width, height, xSb, 3, ORANGE);
+  drawTinyUp(buf, width, height, xNb, 3, BLUE);
+  drawTextPropClipped(buf, width, height, 'ALL STATIONS', 16, 2, WHITE, 0, 8);
+
+  const clipY0 = 10;
+  const clipY1 = height - 1;
+  const rowPitch = 7; // Crisp 5px text + 2px breathing room for every single station
+  const n = CORE_STATIONS.length;
+  const totalTrackH = (n - 1) * rowPitch;
+  const viewH = Math.max(1, clipY1 - clipY0 - 8);
+  const maxScroll = Math.max(0, totalTrackH - viewH);
+
+  // Smooth 15s pan profile: hold 1.5s at San Francisco, ease smoothly to San Jose over 11.5s, hold 2.0s at San Jose
+  const tickInPane = ((tick % CALTRAIN_PANE_TICKS) + CALTRAIN_PANE_TICKS) % CALTRAIN_PANE_TICKS;
+  const secInPane = tickInPane / CALTRAIN_FPS;
+  let panFrac = 0;
+  if (secInPane < 1.5) {
+    panFrac = 0;
+  } else if (secInPane < 13.0) {
+    const u = (secInPane - 1.5) / 11.5;
+    panFrac = u * u * (3 - 2 * u);
+  } else {
+    panFrac = 1;
+  }
+  const scrollY = panFrac * maxScroll;
+  const idxToY = (idx: number): number => clipY0 + 4 + idx * rowPitch - scrollY;
+
+  const yStart = Math.max(clipY0, Math.round(idxToY(0)));
+  const yEnd = Math.min(clipY1, Math.round(idxToY(n - 1)));
+
+  // Twin warm-bronze SB (left) & NB (right) rails with pure-black casing
+  for (const rx of [xSb, xNb]) {
+    vline(buf, width, height, rx - 1, yStart, yEnd, BLACK);
+    vline(buf, width, height, rx + 1, yStart, yEnd, BLACK);
+    vline(buf, width, height, rx, yStart, yEnd, RAIL);
+  }
+
+  const closestStation = snapshot?.station ?? findClosestCaltrainStation(location.lat, location.lon).station;
+
+  // Draw all core stations with full names (closest station highlighted in glowing Amber band)
+  for (let i = 0; i < n; i++) {
+    const st = CORE_STATIONS[i];
+    const sy = Math.round(idxToY(i));
+    if (sy < clipY0 - 4 || sy > clipY1 + 4) continue;
+
+    if (st.id === closestStation.id) {
+      const bandTop = Math.max(clipY0, sy - 3);
+      const bandBot = Math.min(clipY1, sy + 3);
+      for (let ry = bandTop; ry <= bandBot; ry++) {
+        hline(buf, width, height, 1, width - 3, ry, AMBER_DARK);
+      }
+      if (sy >= clipY0 && sy <= clipY1) {
+        hline(buf, width, height, xSb - 2, xNb + 2, sy, AMBER);
+      }
+      for (let dy = -1; dy <= 1; dy++) {
+        const py = sy + dy;
+        if (py >= clipY0 && py <= clipY1) {
+          fillRect(buf, width, height, xSb - 1, py, 3, 1, AMBER);
+          fillRect(buf, width, height, xNb - 1, py, 3, 1, AMBER);
+        }
+      }
+      drawTextPropClipped(buf, width, height, st.panLabel, 15, sy - 2, pulse ? AMBER : WHITE, clipY0, clipY1);
+    } else {
+      if (sy >= clipY0 && sy <= clipY1) {
+        hline(buf, width, height, xSb + 2, xNb - 2, sy, COAST);
+        setPx(buf, width, height, xNb + 2, sy, SILVER);
+      }
+      drawTextPropClipped(
+        buf,
+        width,
+        height,
+        st.panLabel,
+        15,
+        sy - 2,
+        st.isMajor ? WHITE : SILVER,
+        clipY0,
+        clipY1,
+      );
+    }
+  }
+
+  // Draw live trains centered on SB (left) or NB (right) rail with pure-black optical cutouts + forward pulses
+  const trains = snapshot?.trains ?? [];
+  const flipOrder = Math.floor(tick / CALTRAIN_FPS) % 2 === 1;
+  const count = trains.length;
+
+  interface StationTrainDraw {
+    ix: number;
+    iy: number;
+    isNb: boolean;
+    bodyColor: number;
+  }
+  const draws: StationTrainDraw[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const tr = trains[flipOrder ? count - 1 - i : i];
+    if (tr.southOfMap) continue;
+    const resolvedFrac = resolveTrainTrackFrac(tr, nowMs);
+    if (resolvedFrac === null) continue;
+    const stIdx = trackFracToCoreStationIndex(resolvedFrac);
+    const iy = Math.round(idxToY(stIdx) - 0.5);
+    if (iy < clipY0 - 2 || iy > clipY1 + 1) continue;
+
+    const isNb = tr.direction === 'N';
+    const ix = (isNb ? xNb : xSb) - 1;
+    draws.push({
+      ix,
+      iy,
+      isNb,
+      bodyColor: tr.tier === 'express' ? RED : WHITE,
+    });
+
+    // Pass 1: Pure-black optical bloom pocket
+    for (let dy = -1; dy <= 2; dy++) {
+      const py = iy + dy;
+      if (py < clipY0 || py > clipY1) continue;
+      for (let dx = -1; dx <= 2; dx++) {
+        if ((dx === -1 || dx === 2) && (dy === -1 || dy === 2)) continue;
+        setPx(buf, width, height, ix + dx, py, BLACK);
+      }
+    }
+  }
+
+  // Pass 2: Bright 2x2 train dot + animated Blue (▲N) / Orange (▼S) leading pulse
+  for (const d of draws) {
+    const cx = d.isNb ? d.ix + 1 : d.ix;
+    const dirColor = d.isNb ? BLUE : ORANGE;
+    if (d.isNb) {
+      if ((anim3 === 0 || anim3 === 1) && d.iy - 1 >= clipY0 && d.iy - 1 <= clipY1) {
+        setPx(buf, width, height, cx, d.iy - 1, dirColor);
+      }
+      if ((anim3 === 1 || anim3 === 2) && d.iy - 2 >= clipY0 && d.iy - 2 <= clipY1) {
+        setPx(buf, width, height, cx, d.iy - 2, dirColor);
+      }
+    } else {
+      if ((anim3 === 0 || anim3 === 1) && d.iy + 2 >= clipY0 && d.iy + 2 <= clipY1) {
+        setPx(buf, width, height, cx, d.iy + 2, dirColor);
+      }
+      if ((anim3 === 1 || anim3 === 2) && d.iy + 3 >= clipY0 && d.iy + 3 <= clipY1) {
+        setPx(buf, width, height, cx, d.iy + 3, dirColor);
+      }
+    }
+    for (let dy = 0; dy < 2; dy++) {
+      const py = d.iy + dy;
+      if (py >= clipY0 && py <= clipY1) {
+        setPx(buf, width, height, d.ix, py, d.bodyColor);
+        setPx(buf, width, height, d.ix + 1, py, d.bodyColor);
+      }
+    }
+  }
+
+  // Subtle 1px scroll thumb on far-right edge (x = width - 1)
+  const barH = Math.max(1, clipY1 - clipY0 - 2);
+  const thumbH = Math.max(10, Math.round(barH * (viewH / Math.max(1, totalTrackH))));
+  const thumbY = clipY0 + 1 + Math.round(panFrac * (barH - thumbH));
+  vline(buf, width, height, width - 1, clipY0 + 1, clipY1 - 1, CARD);
+  vline(buf, width, height, width - 1, thumbY, Math.min(clipY1 - 1, thumbY + thumbH), COAST);
+
+  return { palette: CALTRAIN_PALETTE, pixels: buf };
+}
+
+/**
+ * Render the active Caltrain frame, alternating every 15 seconds between:
+ * - Pane 1: SF Bay Area live map + closest-station LOC/EXP footer
+ * - Pane 2: Smooth vertical pan across all SF -> San Jose stations on a two-way track
+ */
+export function renderCaltrainFrame(
+  width: number,
+  height: number,
+  snapshot: CaltrainSnapshot | null,
+  location: LedLocation,
+  tick: number,
+  nowMs = Date.now(),
+  target?: Uint8Array,
+  paneOverride?: 'map' | 'stations',
+): LedFrame {
+  const pane: 'map' | 'stations' =
+    paneOverride ?? (Math.floor(Math.max(0, tick) / CALTRAIN_PANE_TICKS) % 2 === 0 ? 'map' : 'stations');
+  if (pane === 'stations') {
+    return renderCaltrainStationsPane(width, height, snapshot, location, tick, nowMs, target);
+  }
+  return renderCaltrainMapPane(width, height, snapshot, location, tick, nowMs, target);
 }

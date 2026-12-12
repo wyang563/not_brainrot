@@ -28,7 +28,16 @@ export {
   resolveFive11ApiKey,
 } from './client';
 export { clearCaltrainGtfsCache, computeScheduledState, parseCaltrainGtfsZip } from './gtfs';
-export { CALTRAIN_FPS, CALTRAIN_PALETTE, formatCountdownLabel, renderCaltrainFrame } from './renderer';
+export {
+  CALTRAIN_FPS,
+  CALTRAIN_PALETTE,
+  CALTRAIN_PANE_DURATION_SEC,
+  CALTRAIN_PANE_TICKS,
+  formatCountdownLabel,
+  renderCaltrainFrame,
+  renderCaltrainMapPane,
+  renderCaltrainStationsPane,
+} from './renderer';
 export {
   CALTRAIN_STATIONS,
   classifyCaltrainTier,
@@ -47,7 +56,7 @@ export const caltrainProgram: LedProgramDefinition = {
   id: 'caltrain',
   name: 'Caltrain',
   kind: 'animation',
-  description: 'SF Bay Area live Caltrain map + next Local & Express/Limited trains at your closest station.',
+  description: 'Alternates every 15s between the SF Bay Area live map (with LOC/EXP footer) and a scrolling all-stations two-way track.',
   create(width: number, height: number): LedProgramInstance {
     let location: LedLocation = getLedLocation();
     let snapshot: CaltrainSnapshot | null =

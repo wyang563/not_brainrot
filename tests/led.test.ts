@@ -15,6 +15,7 @@ import {
 import {
   CALTRAIN_FPS,
   CALTRAIN_PALETTE,
+  CALTRAIN_PANE_TICKS,
   classifyCaltrainTier,
   clearCaltrainGtfsCache,
   clearCaltrainRuntimeCache,
@@ -25,6 +26,8 @@ import {
   mergeNextDepartureMs,
   parseFive11VehicleMonitoring,
   renderCaltrainFrame,
+  renderCaltrainMapPane,
+  renderCaltrainStationsPane,
 } from '../src/lib/led/programs/caltrain';
 import type { CaltrainGtfsData } from '../src/lib/led/programs/caltrain/gtfs';
 import { CLOCK_FPS, formatZonedWallClock } from '../src/lib/led/programs/clock';
@@ -1036,5 +1039,43 @@ describe('Caltrain mini-program (Design 1A)', () => {
     expect(s1.station.id).toBe('hillsdale');
     expect(s2.station.id).toBe('palo_alto');
     expect(s1.trains[0].southOfMap).toBe(true);
+  });
+
+  it('alternates every 15s between Pane 1 (Bay Map) and Pane 2 (smooth scrolling all-stations track)', () => {
+    const nowMs = Date.parse('2026-12-12T20:00:00Z');
+    const loc = { ...DEFAULT_LED_LOCATION, name: 'San Mateo', neighborhood: 'Hillsdale', lat: 37.5416, lon: -122.3041 };
+    const snap = {
+      fetchedAt: nowMs,
+      source: '511-live' as const,
+      station: findClosestCaltrainStation(loc.lat, loc.lon).station,
+      distanceMiles: 0.15,
+      trains: [
+        { id: '619', direction: 'N' as const, tier: 'local' as const, trackFrac: 0.5, live: true, gpsFresh: true },
+        { id: '508', direction: 'S' as const, tier: 'express' as const, trackFrac: 0.25, live: true, gpsFresh: true },
+      ],
+      nextLocal: { nbMs: nowMs + 4 * 60_000, sbMs: nowMs + 11 * 60_000 },
+      nextExpress: { nbMs: nowMs + 14 * 60_000, sbMs: nowMs + 7 * 60_000 },
+    };
+
+    const p1Tick0 = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, 0, nowMs).pixels);
+    const explicitMap = new Uint8Array(renderCaltrainMapPane(64, 96, snap, loc, 0, nowMs).pixels);
+    expect(p1Tick0).toEqual(explicitMap);
+
+    // At tick = CALTRAIN_PANE_TICKS (15s = 180 ticks), automatically flips to Pane 2 (All Stations)!
+    const p2Start = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_PANE_TICKS, nowMs).pixels);
+    const explicitP2 = new Uint8Array(renderCaltrainStationsPane(64, 96, snap, loc, CALTRAIN_PANE_TICKS, nowMs).pixels);
+    expect(p2Start).toEqual(explicitP2);
+    expect(p2Start).not.toEqual(p1Tick0);
+
+    // Smooth vertical scroll progresses across the 15s Pane 2 window (start at SF -> mid corridor -> end at SJ)
+    const p2Mid = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_PANE_TICKS + 90, nowMs).pixels);
+    const p2End = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_PANE_TICKS + 170, nowMs).pixels);
+    expect(p2Mid).not.toEqual(p2Start);
+    expect(p2End).not.toEqual(p2Mid);
+
+    // At tick = 2 * CALTRAIN_PANE_TICKS (30s = 360 ticks), flips cleanly back to Pane 1!
+    const p1Again = new Uint8Array(renderCaltrainFrame(64, 96, snap, loc, CALTRAIN_PANE_TICKS * 2, nowMs).pixels);
+    const explicitMap2 = new Uint8Array(renderCaltrainMapPane(64, 96, snap, loc, CALTRAIN_PANE_TICKS * 2, nowMs).pixels);
+    expect(p1Again).toEqual(explicitMap2);
   });
 });
