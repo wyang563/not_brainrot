@@ -64,8 +64,10 @@ export interface ScheduledDeparture {
   trainNum: string;
   direction: CaltrainDirection;
   tier: CaltrainTier;
-  /** Departure timestamp in epoch milliseconds. */
+  /** Departure/arrival timestamp at target station in epoch milliseconds. */
   departureMs: number;
+  /** Origin terminal departure timestamp in epoch milliseconds (used to detect cancelled trips absent from 511). */
+  originDepartureMs: number;
 }
 
 /**
@@ -389,6 +391,7 @@ export function getActiveServiceIds(gtfs: CaltrainGtfsData, ymd: string, dayOfWe
 /**
  * Compute currently active trains (interpolated along the SF-SJ track) and upcoming departures
  * at `stationId` from the official Caltrain static GTFS schedule.
+ * Handles post-midnight GTFS trips (`24:xx:xx` / `25:xx:xx`) on the previous service day between 00:00 and 04:00 Pacific.
  */
 export function computeScheduledState(
   gtfs: CaltrainGtfsData,
@@ -396,56 +399,85 @@ export function computeScheduledState(
   stationId: string,
 ): { trains: ScheduledTrain[]; departures: ScheduledDeparture[] } {
   const clk = getPacificClock(now);
-  const activeServices = getActiveServiceIds(gtfs, clk.ymd, clk.dayOfWeek);
+  const serviceWindows: Array<{ ymd: string; dayOfWeek: number; secOfDay: number; midnightEpochMs: number }> = [
+    clk,
+  ];
+
+  // Between midnight and 4:00 AM Pacific, also inspect yesterday's service day for 24:xx / 25:xx trips!
+  if (clk.secOfDay < 4 * 3600) {
+    const yesterdayDate = new Date(now.getTime() - 24 * 3600 * 1000);
+    const yClk = getPacificClock(yesterdayDate);
+    serviceWindows.push({
+      ymd: yClk.ymd,
+      dayOfWeek: yClk.dayOfWeek,
+      secOfDay: clk.secOfDay + 86_400,
+      midnightEpochMs: clk.midnightEpochMs - 86_400 * 1000,
+    });
+  }
+
   const trains: ScheduledTrain[] = [];
   const departures: ScheduledDeparture[] = [];
+  const seenTrains = new Set<string>();
+  const seenDeps = new Set<string>();
 
-  for (const trip of gtfs.trips) {
-    if (!activeServices.has(trip.serviceId)) continue;
-    const calls = trip.calls;
-    const firstSec = calls[0].secOfDay;
-    const lastSec = calls[calls.length - 1].secOfDay;
+  for (const win of serviceWindows) {
+    const activeServices = getActiveServiceIds(gtfs, win.ymd, win.dayOfWeek);
 
-    // 1. Is this train currently running along the corridor?
-    if (clk.secOfDay >= firstSec - 30 && clk.secOfDay <= lastSec + 30) {
-      let frac = calls[0].trackFrac;
-      if (clk.secOfDay >= lastSec) {
-        frac = calls[calls.length - 1].trackFrac;
-      } else {
-        for (let i = 0; i < calls.length - 1; i++) {
-          const a = calls[i];
-          const b = calls[i + 1];
-          if (clk.secOfDay >= a.secOfDay && clk.secOfDay <= b.secOfDay) {
-            const span = Math.max(1, b.secOfDay - a.secOfDay);
-            const u = (clk.secOfDay - a.secOfDay) / span;
-            frac = a.trackFrac + u * (b.trackFrac - a.trackFrac);
-            break;
+    for (const trip of gtfs.trips) {
+      if (!activeServices.has(trip.serviceId)) continue;
+      const calls = trip.calls;
+      const firstSec = calls[0].secOfDay;
+      const lastSec = calls[calls.length - 1].secOfDay;
+      const trainKey = `${win.ymd}|${trip.tripId}`;
+
+      // 1. Is this train currently running along the corridor?
+      if (!seenTrains.has(trainKey) && win.secOfDay >= firstSec - 30 && win.secOfDay <= lastSec + 30) {
+        seenTrains.add(trainKey);
+        let frac = calls[0].trackFrac;
+        if (win.secOfDay >= lastSec) {
+          frac = calls[calls.length - 1].trackFrac;
+        } else {
+          for (let i = 0; i < calls.length - 1; i++) {
+            const a = calls[i];
+            const b = calls[i + 1];
+            if (win.secOfDay >= a.secOfDay && win.secOfDay <= b.secOfDay) {
+              const span = Math.max(1, b.secOfDay - a.secOfDay);
+              const u = (win.secOfDay - a.secOfDay) / span;
+              frac = a.trackFrac + u * (b.trackFrac - a.trackFrac);
+              break;
+            }
           }
         }
-      }
-      trains.push({
-        tripId: trip.tripId,
-        trainNum: trip.trainNum,
-        direction: trip.direction,
-        tier: trip.tier,
-        trackFrac: Math.max(0.01, Math.min(0.99, frac)),
-      });
-    }
-
-    // 2. Does this trip stop at the user's closest station in the future (and not as its final terminal)?
-    for (let i = 0; i < calls.length - 1; i++) {
-      const c = calls[i];
-      if (c.stationId !== stationId) continue;
-      if (c.secOfDay >= clk.secOfDay - 30) {
-        departures.push({
+        trains.push({
           tripId: trip.tripId,
           trainNum: trip.trainNum,
           direction: trip.direction,
           tier: trip.tier,
-          departureMs: clk.midnightEpochMs + c.secOfDay * 1000,
+          trackFrac: Math.max(0.01, Math.min(0.99, frac)),
         });
       }
-      break;
+
+      // 2. Does this trip stop at the user's closest station in the future (and not as its final terminal)?
+      for (let i = 0; i < calls.length - 1; i++) {
+        const c = calls[i];
+        if (c.stationId !== stationId) continue;
+        if (c.secOfDay >= win.secOfDay - 30) {
+          const depMs = win.midnightEpochMs + c.secOfDay * 1000;
+          const depKey = `${trip.tripId}|${depMs}`;
+          if (!seenDeps.has(depKey)) {
+            seenDeps.add(depKey);
+            departures.push({
+              tripId: trip.tripId,
+              trainNum: trip.trainNum,
+              direction: trip.direction,
+              tier: trip.tier,
+              departureMs: depMs,
+              originDepartureMs: win.midnightEpochMs + firstSec * 1000,
+            });
+          }
+        }
+        break;
+      }
     }
   }
 

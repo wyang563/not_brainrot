@@ -406,9 +406,15 @@ export function renderCaltrainFrame(
   setPx(buf, width, height, uix, uiy + 1, AMBER);
   setPx(buf, width, height, uix, uiy, pulse ? WHITE : AMBER);
 
-  // Design 1A: Draw every live train centered squarely ON the rail with animated forward Blue/Orange direction pulse
+  // Design 1A: Draw every live train centered squarely ON the rail with animated forward Blue/Orange direction pulse.
+  // Alternate draw order every ~1s so opposing NB/SB trains passing at the same pixel both stay visible on-track,
+  // and skip South County trains south of the SF-SJ map frame so they don't pile up on SJ Diridon.
   const trains = snapshot?.trains ?? [];
-  for (const tr of trains) {
+  const flipOrder = Math.floor(tick / CALTRAIN_FPS) % 2 === 1;
+  const count = trains.length;
+  for (let i = 0; i < count; i++) {
+    const tr = trains[flipOrder ? count - 1 - i : i];
+    if (tr.southOfMap) continue;
     const resolvedFrac = resolveTrainTrackFrac(tr, nowMs);
     if (resolvedFrac === null) continue;
     const frac = Math.max(0.02, Math.min(0.98, resolvedFrac));

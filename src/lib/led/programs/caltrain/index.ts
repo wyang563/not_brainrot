@@ -5,16 +5,28 @@ import {
   type LedLocation,
 } from '../../location';
 import type { LedProgramDefinition, LedProgramInstance } from '../../program';
-import { fetchCaltrainSnapshot, type CaltrainSnapshot } from './client';
+import {
+  clearFive11FeedCache,
+  fetchCaltrainSnapshot,
+  FIVE11_MIN_POLL_MS,
+  type CaltrainSnapshot,
+} from './client';
 import { CALTRAIN_FPS, renderCaltrainFrame } from './renderer';
 
 /**
  * Poll 511.org VehicleMonitoring every 75 seconds (~48 req/hr, safely under 511's 60 req/hr quota)
  * while the Caltrain mini-program is actively streaming.
  */
-export const CALTRAIN_POLL_INTERVAL_MS = 75_000;
+export const CALTRAIN_POLL_INTERVAL_MS = FIVE11_MIN_POLL_MS;
 
-export { fetchCaltrainSnapshot, parseFive11VehicleMonitoring, resolveFive11ApiKey } from './client';
+export {
+  clearFive11FeedCache,
+  fetchCaltrainSnapshot,
+  FIVE11_MIN_POLL_MS,
+  mergeNextDepartureMs,
+  parseFive11VehicleMonitoring,
+  resolveFive11ApiKey,
+} from './client';
 export { clearCaltrainGtfsCache, computeScheduledState, parseCaltrainGtfsZip } from './gtfs';
 export { CALTRAIN_FPS, CALTRAIN_PALETTE, formatCountdownLabel, renderCaltrainFrame } from './renderer';
 export {
@@ -28,6 +40,7 @@ let lastSnapshot: { key: string; snapshot: CaltrainSnapshot } | null = null;
 
 export function clearCaltrainRuntimeCache(): void {
   lastSnapshot = null;
+  clearFive11FeedCache();
 }
 
 export const caltrainProgram: LedProgramDefinition = {

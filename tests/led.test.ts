@@ -18,9 +18,11 @@ import {
   classifyCaltrainTier,
   clearCaltrainGtfsCache,
   clearCaltrainRuntimeCache,
+  computeScheduledState,
   fetchCaltrainSnapshot,
   findClosestCaltrainStation,
   formatCountdownLabel,
+  mergeNextDepartureMs,
   parseFive11VehicleMonitoring,
   renderCaltrainFrame,
 } from '../src/lib/led/programs/caltrain';
@@ -705,7 +707,7 @@ describe('Caltrain mini-program (Design 1A)', () => {
           direction: 'N',
           tier: 'local',
           calls: [
-            { stationId: 'sj_diridon', secOfDay: 8 * 3600 + 10 * 60, trackFrac: 1.0 },
+            { stationId: 'sj_diridon', secOfDay: 8 * 3600 + 28 * 60, trackFrac: 1.0 },
             { stationId: 'hillsdale', secOfDay: 8 * 3600 + 42 * 60, trackFrac: 0.46 },
             { stationId: 'san_francisco', secOfDay: 9 * 3600 + 10 * 60, trackFrac: 0.0 },
           ],
@@ -717,7 +719,7 @@ describe('Caltrain mini-program (Design 1A)', () => {
           direction: 'S',
           tier: 'express',
           calls: [
-            { stationId: 'san_francisco', secOfDay: 8 * 3600 + 20 * 60, trackFrac: 0.0 },
+            { stationId: 'san_francisco', secOfDay: 8 * 3600 + 28 * 60, trackFrac: 0.0 },
             { stationId: 'hillsdale', secOfDay: 8 * 3600 + 44 * 60, trackFrac: 0.46 },
             { stationId: 'sj_diridon', secOfDay: 9 * 3600 + 15 * 60, trackFrac: 1.0 },
           ],
@@ -904,5 +906,135 @@ describe('Caltrain mini-program (Design 1A)', () => {
     // Interpolated ~25% of the way from Redwood City (~0.55) to Hillsdale (~0.41) -> ~0.51, NOT frozen at Sunnyvale (~0.83)!
     expect(parsed.trains[0].trackFrac).toBeGreaterThan(0.45);
     expect(parsed.trains[0].trackFrac).toBeLessThan(0.56);
+  });
+
+  it('uses live delayed ETA over GTFS schedule, drops cancelled GTFS trips, handles post-midnight trips, and caches 511 for 75s', async () => {
+    const nowMs = Date.parse('2026-12-12T20:00:00Z'); // 12:00 PM Sat Pacific
+
+    // 1. Delayed train #619: GTFS says +10m, live 511 says +22m -> must NOT pick stale +10m GTFS time!
+    // 2. Cancelled train #617: origin departed 20m ago in GTFS, absent from live 511 -> skipped!
+    // 3. Future train #623: departs origin in +15m, hits Hillsdale in +40m -> included as fallback!
+    const scheduled = [
+      {
+        tripId: '617',
+        trainNum: '617',
+        direction: 'N' as const,
+        tier: 'local' as const,
+        departureMs: nowMs + 5 * 60_000,
+        originDepartureMs: nowMs - 20 * 60_000,
+      },
+      {
+        tripId: '619',
+        trainNum: '619',
+        direction: 'N' as const,
+        tier: 'local' as const,
+        departureMs: nowMs + 10 * 60_000,
+        originDepartureMs: nowMs - 10 * 60_000,
+      },
+      {
+        tripId: '623',
+        trainNum: '623',
+        direction: 'N' as const,
+        tier: 'local' as const,
+        departureMs: nowMs + 40 * 60_000,
+        originDepartureMs: nowMs + 15 * 60_000,
+      },
+    ];
+    const mergedDelayed = mergeNextDepartureMs(
+      [{ trainId: '619', etaMs: nowMs + 22 * 60_000 }],
+      new Set(['619']),
+      scheduled,
+      'local',
+      'N',
+      nowMs,
+      true,
+    );
+    expect(mergedDelayed).toBe(nowMs + 22 * 60_000);
+
+    // 3. Post-midnight GTFS trip (Saturday 24:30:00 queried at Sunday 00:15 AM Pacific)
+    const sunMidnight15 = new Date('2026-12-13T08:15:00Z'); // Sun Dec 13 00:15 PST
+    const postMidnightGtfs: CaltrainGtfsData = {
+      fetchedAt: sunMidnight15.getTime(),
+      stopToStation: new Map([
+        ['70111', 'hillsdale'],
+        ['70011', 'san_francisco'],
+        ['70261', 'sj_diridon'],
+      ]),
+      calendars: [
+        {
+          serviceId: 'sat',
+          days: [false, false, false, false, false, false, true],
+          startDate: '20260101',
+          endDate: '20271231',
+        },
+      ],
+      exceptions: [],
+      trips: [
+        {
+          tripId: '699',
+          trainNum: '699',
+          serviceId: 'sat',
+          direction: 'N',
+          tier: 'local',
+          calls: [
+            { stationId: 'sj_diridon', secOfDay: 24 * 3600 + 5 * 60, trackFrac: 1.0 },
+            { stationId: 'hillsdale', secOfDay: 24 * 3600 + 30 * 60, trackFrac: 0.41 },
+            { stationId: 'san_francisco', secOfDay: 24 * 3600 + 55 * 60, trackFrac: 0.0 },
+          ],
+        },
+      ],
+    };
+    const midnightSched = computeScheduledState(postMidnightGtfs, sunMidnight15, 'hillsdale');
+    expect(midnightSched.trains).toHaveLength(1);
+    expect(midnightSched.departures).toHaveLength(1);
+    expect(Math.round((midnightSched.departures[0].departureMs - sunMidnight15.getTime()) / 60_000)).toBe(15);
+
+    // 4. Global 75s 511 cache: two fetches for DIFFERENT stations within 75s only make 1 HTTP call
+    let fetchCount = 0;
+    const livePayload = JSON.stringify({
+      Siri: {
+        ServiceDelivery: {
+          VehicleMonitoringDelivery: {
+            VehicleActivity: [
+              // South County train at Gilroy -> flagged southOfMap so it doesn't pile onto SJ
+              {
+                MonitoredVehicleJourney: {
+                  PublishedLineName: 'South County',
+                  DirectionRef: 'S',
+                  FramedVehicleJourneyRef: { DatedVehicleJourneyRef: '802' },
+                  VehicleLocation: { Latitude: '37.0045', Longitude: '-121.5667' },
+                  MonitoredCall: {
+                    StopPointRef: '70261',
+                    ExpectedArrivalTime: new Date(nowMs + 2 * 60_000).toISOString(),
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+    const countingFetch = async () => {
+      fetchCount++;
+      return new Response(livePayload, { status: 200 });
+    };
+    const loc1 = { ...DEFAULT_LED_LOCATION, lat: 37.5416, lon: -122.3041 };
+    const loc2 = { ...DEFAULT_LED_LOCATION, lat: 37.4432, lon: -122.1643 };
+    const s1 = await fetchCaltrainSnapshot(loc1, {
+      now: new Date(nowMs),
+      gtfsData: postMidnightGtfs,
+      apiKey: 'test-511-key',
+      fetchFn: countingFetch,
+    });
+    const s2 = await fetchCaltrainSnapshot(loc2, {
+      now: new Date(nowMs + 10_000),
+      gtfsData: postMidnightGtfs,
+      apiKey: 'test-511-key',
+      fetchFn: countingFetch,
+    });
+    expect(fetchCount).toBe(1);
+    expect(s1.station.id).toBe('hillsdale');
+    expect(s2.station.id).toBe('palo_alto');
+    expect(s1.trains[0].southOfMap).toBe(true);
   });
 });
