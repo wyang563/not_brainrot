@@ -433,7 +433,7 @@ export function renderCaltrainMapPane(
 
   // Minimal corner labels + top-right legend (▲ blue, ▼ orange, status beacon)
   drawText3x5(buf, width, height, 'SF', 18, 8, SILVER);
-  drawText3x5(buf, width, height, 'SJ', 54, 57, SILVER);
+  drawText3x5(buf, width, height, 'SJ', 54, 48, SILVER);
   drawTinyUp(buf, width, height, 46, 3, BLUE);
   drawTinyDown(buf, width, height, 53, 3, ORANGE);
   const isLive = snapshot?.source === '511-live';

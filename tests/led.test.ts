@@ -1093,4 +1093,36 @@ describe('Caltrain mini-program (Design 1A)', () => {
     const explicitMap2 = new Uint8Array(renderCaltrainMapPane(64, 96, snap, loc, CALTRAIN_CYCLE_TICKS, nowMs).pixels);
     expect(p1Again).toEqual(explicitMap2);
   });
+
+  it('keeps the SJ map label above the track clear of trains and station beacon at San Jose', () => {
+    const nowMs = Date.parse('2026-12-12T20:00:00Z');
+    const sjLoc = { ...DEFAULT_LED_LOCATION, name: 'San Jose', lat: 37.329694, lon: -121.903208 };
+    const sjStation = findClosestCaltrainStation(sjLoc.lat, sjLoc.lon).station;
+    const baseFrame = renderCaltrainMapPane(64, 96, null, { ...DEFAULT_LED_LOCATION, lat: 37.5416, lon: -122.3041 }, 0, nowMs);
+    const crowdedSnap = {
+      fetchedAt: nowMs,
+      source: '511-live' as const,
+      station: sjStation,
+      distanceMiles: 0,
+      trains: [0.9, 0.93, 0.96, 0.99].flatMap((trackFrac, i) => [
+        { id: `n${i}`, direction: 'N' as const, tier: 'local' as const, trackFrac, live: true, gpsFresh: true },
+        { id: `s${i}`, direction: 'S' as const, tier: 'express' as const, trackFrac, live: true, gpsFresh: true },
+      ]),
+      nextLocal: { nbMs: nowMs + 4 * 60_000, sbMs: nowMs + 11 * 60_000 },
+      nextExpress: { nbMs: nowMs + 14 * 60_000, sbMs: nowMs + 7 * 60_000 },
+    };
+
+    for (const tick of [0, 3, 6]) {
+      const crowdedFrame = renderCaltrainMapPane(64, 96, crowdedSnap, sjLoc, tick, nowMs);
+      let silverCount = 0;
+      for (let y = 48; y <= 52; y++) {
+        for (let x = 54; x <= 60; x++) {
+          const idx = y * 64 + x;
+          expect(crowdedFrame.pixels[idx]).toBe(baseFrame.pixels[idx]);
+          if (crowdedFrame.pixels[idx] === 5) silverCount++;
+        }
+      }
+      expect(silverCount).toBeGreaterThanOrEqual(12);
+    }
+  });
 });
