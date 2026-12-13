@@ -18,6 +18,8 @@ import {
   TETRIS_DST_NEXT,
   TETRIS_DST_WELL,
   TETRIS_RAM,
+  TETRIS_SRC_NEXT,
+  TETRIS_SRC_WELL,
   clearNesRomCache,
   controlActiveNes,
   deleteNesRom,
@@ -324,6 +326,45 @@ describe('JsnesEngine headless execution, controller input & on-demand audio', (
     engine.stepFrame();
     expect(engine.drainAudioSamples()).toBeNull();
   });
+
+  it('applies MMC1 single-screen-lower mirroring on first reg0 write (fixes NES Tetris landed blocks)', () => {
+    // Build a minimal Mapper 1 (MMC1) ROM with horizontal iNES header mirroring that writes 0x00 to MMC1 reg 0
+    const base = buildSyntheticNromTestRom();
+    const mmc1Rom = new Uint8Array(16 + 32 * 1024 + 8 * 1024);
+    mmc1Rom.set(base.subarray(0, 16), 0);
+    mmc1Rom[4] = 2; // 2x 16KB PRG-ROM
+    mmc1Rom[5] = 1; // 1x 8KB CHR-ROM
+    mmc1Rom[6] = 0x10; // Mapper 1 (low nibble), horizontal mirroring in header
+    // Put simple reset code in fixed upper bank ($C000 -> offset 16 + 16KB) that writes 5 zero bits to $8000
+    const upper = mmc1Rom.subarray(16 + 16 * 1024, 16 + 32 * 1024);
+    const code = [
+      0x78, 0xd8, // SEI; CLD
+      0xa9, 0x00, // LDA #$00
+      0x8d, 0x00, 0x80, // STA $8000 (bit 0)
+      0x8d, 0x00, 0x80, // STA $8000 (bit 1)
+      0x8d, 0x00, 0x80, // STA $8000 (bit 2)
+      0x8d, 0x00, 0x80, // STA $8000 (bit 3)
+      0x8d, 0x00, 0x80, // STA $8000 (bit 4 -> commits reg 0 = 0x00, single-screen lower)
+      0x4c, 0x13, 0xc0, // JMP $C013 (spin)
+    ];
+    upper.set(code, 0);
+    upper[0x3ffc] = 0x00;
+    upper[0x3ffd] = 0xc0;
+    upper[0x3ffa] = 0x00;
+    upper[0x3ffb] = 0xc0;
+
+    const engine = new JsnesEngine({ emulateSound: false });
+    engine.loadRom(mmc1Rom);
+    engine.stepFrame();
+
+    const nesInternal = (engine as unknown as { nes: { ppu: { ntable1: number[] } } }).nes;
+    expect(nesInternal.ppu.ntable1).toEqual([0, 0, 0, 0]);
+
+    // Also persists cleanly across reset()
+    engine.reset();
+    engine.stepFrame();
+    expect(nesInternal.ppu.ntable1).toEqual([0, 0, 0, 0]);
+  });
 });
 
 describe('NES REST API & LedHub integration', () => {
@@ -459,8 +500,9 @@ describe('NES Tetris Portrait display profile', () => {
     ram[TETRIS_RAM.HIDE_NEXT] = 0;
     const readRam = (addr: number) => ram[addr & 0x7ff];
 
-    // Menu mode (gameMode = 1 Title): uses full-screen Fit (64x60 centered, black top/bottom bars)
+    // Menu mode (gameMode = 1 Title): renders crisp native 64x96 LED Title screen in auto mode
     ram[TETRIS_RAM.GAME_MODE] = 1;
+    ram[TETRIS_RAM.FRAME_COUNTER] = 0;
     expect(readTetrisHudFromRam(readRam)).toMatchObject({
       inGameplay: false,
       score: 42800,
@@ -474,23 +516,76 @@ describe('NES Tetris Portrait display profile', () => {
     const menuColor = packBgr24(40, 120, 220);
     src.fill(menuColor);
 
-    const menuFrame = layer.convert(src, readRam, 'auto', tetrisPortraitProfile);
-    // Top bar (y=3) must be black in Fit mode (letterbox)
-    expect(menuFrame.pixels[3 * 64 + 10]).toBe(0);
-    expect(menuFrame.palette[menuFrame.pixels[20 * 64 + 10]]).toEqual([40, 120, 220]);
+    const titleFrame = layer.convert(src, readRam, 'auto', tetrisPortraitProfile);
+    // Native TETRIS logo has lit pixels in Panel 1 (y=6..15), dead pixel (63,48) unused, and seams y=32/64 clean
+    let logoLit = 0;
+    for (let y = 6; y <= 15; y++) {
+      for (let x = 3; x <= 60; x++) {
+        if (titleFrame.pixels[y * 64 + x] !== 0) logoLit++;
+      }
+    }
+    expect(logoLit).toBeGreaterThan(120);
+    expect(titleFrame.pixels[48 * 64 + 63]).toBe(0);
+    expect(titleFrame.pixels[32 * 64 + 32]).toBe(0);
+    expect(titleFrame.pixels[64 * 64 + 32]).toBe(0);
+
+    // Explicit Fit mode still shows raw 64x60 NES framebuffer with black top/bottom letterbox bars
+    const rawFitFrame = layer.convert(src, readRam, 'fit', tetrisPortraitProfile);
+    expect(rawFitFrame.pixels[3 * 64 + 10]).toBe(0);
+    expect(rawFitFrame.palette[rawFitFrame.pixels[20 * 64 + 10]]).toEqual([40, 120, 220]);
+
+    // Mode 2 (Game Type & Music Select): responds live to $00C1 (A/B-Type) and $00C2 (Music 0..3)
+    ram[TETRIS_RAM.GAME_MODE] = 2;
+    ram[TETRIS_RAM.GAME_TYPE] = 0;
+    ram[TETRIS_RAM.MUSIC_TYPE] = 0;
+    const typeAFrame = layer.convert(src, readRam, 'auto', tetrisPortraitProfile);
+    const typeAPixels = Uint8Array.from(typeAFrame.pixels);
+    expect(typeAFrame.pixels[48 * 64 + 63]).toBe(0);
+    // Left A-TYPE card interior (x=4, y=13) is highlighted while right B-TYPE card interior (x=35, y=13) is black
+    expect(typeAFrame.pixels[13 * 64 + 4]).toBeGreaterThan(0);
+    expect(typeAFrame.pixels[13 * 64 + 35]).toBe(0);
+
+    ram[TETRIS_RAM.GAME_TYPE] = 1;
+    ram[TETRIS_RAM.MUSIC_TYPE] = 2;
+    const typeBFrame = layer.convert(src, readRam, 'auto', tetrisPortraitProfile);
+    expect(typeBFrame.pixels[13 * 64 + 4]).toBe(0);
+    expect(typeBFrame.pixels[13 * 64 + 35]).toBeGreaterThan(0);
+    expect(Array.from(typeBFrame.pixels)).not.toEqual(Array.from(typeAPixels));
+
+    // Mode 3 (Level & B-Type Height Select): responds live to $0047, $0059, and $00AD
+    ram[TETRIS_RAM.GAME_MODE] = 3;
+    ram[TETRIS_RAM.GAME_TYPE] = 1;
+    ram[TETRIS_RAM.START_LEVEL] = 7;
+    ram[TETRIS_RAM.START_HEIGHT] = 4;
+    ram[TETRIS_RAM.SELECT_HEIGHT_FOCUS] = 1;
+    expect(readTetrisHudFromRam(readRam)).toMatchObject({
+      gameType: 1,
+      startLevel: 7,
+      startHeight: 4,
+      heightFocused: true,
+    });
+    const lvlFrame = layer.convert(src, readRam, 'auto', tetrisPortraitProfile);
+    expect(lvlFrame.pixels[48 * 64 + 63]).toBe(0);
+    // Level 7 cell (col=2, row=1 -> x=26..36, y=49..60) interior (27, 50) is filled
+    expect(lvlFrame.pixels[50 * 64 + 27]).toBeGreaterThan(0);
+    // Height 4 cell (col=1, row=1 -> x=14..23, y=84..92) interior (15, 85) is filled
+    expect(lvlFrame.pixels[85 * 64 + 15]).toBeGreaterThan(0);
 
     // Active gameplay mode (gameMode = 4): switches to seam-aligned 40x80 well + NEXT + 3x5 HUD
     ram[TETRIS_RAM.GAME_MODE] = 4;
+    ram[TETRIS_RAM.PLAY_STATE] = 1;
+    ram[TETRIS_RAM.GAME_MODE_STATE] = 2;
+    ram[TETRIS_RAM.RENDER_MODE] = 3;
     src.fill(0);
     const wellBlockColor = packBgr24(240, 60, 60);
     const nextBlockColor = packBgr24(60, 230, 120);
     // Paint top-left mino of NES playfield (96..103, 48..55)
-    for (let y = 48; y < 56; y++) {
-      for (let x = 96; x < 104; x++) src[y * NES_WIDTH + x] = wellBlockColor;
+    for (let y = TETRIS_SRC_WELL.y; y < TETRIS_SRC_WELL.y + 8; y++) {
+      for (let x = TETRIS_SRC_WELL.x; x < TETRIS_SRC_WELL.x + 8; x++) src[y * NES_WIDTH + x] = wellBlockColor;
     }
-    // Paint NEXT box interior (184..215, 108..131)
-    for (let y = 108; y < 132; y++) {
-      for (let x = 184; x < 216; x++) src[y * NES_WIDTH + x] = nextBlockColor;
+    // Paint NEXT box interior (192..223, 116..139)
+    for (let y = TETRIS_SRC_NEXT.y; y < TETRIS_SRC_NEXT.y + TETRIS_SRC_NEXT.h; y++) {
+      for (let x = TETRIS_SRC_NEXT.x; x < TETRIS_SRC_NEXT.x + TETRIS_SRC_NEXT.w; x++) src[y * NES_WIDTH + x] = nextBlockColor;
     }
 
     const playFrame = layer.convert(src, readRam, 'auto', tetrisPortraitProfile);
@@ -511,6 +606,24 @@ describe('NES Tetris Portrait display profile', () => {
       }
     }
     expect(scoreLit).toBeGreaterThan(30);
+
+    // Paused state ($00A7=7, $00BD=0): hides well & NEXT interior and shows crisp PAUSED modal
+    ram[TETRIS_RAM.GAME_MODE_STATE] = 7;
+    ram[TETRIS_RAM.RENDER_MODE] = 0;
+    expect(readTetrisHudFromRam(readRam).isPaused).toBe(true);
+    const pausedFrame = layer.convert(src, readRam, 'auto', tetrisPortraitProfile);
+    expect(pausedFrame.pixels[TETRIS_DST_WELL.y * 64 + TETRIS_DST_WELL.x]).toBe(0);
+    expect(pausedFrame.pixels[TETRIS_DST_NEXT.y * 64 + TETRIS_DST_NEXT.x]).toBe(0);
+    expect(pausedFrame.pixels[36 * 64 + 10]).toBeGreaterThan(0); // gold modal border
+
+    // Game Over state ($0048=10): keeps well curtain visible behind crisp red GAME OVER modal
+    ram[TETRIS_RAM.GAME_MODE_STATE] = 2;
+    ram[TETRIS_RAM.RENDER_MODE] = 3;
+    ram[TETRIS_RAM.PLAY_STATE] = 10;
+    expect(readTetrisHudFromRam(readRam).isGameOver).toBe(true);
+    const gameOverFrame = layer.convert(src, readRam, 'auto', tetrisPortraitProfile);
+    expect(gameOverFrame.palette[gameOverFrame.pixels[TETRIS_DST_WELL.y * 64 + TETRIS_DST_WELL.x]]).toEqual([240, 60, 60]);
+    expect(gameOverFrame.palette[gameOverFrame.pixels[35 * 64 + 10]]).toEqual([240, 56, 56]); // red GAME OVER border
   });
 });
 

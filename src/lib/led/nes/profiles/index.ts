@@ -1,7 +1,15 @@
 import type { NesDisplayProfile, NesRomEntry } from '../types';
 import { tetrisPortraitProfile } from './tetris';
 
-export { tetrisPortraitProfile, readTetrisHudFromRam, TETRIS_DST_WELL, TETRIS_DST_NEXT, TETRIS_RAM } from './tetris';
+export {
+  tetrisPortraitProfile,
+  readTetrisHudFromRam,
+  TETRIS_SRC_WELL,
+  TETRIS_SRC_NEXT,
+  TETRIS_DST_WELL,
+  TETRIS_DST_NEXT,
+  TETRIS_RAM,
+} from './tetris';
 
 /**
  * Registry of game-specific LED display profiles.

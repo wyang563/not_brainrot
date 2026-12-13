@@ -12,6 +12,10 @@ interface JsnesInternalAccess {
   opts?: { emulateSound?: boolean };
   cpu?: { mem?: Uint8Array };
   papu?: { emulateSound?: boolean };
+  mmap?: {
+    mirroring?: number;
+    regBufferCounter?: number;
+  };
 }
 
 const BIT_TO_JSNES_BUTTON: readonly ButtonKey[] = [
@@ -69,6 +73,7 @@ export class JsnesEngine implements NesCore {
 
   loadRom(romBytes: Uint8Array): void {
     this.nes.loadROM(romBytes);
+    this.patchMmc1MirroringInit();
     this.romLoaded = true;
     this.audioLength = 0;
     this.frameBuffer.fill(0);
@@ -79,6 +84,7 @@ export class JsnesEngine implements NesCore {
   reset(): void {
     if (!this.romLoaded) return;
     this.nes.reset();
+    this.patchMmc1MirroringInit();
     this.audioLength = 0;
     this.frameBuffer.fill(0);
     this.syncAudioFlag();
@@ -154,6 +160,24 @@ export class JsnesEngine implements NesCore {
     const internal = this.nes as unknown as JsnesInternalAccess;
     if (internal.opts) internal.opts.emulateSound = this.audioEnabled;
     if (internal.papu) internal.papu.emulateSound = this.audioEnabled;
+  }
+
+  /**
+   * Work around upstream jsnes Mapper 1 (MMC1) init bug:
+   * Mapper1 defaults `this.mirroring = 0` before `nes.reset()` sets PPU mirroring from the iNES
+   * header (e.g. horizontal). When Nintendo NES Tetris writes mirroring=0 (single-screen lower)
+   * to MMC1 reg 0, `if (tmp !== this.mirroring)` skips calling `ppu.setMirroring()`, leaving the
+   * PPU stuck in horizontal mirroring and blanking the gameplay nametable background.
+   */
+  private patchMmc1MirroringInit(): void {
+    const internal = this.nes as unknown as JsnesInternalAccess;
+    if (
+      internal.mmap &&
+      typeof internal.mmap.mirroring === 'number' &&
+      typeof internal.mmap.regBufferCounter === 'number'
+    ) {
+      internal.mmap.mirroring = -1;
+    }
   }
 
   private clearControllers(): void {
