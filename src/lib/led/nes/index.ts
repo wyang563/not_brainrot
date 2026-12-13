@@ -99,6 +99,8 @@ export function drainActiveNesAudio(): { sampleRate: number; samples: Int16Array
 
 export interface CreateNesProgramOptions {
   createCore?: () => NesCore;
+  /** Optional game-specific display profile supplied directly by an NES game mini-program. */
+  profile?: NesDisplayProfile | null;
 }
 
 function parseMaskAction(code: string): { player: NesPlayerId; mask: number } | null {
@@ -130,7 +132,9 @@ export function createNesRomProgram(
       const core: NesCore = opts.createCore ? opts.createCore() : new JsnesEngine({ emulateSound: desiredAudioEnabled });
       const displayLayer = new NesDisplayLayer(width, height);
       const profile: NesDisplayProfile | null =
-        getNesDisplayProfile(rom.profileId) ?? matchNesDisplayProfile(rom);
+        opts.profile !== undefined
+          ? opts.profile
+          : (getNesDisplayProfile(rom.profileId) ?? matchNesDisplayProfile(rom));
 
       let displayMode: NesDisplayMode = 'auto';
       let fpsMode: NesFpsMode = 60;

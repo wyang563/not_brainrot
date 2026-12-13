@@ -1,37 +1,33 @@
 import type { NesDisplayProfile, NesRomEntry } from '../types';
-import { tetrisPortraitProfile } from './tetris';
-
-export {
-  tetrisPortraitProfile,
-  readTetrisHudFromRam,
-  TETRIS_SRC_WELL,
-  TETRIS_SRC_NEXT,
-  TETRIS_DST_WELL,
-  TETRIS_DST_NEXT,
-  TETRIS_RAM,
-} from './tetris';
 
 /**
- * Registry of game-specific LED display profiles.
+ * Generic registry of game-specific LED display profiles.
+ * Individual NES game mini-programs (e.g. `programs/nes-tetris/`) register their own
+ * display profile here so the centralized NES emulator stays 100% game-agnostic.
  * Unknown ROMs automatically fall back to the centralized generic Fit/Zoom modes.
  */
-const PROFILES: readonly NesDisplayProfile[] = [tetrisPortraitProfile];
+const profiles: NesDisplayProfile[] = [];
+const byId = new Map<string, NesDisplayProfile>();
 
-const BY_ID = new Map<string, NesDisplayProfile>(PROFILES.map((p) => [p.id, p]));
+export function registerNesDisplayProfile(profile: NesDisplayProfile): void {
+  if (byId.has(profile.id)) return;
+  profiles.push(profile);
+  byId.set(profile.id, profile);
+}
 
 export function listNesDisplayProfiles(): readonly NesDisplayProfile[] {
-  return PROFILES;
+  return profiles;
 }
 
 export function getNesDisplayProfile(id: string | null | undefined): NesDisplayProfile | null {
   if (!id) return null;
-  return BY_ID.get(id) ?? null;
+  return byId.get(id) ?? null;
 }
 
 export function matchNesDisplayProfile(
   rom: Pick<NesRomEntry, 'sha256' | 'name' | 'fileName'>,
 ): NesDisplayProfile | null {
-  for (const profile of PROFILES) {
+  for (const profile of profiles) {
     if (profile.matches(rom)) return profile;
   }
   return null;

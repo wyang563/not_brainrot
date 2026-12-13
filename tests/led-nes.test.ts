@@ -15,11 +15,6 @@ import {
   NES_WIDTH,
   NesDisplayLayer,
   NesRomValidationError,
-  TETRIS_DST_NEXT,
-  TETRIS_DST_WELL,
-  TETRIS_RAM,
-  TETRIS_SRC_NEXT,
-  TETRIS_SRC_WELL,
   clearNesRomCache,
   controlActiveNes,
   deleteNesRom,
@@ -29,12 +24,19 @@ import {
   listNesRoms,
   packBgr24,
   parseInesHeader,
-  readTetrisHudFromRam,
   saveNesRom,
   setGlobalNesAudioEnabled,
-  tetrisPortraitProfile,
   unpackBgr24,
 } from '../src/lib/led/nes';
+import {
+  TETRIS_DST_NEXT,
+  TETRIS_DST_WELL,
+  TETRIS_RAM,
+  TETRIS_SRC_NEXT,
+  TETRIS_SRC_WELL,
+  readTetrisHudFromRam,
+  tetrisPortraitProfile,
+} from '../src/lib/led/programs/nes-tetris';
 import { getLedProgram, listLedPrograms } from '../src/lib/led/programs/registry';
 import {
   AUDIO_MSG_TYPE,
@@ -624,6 +626,54 @@ describe('NES Tetris Portrait display profile', () => {
     const gameOverFrame = layer.convert(src, readRam, 'auto', tetrisPortraitProfile);
     expect(gameOverFrame.palette[gameOverFrame.pixels[TETRIS_DST_WELL.y * 64 + TETRIS_DST_WELL.x]]).toEqual([240, 60, 60]);
     expect(gameOverFrame.palette[gameOverFrame.pixels[35 * 64 + 10]]).toEqual([240, 56, 56]); // red GAME OVER border
+
+    // Rocket Ending cutscene (gameMode=4, renderMode=4): leaves gameplay well crop and shows full rocket scene + CONGRATS banner
+    ram[TETRIS_RAM.GAME_MODE_STATE] = 4;
+    ram[TETRIS_RAM.RENDER_MODE] = 4;
+    const rocketColor = packBgr24(30, 80, 210);
+    src.fill(rocketColor);
+    expect(readTetrisHudFromRam(readRam)).toMatchObject({
+      inGameplay: false,
+      isRocketEnding: true,
+      isHighScoreEntry: false,
+    });
+    const rocketFrame = layer.convert(src, readRam, 'auto', tetrisPortraitProfile);
+    expect(rocketFrame.palette[rocketFrame.pixels[40 * 64 + 32]]).toEqual([30, 80, 210]);
+    // Top CONGRATS banner has gold pixels in y=2..6
+    let congratsLit = 0;
+    for (let y = 2; y <= 6; y++) {
+      for (let x = 8; x < 56; x++) if (rocketFrame.pixels[y * 64 + x] !== 0) congratsLit++;
+    }
+    expect(congratsLit).toBeGreaterThan(25);
+
+    // High Score Name Entry (gameMode=4, renderMode=2): renders crisp native 6-slot editor & top-3 table
+    ram[TETRIS_RAM.GAME_MODE_STATE] = 3;
+    ram[TETRIS_RAM.RENDER_MODE] = 2;
+    ram[TETRIS_RAM.PLAY_STATE] = 0;
+    ram[TETRIS_RAM.GAME_TYPE] = 0;
+    ram[TETRIS_RAM.HS_ROW] = 0;
+    ram[TETRIS_RAM.HS_CHAR_POS] = 1;
+    // Write "AB----" into rank 0 name ($0700..$0705) and 049000 into rank 0 score ($0730..$0732)
+    ram[TETRIS_RAM.HS_NAMES_A + 0] = 0x01; // A
+    ram[TETRIS_RAM.HS_NAMES_A + 1] = 0x02; // B
+    ram[TETRIS_RAM.HS_SCORES_A + 0] = 0x04;
+    ram[TETRIS_RAM.HS_SCORES_A + 1] = 0x90;
+    ram[TETRIS_RAM.HS_SCORES_A + 2] = 0x00;
+    expect(readTetrisHudFromRam(readRam)).toMatchObject({
+      inGameplay: false,
+      isRocketEnding: false,
+      isHighScoreEntry: true,
+      hsRow: 0,
+      hsCharPos: 1,
+    });
+    const hsFrame = layer.convert(src, readRam, 'auto', tetrisPortraitProfile);
+    // Active cursor slot i=1 (x=12..20, y=17..27) has gold fill at interior (13, 18), while slot 0 interior (3, 18) is black
+    expect(hsFrame.pixels[18 * 64 + 13]).toBeGreaterThan(0);
+    expect(hsFrame.pixels[18 * 64 + 3]).toBe(0);
+    // Dead pixel (63, 48) and seams y=32, y=64 remain clean
+    expect(hsFrame.pixels[48 * 64 + 63]).toBe(0);
+    expect(hsFrame.pixels[32 * 64 + 32]).toBe(0);
+    expect(hsFrame.pixels[64 * 64 + 32]).toBe(0);
   });
 });
 

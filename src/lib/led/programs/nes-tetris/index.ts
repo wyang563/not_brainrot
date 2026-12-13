@@ -1,6 +1,18 @@
 import type { LedFrame, LedProgramDefinition, LedProgramInstance } from '../../program';
-import { createNesRomProgram, listNesRoms, packBgr24, LedPaletteMapper, type NesRomEntry } from '../../nes';
-import { tetrisPortraitProfile } from '../../nes/profiles/tetris';
+import {
+  createNesRomProgram,
+  listNesRoms,
+  packBgr24,
+  LedPaletteMapper,
+  registerNesDisplayProfile,
+  type NesRomEntry,
+} from '../../nes';
+import { tetrisPortraitProfile } from './display-profile';
+
+export * from './display-profile';
+
+// Register Tetris's game-specific display profile with the generic NES emulator layer.
+registerNesDisplayProfile(tetrisPortraitProfile);
 
 export const NES_TETRIS_PROGRAM_ID = 'nes-tetris';
 
@@ -84,12 +96,15 @@ export const nesTetrisProgram: LedProgramDefinition = {
       };
     }
 
-    const backed = createNesRomProgram({
-      ...rom,
-      programId: NES_TETRIS_PROGRAM_ID,
-      name: 'NES Tetris',
-      profileId: tetrisPortraitProfile.id,
-    });
+    const backed = createNesRomProgram(
+      {
+        ...rom,
+        programId: NES_TETRIS_PROGRAM_ID,
+        name: 'NES Tetris',
+        profileId: tetrisPortraitProfile.id,
+      },
+      { profile: tetrisPortraitProfile },
+    );
     return backed.create(width, height);
   },
 };

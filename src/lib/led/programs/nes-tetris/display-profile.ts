@@ -1,6 +1,6 @@
-import { blitRegionModeSample, detectDominantBackground, renderFitMode } from '../display-layer';
-import { packBgr24 } from '../palette';
-import type { NesDisplayProfile, NesDisplayRenderContext, NesRomEntry } from '../types';
+import { blitRegionModeSample, detectDominantBackground, renderFitMode } from '../../nes/display-layer';
+import { packBgr24 } from '../../nes/palette';
+import type { NesDisplayProfile, NesDisplayRenderContext, NesRomEntry } from '../../nes/types';
 
 /**
  * Nintendo NES Tetris (1989, USA, Mapper 1 MMC1) verified screen & RAM constants:
@@ -49,7 +49,14 @@ export const TETRIS_RAM = {
   GAME_MODE: 0x00c0,
   GAME_TYPE: 0x00c1,
   MUSIC_TYPE: 0x00c2,
+  HS_CHAR_POS: 0x00d4,
+  HS_ROW: 0x00d5,
+  HS_NAME_OFFSET: 0x00d6,
   HIDE_NEXT: 0x00df,
+  HS_NAMES_A: 0x0700,
+  HS_NAMES_B: 0x0718,
+  HS_SCORES_A: 0x0730,
+  HS_SCORES_B: 0x073c,
 } as const;
 
 // Seam-aligned portrait layout for the 64x96 HUB75 board (seams at y=32 and y=64):
@@ -117,8 +124,22 @@ const FONT_3X5: Readonly<Record<string, readonly number[]>> = {
   '<': [0b001, 0b010, 0b100, 0b010, 0b001],
   '!': [0b010, 0b010, 0b010, 0b000, 0b010],
   '.': [0b000, 0b000, 0b000, 0b000, 0b010],
+  ',': [0b000, 0b000, 0b000, 0b010, 0b100],
+  '(': [0b001, 0b010, 0b010, 0b010, 0b001],
+  ')': [0b100, 0b010, 0b010, 0b010, 0b100],
+  '"': [0b101, 0b101, 0b000, 0b000, 0b000],
   ' ': [0, 0, 0, 0, 0],
 };
+
+// Nintendo NES Tetris high score table character table ($0700..$072F, indices 0x00..0x2B).
+const HIGH_SCORE_CHARSET = '-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789,/()". ';
+
+function decodeHighScoreChar(code: number): string {
+  if (code >= 0 && code < HIGH_SCORE_CHARSET.length) {
+    return HIGH_SCORE_CHARSET[code];
+  }
+  return '-';
+}
 
 // Blocky 8x10 arcade wordmark glyphs for the title/splash screen (6 letters * 8 + 5 * 2 = 58px wide).
 const LOGO_GLYPHS_8X10: ReadonlyArray<{ rows: readonly number[]; color: number }> = [
@@ -325,15 +346,20 @@ function decodeBcdByte(b: number): number {
 
 export interface TetrisRamState {
   gameMode: number;
+  renderMode: number;
   inGameplay: boolean;
   isDemo: boolean;
   isPaused: boolean;
   isGameOver: boolean;
+  isRocketEnding: boolean;
+  isHighScoreEntry: boolean;
   gameType: 0 | 1;
   musicType: 0 | 1 | 2 | 3;
   startLevel: number;
   startHeight: number;
   heightFocused: boolean;
+  hsRow: number;
+  hsCharPos: number;
   frameCounter: number;
   score: number;
   lines: number;
@@ -343,6 +369,7 @@ export interface TetrisRamState {
 
 export function readTetrisHudFromRam(readRam: (addr: number) => number): TetrisRamState {
   const gameMode = readRam(TETRIS_RAM.GAME_MODE);
+  const renderMode = readRam(TETRIS_RAM.RENDER_MODE);
   const score =
     decodeBcdByte(readRam(TETRIS_RAM.SCORE_HI)) * 10000 +
     decodeBcdByte(readRam(TETRIS_RAM.SCORE_MID)) * 100 +
@@ -358,25 +385,34 @@ export function readTetrisHudFromRam(readRam: (addr: number) => number): TetrisR
   const startLevel = Math.min(9, readRam(TETRIS_RAM.START_LEVEL));
   const startHeight = Math.min(5, readRam(TETRIS_RAM.START_HEIGHT));
   const heightFocused = gameType === 1 && readRam(TETRIS_RAM.SELECT_HEIGHT_FOCUS) !== 0;
+  const hsRow = Math.min(2, readRam(TETRIS_RAM.HS_ROW));
+  const hsCharPos = Math.min(5, readRam(TETRIS_RAM.HS_CHAR_POS));
   const frameCounter = readRam(TETRIS_RAM.FRAME_COUNTER);
   const playState = readRam(TETRIS_RAM.PLAY_STATE);
+  const isRocketEnding = gameMode === 4 && renderMode === 4;
+  const isHighScoreEntry = gameMode === 4 && renderMode === 2;
   const isPaused =
     gameMode === 4 &&
     readRam(TETRIS_RAM.GAME_MODE_STATE) === 7 &&
-    readRam(TETRIS_RAM.RENDER_MODE) === 0;
-  const isGameOver = gameMode === 4 && playState === 10;
+    renderMode === 0;
+  const isGameOver = gameMode === 4 && !isRocketEnding && !isHighScoreEntry && playState === 10;
 
   return {
     gameMode,
-    inGameplay: gameMode === 4 || gameMode === 5,
+    renderMode,
+    inGameplay: (gameMode === 4 && !isRocketEnding && !isHighScoreEntry) || gameMode === 5,
     isDemo: gameMode === 5,
     isPaused,
     isGameOver,
+    isRocketEnding,
+    isHighScoreEntry,
     gameType,
     musicType,
     startLevel,
     startHeight,
     heightFocused,
+    hsRow,
+    hsCharPos,
     frameCounter,
     score,
     lines,
@@ -527,6 +563,100 @@ function renderTetrisLevelSelectScreen(dst: Uint32Array, w: number, h: number, h
 }
 
 /**
+ * Full-scene Rocket / B-Type Ending cutscene screen (gameMode=4, renderMode=4):
+ * Shows the complete Kremlin + launching rocket animation in the 64x60 center viewport
+ * framed by crisp CONGRATS + score on top and START:NEXT below.
+ */
+function renderTetrisRocketEnding(
+  src: Uint32Array,
+  dst: Uint32Array,
+  w: number,
+  h: number,
+  hud: TetrisRamState,
+): void {
+  dst.fill(0);
+  const blinkOn = (hud.frameCounter & 0x20) === 0;
+  const bgColor = detectDominantBackground(src);
+
+  drawTextCentered3x5(dst, w, h, 'CONGRATS!', 2, COLOR_GOLD);
+  drawTextCentered3x5(dst, w, h, String(hud.score).padStart(6, '0').slice(-6), 9, COLOR_VALUE);
+
+  blitRegionModeSample(src, 8, 8, 240, 224, dst, w, h, 0, 18, 64, 60, bgColor);
+
+  drawTextCentered3x5(dst, w, h, 'START:NEXT', 84, blinkOn ? COLOR_GREEN : COLOR_VALUE);
+}
+
+/**
+ * Native 64x96 crisp High Score Name Entry screen (gameMode=4, renderMode=2):
+ * Reads live initials ($0700/$0718), top-3 scores ($0730/$073C), active row ($00D5),
+ * and cursor position ($00D4) so the player can enter initials cleanly and press START to continue.
+ */
+function renderTetrisHighScoreScreen(
+  dst: Uint32Array,
+  w: number,
+  h: number,
+  readRam: (addr: number) => number,
+  hud: TetrisRamState,
+): void {
+  dst.fill(0);
+  const blinkOn = (hud.frameCounter & 0x10) === 0;
+  const namesBase = hud.gameType === 0 ? TETRIS_RAM.HS_NAMES_A : TETRIS_RAM.HS_NAMES_B;
+  const scoresBase = hud.gameType === 0 ? TETRIS_RAM.HS_SCORES_A : TETRIS_RAM.HS_SCORES_B;
+
+  // Panel 1 (y=0..31): Header + 6-character live name editor with blinking cursor slot
+  drawTextCentered3x5(dst, w, h, 'NEW HIGH!', 2, COLOR_GOLD);
+  drawTextCentered3x5(dst, w, h, 'ENTER NAME', 9, COLOR_CYAN);
+
+  const activeNameBase = namesBase + hud.hsRow * 6;
+  for (let i = 0; i < 6; i++) {
+    const ch = decodeHighScoreChar(readRam(activeNameBase + i));
+    const slotX = 2 + i * 10;
+    const slotY = 17;
+    const isCursor = i === hud.hsCharPos;
+    if (isCursor) {
+      fillRect(dst, w, h, slotX + 1, slotY + 1, 7, 9, COLOR_GOLD_BG);
+      drawRectBorder(dst, w, h, slotX, slotY, 9, 11, blinkOn ? COLOR_GOLD : COLOR_ORANGE);
+      drawText3x5(dst, w, h, ch, slotX + 3, slotY + 3, COLOR_VALUE);
+    } else {
+      drawRectBorder(dst, w, h, slotX, slotY, 9, 11, COLOR_BORDER_DIM);
+      drawText3x5(dst, w, h, ch, slotX + 3, slotY + 3, ch === '-' ? COLOR_MUTED : COLOR_VALUE);
+    }
+  }
+
+  // Panel 2 (y=32..63): Live Top-3 High Score Board (NAME + 6-digit score, clear of seams & (63,48))
+  drawTextCentered3x5(dst, w, h, 'TOP SCORES', 34, COLOR_LABEL);
+  for (let rank = 0; rank < 3; rank++) {
+    const rowY = 42 + rank * 7;
+    let name = '';
+    for (let i = 0; i < 6; i++) {
+      name += decodeHighScoreChar(readRam(namesBase + rank * 6 + i));
+    }
+    // High score table stores scores in 3-byte BIG-ENDIAN BCD (unlike active gameplay score)
+    const rowScore =
+      decodeBcdByte(readRam(scoresBase + rank * 3)) * 10000 +
+      decodeBcdByte(readRam(scoresBase + rank * 3 + 1)) * 100 +
+      decodeBcdByte(readRam(scoresBase + rank * 3 + 2));
+    const scoreStr = String(rowScore).padStart(6, '0').slice(-6);
+    const isActive = rank === hud.hsRow;
+
+    if (isActive) {
+      fillRect(dst, w, h, 1, rowY, 61, 5, COLOR_GOLD_BG);
+      drawText3x5(dst, w, h, name, 2, rowY, COLOR_GOLD);
+      drawText3x5(dst, w, h, scoreStr, 38, rowY, COLOR_VALUE);
+    } else {
+      drawText3x5(dst, w, h, name, 2, rowY, COLOR_LABEL);
+      drawText3x5(dst, w, h, scoreStr, 38, rowY, COLOR_MUTED);
+    }
+  }
+
+  // Panel 3 (y=64..95): Unmistakable entry instructions
+  drawHLine(dst, w, h, 6, 66, 52, COLOR_BORDER_DIM);
+  drawTextCentered3x5(dst, w, h, 'U/D:LETTER', 70, COLOR_MUTED);
+  drawTextCentered3x5(dst, w, h, 'L/R:MOVE', 77, COLOR_MUTED);
+  drawTextCentered3x5(dst, w, h, 'START:DONE', 86, blinkOn ? COLOR_GREEN : COLOR_VALUE);
+}
+
+/**
  * Portrait 64x96 display profile for Nintendo NES Tetris.
  * - Renders razor-sharp native 64x96 LED menus driven by live NES Work RAM on legal/title/type/level screens.
  * - Snaps to seam-aligned 40x80 well (4x4 px/mino) + 16x12 NEXT preview + crisp 3x5 HUD during gameplay,
@@ -551,7 +681,11 @@ export const tetrisPortraitProfile: NesDisplayProfile = {
     const isNintendoGameplay = hud.inGameplay;
 
     if (!forceZoom && !isNintendoGameplay && !isTengenGameplay) {
-      if (hud.gameMode === 2) {
+      if (hud.isRocketEnding) {
+        renderTetrisRocketEnding(src, dst, width, height, hud);
+      } else if (hud.isHighScoreEntry) {
+        renderTetrisHighScoreScreen(dst, width, height, readRam, hud);
+      } else if (hud.gameMode === 2) {
         renderTetrisTypeMusicScreen(dst, width, height, hud);
       } else if (hud.gameMode === 3) {
         renderTetrisLevelSelectScreen(dst, width, height, hud);

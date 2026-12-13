@@ -80,6 +80,7 @@ interface LedStatusPayload {
   width: number;
   height: number;
   programId: string;
+  programs?: Array<{ id: string; kind: string }>;
   nes?: NesRuntimeStatus | null;
 }
 
@@ -232,6 +233,10 @@ export function syncLedPage(): void {
   let autoLocation = weatherPanel?.dataset.weatherAuto !== '0';
   let autoSyncAttempted = false;
   let activeProgramId = root.dataset.activeProgram || 'weather';
+  let activeProgramKind =
+    Array.from(root.querySelectorAll<HTMLButtonElement>('[data-led-program]')).find(
+      (b) => b.dataset.ledProgram === activeProgramId,
+    )?.dataset.ledProgramKind ?? (activeProgramId.startsWith('nes:') ? 'nes' : '');
   let activeNesState: NesRuntimeStatus | null = nesPanel && !nesPanel.hidden ? ({
     romId: activeProgramId.replace(/^nes:/, ''),
     programId: activeProgramId,
@@ -271,7 +276,7 @@ export function syncLedPage(): void {
   let audioLoading: Promise<void> | null = null;
 
   function isNesActive(): boolean {
-    return powerOn && (activeNesState !== null || activeProgramId === 'nes-tetris' || activeProgramId.startsWith('nes:'));
+    return powerOn && (activeNesState !== null || activeProgramKind === 'nes' || activeProgramId.startsWith('nes:'));
   }
 
   function setError(msg: string | null) {
@@ -617,6 +622,15 @@ export function syncLedPage(): void {
   function applyStateUI(state: LedStatusPayload) {
     powerOn = state.power;
     activeProgramId = state.programId;
+    const matchedProgram = state.programs?.find((p) => p.id === state.programId);
+    if (matchedProgram) {
+      activeProgramKind = matchedProgram.kind;
+    } else {
+      const btn = Array.from(root?.querySelectorAll<HTMLButtonElement>('[data-led-program]') ?? []).find(
+        (b) => b.dataset.ledProgram === state.programId,
+      );
+      activeProgramKind = btn?.dataset.ledProgramKind ?? (state.programId.startsWith('nes:') ? 'nes' : '');
+    }
 
     if (powerBtn) {
       powerBtn.textContent = powerOn ? 'ON' : 'OFF';
@@ -832,7 +846,7 @@ export function syncLedPage(): void {
   const onResetClick = () => void sendNesControl({ action: 'reset' });
   nesResetBtn?.addEventListener('click', onResetClick);
 
-  // Continuous thumb-slide multi-touch D-Pad (clean cardinal 4-way snapping for accurate Tetris play)
+  // Continuous thumb-slide multi-touch D-Pad (clean cardinal 4-way snapping for crisp NES control)
   function dpadBitFromPoint(clientX: number, clientY: number): number {
     if (!nesDpadEl) return 0;
     const rect = nesDpadEl.getBoundingClientRect();
