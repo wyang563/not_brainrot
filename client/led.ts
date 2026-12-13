@@ -215,8 +215,13 @@ export function syncLedPage(): void {
   const nesFpsButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-nes-fps]'));
   const nesPauseBtn = root.querySelector<HTMLButtonElement>('[data-nes-action="toggle-pause"]');
   const nesResetBtn = root.querySelector<HTMLButtonElement>('[data-nes-action="reset"]');
+  const nesDpadZoneEl = root.querySelector<HTMLElement>('[data-nes-dpad-zone]');
   const nesDpadEl = root.querySelector<HTMLElement>('[data-nes-dpad]');
+  const nesDpadTouchTarget = nesDpadZoneEl ?? nesDpadEl;
   const nesDpadArms = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-nes-dpad-arm]'));
+  const nesAbZoneEl = root.querySelector<HTMLElement>('[data-nes-ab-zone]');
+  const nesBtnB = root.querySelector<HTMLButtonElement>('[data-nes-btn="B"]');
+  const nesBtnA = root.querySelector<HTMLButtonElement>('[data-nes-btn="A"]');
   const nesTouchButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-nes-btn]'));
 
   // Weather / Location UI elements
@@ -275,6 +280,7 @@ export function syncLedPage(): void {
   let gamepadMask = 0;
   let lastSentMask = 0;
   const activeTouches = new Map<number, number>();
+  const activeAbPointers = new Map<number, number>();
   const activeDpadPointers = new Map<number, number>();
   let gamepadRaf = 0;
 
@@ -351,6 +357,7 @@ export function syncLedPage(): void {
     dpadMask = 0;
     gamepadMask = 0;
     activeTouches.clear();
+    activeAbPointers.clear();
     activeDpadPointers.clear();
     flushControllerMask(true);
   }
@@ -924,9 +931,21 @@ export function syncLedPage(): void {
     const rotated90 = window.matchMedia('(orientation: portrait)').matches;
     const dx = rotated90 ? screenDy : screenDx;
     const dy = rotated90 ? -screenDx : screenDy;
-    if (Math.hypot(dx, dy) < 0.16) return 0;
-    if (Math.abs(dx) >= Math.abs(dy)) return dx < 0 ? NES_BIT_LEFT : NES_BIT_RIGHT;
+    if (Math.hypot(dx, dy) < 0.2) return 0;
+    // Slightly widen Left/Right sectors (~±52°) vs Up/Down (~±38°) to prevent accidental soft-drops while sliding horizontally.
+    if (Math.abs(dx) * 1.3 >= Math.abs(dy)) return dx < 0 ? NES_BIT_LEFT : NES_BIT_RIGHT;
     return dy < 0 ? NES_BIT_UP : NES_BIT_DOWN;
+  }
+
+  // Zero-dead-zone B/A touch resolver: picks whichever button center (B or A) is closest to the pointer,
+  // automatically matching both portrait-rotated and landscape layouts + diagonal thumb-arc stagger.
+  function abBitFromPoint(clientX: number, clientY: number): number {
+    if (!nesBtnB || !nesBtnA) return 0;
+    const rb = nesBtnB.getBoundingClientRect();
+    const ra = nesBtnA.getBoundingClientRect();
+    const db = Math.hypot(clientX - (rb.left + rb.width / 2), clientY - (rb.top + rb.height / 2));
+    const da = Math.hypot(clientX - (ra.left + ra.width / 2), clientY - (ra.top + ra.height / 2));
+    return db <= da ? NES_BIT_B : NES_BIT_A;
   }
 
   // Block iOS Safari pinch-to-zoom and double-tap zoom inside the controller WITHOUT intercepting
@@ -955,7 +974,7 @@ export function syncLedPage(): void {
     const pe = ev as PointerEvent;
     pe.preventDefault();
     try {
-      nesDpadEl?.setPointerCapture(pe.pointerId);
+      nesDpadTouchTarget?.setPointerCapture(pe.pointerId);
     } catch {
       // ignore
     }
@@ -978,25 +997,66 @@ export function syncLedPage(): void {
       recomputeDpadMask();
     }
   };
-  nesDpadEl?.addEventListener('pointerdown', onDpadDown);
-  nesDpadEl?.addEventListener('pointermove', onDpadMove);
-  nesDpadEl?.addEventListener('pointerup', onDpadUp);
-  nesDpadEl?.addEventListener('pointercancel', onDpadUp);
-  nesDpadEl?.addEventListener('lostpointercapture', onDpadUp);
+  nesDpadTouchTarget?.addEventListener('pointerdown', onDpadDown);
+  nesDpadTouchTarget?.addEventListener('pointermove', onDpadMove);
+  nesDpadTouchTarget?.addEventListener('pointerup', onDpadUp);
+  nesDpadTouchTarget?.addEventListener('pointercancel', onDpadUp);
+  nesDpadTouchTarget?.addEventListener('lostpointercapture', onDpadUp);
 
-  // Multi-touch pointer handlers for B, A, SELECT, START
+  // Multi-touch pointer handlers for B, A (zero-dead-zone pad + slide-to-activate), SELECT, START
   function recomputeTouchMask() {
     let next = 0;
     for (const bit of activeTouches.values()) next |= bit;
+    for (const bit of activeAbPointers.values()) next |= bit;
     if (next !== touchMask) {
       touchMask = next;
       flushControllerMask();
     }
   }
 
+  const onAbDown = (ev: Event) => {
+    const pe = ev as PointerEvent;
+    pe.preventDefault();
+    try {
+      nesAbZoneEl?.setPointerCapture(pe.pointerId);
+    } catch {
+      // ignore
+    }
+    const directBtn = pe.target instanceof HTMLElement ? pe.target.closest<HTMLButtonElement>('[data-nes-btn]') : null;
+    const directBit = directBtn ? (NES_BTN_TO_BIT[directBtn.dataset.nesBtn ?? ''] ?? 0) : 0;
+    const bit = directBit || abBitFromPoint(pe.clientX, pe.clientY);
+    if (bit) {
+      activeAbPointers.set(pe.pointerId, bit);
+      recomputeTouchMask();
+    }
+  };
+  const onAbMove = (ev: Event) => {
+    const pe = ev as PointerEvent;
+    if (!activeAbPointers.has(pe.pointerId)) return;
+    pe.preventDefault();
+    const bit = abBitFromPoint(pe.clientX, pe.clientY);
+    if (bit && activeAbPointers.get(pe.pointerId) !== bit) {
+      activeAbPointers.set(pe.pointerId, bit);
+      recomputeTouchMask();
+    }
+  };
+  const onAbUp = (ev: Event) => {
+    const pe = ev as PointerEvent;
+    if (activeAbPointers.delete(pe.pointerId)) {
+      recomputeTouchMask();
+    }
+  };
+  nesAbZoneEl?.addEventListener('pointerdown', onAbDown);
+  nesAbZoneEl?.addEventListener('pointermove', onAbMove);
+  nesAbZoneEl?.addEventListener('pointerup', onAbUp);
+  nesAbZoneEl?.addEventListener('pointercancel', onAbUp);
+  nesAbZoneEl?.addEventListener('lostpointercapture', onAbUp);
+
   const touchListeners: Array<[HTMLButtonElement, string, EventListener]> = [];
   for (const btn of nesTouchButtons) {
-    const bit = NES_BTN_TO_BIT[btn.dataset.nesBtn ?? ''] ?? 0;
+    const name = btn.dataset.nesBtn ?? '';
+    if (nesAbZoneEl && (name === 'B' || name === 'A')) continue;
+    const bit = NES_BTN_TO_BIT[name] ?? 0;
     if (!bit) continue;
     const onDown = (ev: Event) => {
       const pe = ev as PointerEvent;
@@ -1276,11 +1336,16 @@ export function syncLedPage(): void {
     nesSoundBtn?.removeEventListener('click', onSoundClick);
     nesPauseBtn?.removeEventListener('click', onPauseClick);
     nesResetBtn?.removeEventListener('click', onResetClick);
-    nesDpadEl?.removeEventListener('pointerdown', onDpadDown);
-    nesDpadEl?.removeEventListener('pointermove', onDpadMove);
-    nesDpadEl?.removeEventListener('pointerup', onDpadUp);
-    nesDpadEl?.removeEventListener('pointercancel', onDpadUp);
-    nesDpadEl?.removeEventListener('lostpointercapture', onDpadUp);
+    nesDpadTouchTarget?.removeEventListener('pointerdown', onDpadDown);
+    nesDpadTouchTarget?.removeEventListener('pointermove', onDpadMove);
+    nesDpadTouchTarget?.removeEventListener('pointerup', onDpadUp);
+    nesDpadTouchTarget?.removeEventListener('pointercancel', onDpadUp);
+    nesDpadTouchTarget?.removeEventListener('lostpointercapture', onDpadUp);
+    nesAbZoneEl?.removeEventListener('pointerdown', onAbDown);
+    nesAbZoneEl?.removeEventListener('pointermove', onAbMove);
+    nesAbZoneEl?.removeEventListener('pointerup', onAbUp);
+    nesAbZoneEl?.removeEventListener('pointercancel', onAbUp);
+    nesAbZoneEl?.removeEventListener('lostpointercapture', onAbUp);
     for (const [btn, handler] of modeListeners) btn.removeEventListener('click', handler);
     for (const [btn, handler] of fpsListeners) btn.removeEventListener('click', handler);
     for (const [btn, evtName, handler] of touchListeners) btn.removeEventListener(evtName, handler);

@@ -355,8 +355,8 @@ export function LedPage({
         </div>
 
         <div class="nes-face">
-          {/* Left: Authentic Cross D-Pad (supports continuous multi-touch thumb slide + direct tap) */}
-          <div class="nes-dpad-zone">
+          {/* Left: Oversized Cross D-Pad Zone (entire left area is active for slide + tap) */}
+          <div data-nes-dpad-zone class="nes-dpad-zone">
             <div data-nes-dpad class="nes-dpad" aria-label="D-Pad">
               <div class="nes-dpad-rim-v" />
               <div class="nes-dpad-rim-h" />
@@ -370,17 +370,16 @@ export function LedPage({
             </div>
           </div>
 
-          {/* Center: Iconic 5 Gray Stripes + SELECT / START Console */}
+          {/* Center: Compact Retro Stripes + SELECT / START Console (tucked out of thumb path) */}
           <div class="nes-center">
             <div class="nes-stripes" aria-hidden="true">
               <div class="nes-stripe" />
               <div class="nes-stripe" />
               <div class="nes-stripe" />
-              <div class="nes-stripe" />
             </div>
             <div class="nes-mid-labels" aria-hidden="true">
-              <span>SELECT</span>
-              <span>START</span>
+              <span>SEL</span>
+              <span>STRT</span>
             </div>
             <div class="nes-mid-well">
               <button type="button" data-nes-btn="SELECT" aria-label="Select" class="nes-pill-btn" />
@@ -391,20 +390,20 @@ export function LedPage({
             </div>
           </div>
 
-          {/* Right: Retro NES Branding + Square-Bezel Glossy Crimson B & A Buttons */}
-          <div class="nes-ab-zone">
+          {/* Right: Giant Thumb-Arc B & A Buttons (entire right area is seamless zero-dead-zone touch pad) */}
+          <div data-nes-ab-zone class="nes-ab-zone">
             <div class="nes-brand" aria-hidden="true">
               <span>Nintendo</span>
               <span class="nes-brand-pill">NES</span>
             </div>
             <div class="nes-ab-row">
-              <div class="nes-ab-col">
+              <div class="nes-ab-col is-b">
                 <div class="nes-ab-bezel">
                   <button type="button" data-nes-btn="B" aria-label="B Button" class="nes-ab-btn" />
                 </div>
                 <span class="nes-ab-label" aria-hidden="true">B</span>
               </div>
-              <div class="nes-ab-col">
+              <div class="nes-ab-col is-a">
                 <div class="nes-ab-bezel">
                   <button type="button" data-nes-btn="A" aria-label="A Button" class="nes-ab-btn" />
                 </div>
