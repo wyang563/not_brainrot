@@ -20,6 +20,8 @@ export function LedPage({
   location?: LedLocation;
   autoLocation?: boolean;
 }) {
+  const activeNes = status.power ? status.nes : null;
+
   return (
     <div
       data-page="led"
@@ -27,6 +29,7 @@ export function LedPage({
       data-width={status.width}
       data-height={status.height}
       data-power={status.power ? '1' : '0'}
+      data-active-program={status.programId}
       class="flex flex-col gap-5"
     >
       <div class="flex items-center justify-between gap-3">
@@ -70,6 +73,29 @@ export function LedPage({
           }`}
         >
           {status.power ? 'ON' : 'OFF'}
+        </button>
+      </section>
+
+      <section
+        data-nes-reopen-bar
+        hidden={!activeNes}
+        class="rounded-lg border border-red-500/40 bg-red-500/10 p-3 flex items-center justify-between gap-3"
+      >
+        <div class="flex flex-col gap-0.5 min-w-0">
+          <span class="text-sm font-bold text-foreground truncate">
+            Playing: <span data-nes-reopen-name>{activeNes?.name ?? 'NES'}</span>
+          </span>
+          <span class="text-xs text-muted-foreground">
+            Tap to reopen the full-screen retro NES controller.
+          </span>
+        </div>
+        <button
+          type="button"
+          data-nes-open
+          data-testid="nes-open-controller"
+          class="h-9 px-3.5 rounded-md text-xs font-bold bg-red-600 text-white hover:bg-red-500 transition-colors shrink-0"
+        >
+          Open Controller
         </button>
       </section>
 
@@ -129,10 +155,12 @@ export function LedPage({
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5" data-testid="led-program-list">
           {status.programs.map((prog) => {
             const active = status.power && prog.id === status.programId;
+            const isNes = prog.kind === 'nes';
             return (
               <button
                 type="button"
                 data-led-program={prog.id}
+                data-led-program-kind={prog.kind}
                 data-testid={`led-program-${prog.id}`}
                 aria-pressed={active ? 'true' : 'false'}
                 disabled={!status.power}
@@ -144,8 +172,14 @@ export function LedPage({
               >
                 <div class="flex items-center justify-between gap-2">
                   <span class="font-bold text-sm">{prog.name}</span>
-                  <span class="text-[11px] uppercase tracking-wider px-2 py-0.5 rounded bg-background border border-border text-muted-foreground">
-                    {prog.kind}
+                  <span
+                    class={`text-[11px] uppercase tracking-wider px-2 py-0.5 rounded border ${
+                      isNes
+                        ? 'border-red-500/40 bg-red-500/15 text-red-400 font-bold'
+                        : 'bg-background border-border text-muted-foreground'
+                    }`}
+                  >
+                    {isNes ? 'NES' : prog.kind}
                   </span>
                 </div>
                 <span class="text-xs text-muted-foreground">{prog.description}</span>
@@ -207,6 +241,179 @@ export function LedPage({
         <div data-weather-search-results class="flex flex-col gap-1" hidden />
         <p data-weather-status class="text-xs text-muted-foreground" hidden />
       </section>
+
+      {/* Full-Screen Authentic Retro NES-004 Controller Overlay */}
+      <div
+        data-nes-controller-panel
+        data-testid="nes-controller-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Retro NES Controller"
+        hidden={!activeNes}
+        class="nes-overlay"
+      >
+        <div class="nes-topbar">
+          <button
+            type="button"
+            data-nes-close
+            data-testid="nes-close-controller"
+            class="nes-top-btn"
+          >
+            ← Back
+          </button>
+
+          <span
+            data-nes-active-name
+            class="text-xs font-extrabold uppercase tracking-widest text-neutral-700 truncate px-1"
+          >
+            {activeNes?.name ?? 'NES'}
+          </span>
+
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-nes-sound-toggle
+              data-testid="nes-sound-toggle"
+              aria-pressed="false"
+              class="nes-top-btn"
+            >
+              Sound: OFF
+            </button>
+            <button
+              type="button"
+              data-nes-settings-toggle
+              aria-expanded="false"
+              aria-label="NES Settings"
+              class="nes-top-btn"
+            >
+              ⚙
+            </button>
+          </div>
+
+          <div data-nes-settings-drawer hidden class="nes-settings-drawer">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold uppercase tracking-wider text-neutral-400">Display</span>
+              <div class="inline-flex rounded-md border border-neutral-700 overflow-hidden">
+                {(['auto', 'fit', 'zoom'] as const).map((mode) => (
+                  <button
+                    type="button"
+                    data-nes-mode={mode}
+                    aria-pressed={activeNes?.displayMode === mode ? 'true' : 'false'}
+                    class={`h-7 px-2.5 text-xs font-semibold capitalize ${
+                      activeNes?.displayMode === mode
+                        ? 'bg-red-600 text-white'
+                        : 'bg-neutral-900 text-neutral-300'
+                    }`}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold uppercase tracking-wider text-neutral-400">Stream FPS</span>
+              <div class="inline-flex rounded-md border border-neutral-700 overflow-hidden">
+                {([60, 30] as const).map((fps) => (
+                  <button
+                    type="button"
+                    data-nes-fps={fps}
+                    aria-pressed={activeNes?.fpsMode === fps ? 'true' : 'false'}
+                    class={`h-7 px-2.5 font-mono text-xs font-semibold ${
+                      activeNes?.fpsMode === fps
+                        ? 'bg-red-600 text-white'
+                        : 'bg-neutral-900 text-neutral-300'
+                    }`}
+                  >
+                    {fps}fps
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                data-nes-action="toggle-pause"
+                class="flex-1 h-8 rounded-md text-xs font-bold border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-white"
+              >
+                {activeNes?.paused ? 'Resume' : 'Pause'}
+              </button>
+              <button
+                type="button"
+                data-nes-action="reset"
+                class="flex-1 h-8 rounded-md text-xs font-bold border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-white"
+              >
+                Reset ROM
+              </button>
+            </div>
+
+            <p data-nes-gamepad-status class="text-[11px] text-neutral-400 leading-snug">
+              Keys: Arrows/WASD · Z=B · X=A · Enter=Start · Shift=Select
+            </p>
+          </div>
+        </div>
+
+        <div class="nes-face">
+          {/* Left: Authentic Cross D-Pad (supports continuous multi-touch thumb slide + direct tap) */}
+          <div class="nes-dpad-zone">
+            <div data-nes-dpad class="nes-dpad" aria-label="D-Pad">
+              <div class="nes-dpad-rim-v" />
+              <div class="nes-dpad-rim-h" />
+              <button type="button" data-nes-dpad-arm="UP" aria-label="Up" class="nes-dpad-arm up">▲</button>
+              <button type="button" data-nes-dpad-arm="DOWN" aria-label="Down" class="nes-dpad-arm down">▼</button>
+              <button type="button" data-nes-dpad-arm="LEFT" aria-label="Left" class="nes-dpad-arm left">◀</button>
+              <button type="button" data-nes-dpad-arm="RIGHT" aria-label="Right" class="nes-dpad-arm right">▶</button>
+              <div class="nes-dpad-center">
+                <div class="nes-dpad-dimple" />
+              </div>
+            </div>
+          </div>
+
+          {/* Center: Iconic 5 Gray Stripes + SELECT / START Console */}
+          <div class="nes-center">
+            <div class="nes-stripes" aria-hidden="true">
+              <div class="nes-stripe" />
+              <div class="nes-stripe" />
+              <div class="nes-stripe" />
+              <div class="nes-stripe" />
+            </div>
+            <div class="nes-mid-labels" aria-hidden="true">
+              <span>SELECT</span>
+              <span>START</span>
+            </div>
+            <div class="nes-mid-well">
+              <button type="button" data-nes-btn="SELECT" aria-label="Select" class="nes-pill-btn" />
+              <button type="button" data-nes-btn="START" aria-label="Start" class="nes-pill-btn" />
+            </div>
+            <div class="nes-stripes" aria-hidden="true">
+              <div class="nes-stripe" />
+            </div>
+          </div>
+
+          {/* Right: Retro NES Branding + Square-Bezel Glossy Crimson B & A Buttons */}
+          <div class="nes-ab-zone">
+            <div class="nes-brand" aria-hidden="true">
+              <span>Nintendo</span>
+              <span class="nes-brand-pill">NES</span>
+            </div>
+            <div class="nes-ab-row">
+              <div class="nes-ab-col">
+                <div class="nes-ab-bezel">
+                  <button type="button" data-nes-btn="B" aria-label="B Button" class="nes-ab-btn" />
+                </div>
+                <span class="nes-ab-label" aria-hidden="true">B</span>
+              </div>
+              <div class="nes-ab-col">
+                <div class="nes-ab-bezel">
+                  <button type="button" data-nes-btn="A" aria-label="A Button" class="nes-ab-btn" />
+                </div>
+                <span class="nes-ab-label" aria-hidden="true">A</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

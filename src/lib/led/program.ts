@@ -1,10 +1,17 @@
 import type { Palette } from './protocol';
 
-export type LedProgramKind = 'off' | 'animation' | 'game' | 'image' | 'gif';
+export type LedProgramKind = 'off' | 'animation' | 'game' | 'nes' | 'image' | 'gif';
 
 export interface LedFrame {
   palette: Palette;
   pixels: Uint8Array;
+  /** Optional hint to skip broadcasting duplicate frames (e.g., 30 FPS output while stepping NES at 60 Hz). */
+  skipBroadcast?: boolean;
+}
+
+export interface LedAudioChunk {
+  sampleRate: number;
+  samples: Int16Array;
 }
 
 /** Input event forwarded to interactive mini-programs (e.g., Pong or arcade games). */
@@ -22,6 +29,10 @@ export interface LedProgramInstance {
   render(tick: number): LedFrame;
   /** Optional input hook for interactive games or controllers. */
   onInput?(input: LedProgramInput): void;
+  /** Optional audio toggle hook (enabled only when at least one browser viewer subscribes). */
+  setAudioEnabled?(enabled: boolean): void;
+  /** Optional mono PCM audio drain called after each render tick when viewers are subscribed. */
+  drainAudio?(): LedAudioChunk | null;
   /** Optional cleanup called when switching to another program. */
   dispose?(): void;
 }

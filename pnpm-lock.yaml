@@ -17,6 +17,9 @@ importers:
       hono:
         specifier: ^4.13.13
         version: 4.13.13
+      jsnes:
+        specifier: ^3.1.0
+        version: 3.1.0
       p-limit:
         specifier: ^7.3.3
         version: 7.3.3
@@ -871,6 +874,9 @@ packages:
 
   js-tokens@9.0.1:
     resolution: {integrity: sha512-mxa9E9ITFOt0ban3j6L5MpjwegGz6lBQmM1IJkWeBZGcMxto50+eWdjC/52xDbS2vy0k7vIMK0Fe2wfL9OQSpQ==}
+
+  jsnes@3.1.0:
+    resolution: {integrity: sha512-BGuJwA8n76NrJMOrPACC/3tJyFoxlPOn8Lw8QzdvsE7+q7IASYwf8GnNBJbbp32XZZl1NKHS/ORE4LFGjwMkTg==}
 
   lilconfig@3.1.3:
     resolution: {integrity: sha512-/vlFKAoH5Cgt3Ie+JLhRbwOsCQePABiU3tJ1egGvyQ+33R/vcwM2Zl2QR/LzjsBeItPt3oSVXapn+m4nQDvpzw==}
@@ -1825,6 +1831,8 @@ snapshots:
   jiti@1.21.7: {}
 
   js-tokens@9.0.1: {}
+
+  jsnes@3.1.0: {}
 
   lilconfig@3.1.3: {}
 

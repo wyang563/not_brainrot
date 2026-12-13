@@ -1,6 +1,13 @@
 /**
- * Client controller for the /led power toggle, mini-program launcher & live HUB75 preview canvas.
- * Connects to /ws/led?role=viewer using the exact 0x01 palette + 0x02 4-bit frame wire format.
+ * Client controller for the /led power toggle, mini-program launcher, live HUB75 preview canvas,
+ * centralized NES ROM manager, low-latency WebSocket controller input, and live NES AudioWorklet playback.
+ *
+ * Binary wire format on /ws/led?role=viewer:
+ *   0x01 (49 B, S->C):      16-color RGB palette
+ *   0x02 (5 + w*h/2, S->C): packed 4-bit LED frame
+ *   0x04 (3 + 2*N, S->C):   uint16be sampleRate + Int16LE mono NES PCM audio (only when subscribed)
+ *   0x10 (3 B, C->S):       player (1|2) + 8-bit NES controller mask
+ *   0x11 (2 B, C->S):       audio subscribe (0|1)
  */
 
 const CELL_PX = 5;
@@ -8,10 +15,72 @@ const WEATHER_SYNC_STORAGE_KEY = 'nr-weather-last-sync';
 const WEATHER_SYNC_MIN_MS = 15 * 60 * 1000;
 const WEATHER_SYNC_MOVE_KM = 1.0;
 
+const NES_BIT_A = 1 << 0;
+const NES_BIT_B = 1 << 1;
+const NES_BIT_SELECT = 1 << 2;
+const NES_BIT_START = 1 << 3;
+const NES_BIT_UP = 1 << 4;
+const NES_BIT_DOWN = 1 << 5;
+const NES_BIT_LEFT = 1 << 6;
+const NES_BIT_RIGHT = 1 << 7;
+
+const NES_BTN_TO_BIT: Readonly<Record<string, number>> = {
+  A: NES_BIT_A,
+  B: NES_BIT_B,
+  SELECT: NES_BIT_SELECT,
+  START: NES_BIT_START,
+  UP: NES_BIT_UP,
+  DOWN: NES_BIT_DOWN,
+  LEFT: NES_BIT_LEFT,
+  RIGHT: NES_BIT_RIGHT,
+};
+
+const KEY_CODE_TO_NES_BIT: Readonly<Record<string, number>> = {
+  ArrowUp: NES_BIT_UP,
+  KeyW: NES_BIT_UP,
+  ArrowDown: NES_BIT_DOWN,
+  KeyS: NES_BIT_DOWN,
+  ArrowLeft: NES_BIT_LEFT,
+  KeyA: NES_BIT_LEFT,
+  ArrowRight: NES_BIT_RIGHT,
+  KeyD: NES_BIT_RIGHT,
+  KeyZ: NES_BIT_B,
+  KeyK: NES_BIT_B,
+  KeyX: NES_BIT_A,
+  KeyJ: NES_BIT_A,
+  Space: NES_BIT_A,
+  Enter: NES_BIT_START,
+  ShiftLeft: NES_BIT_SELECT,
+  ShiftRight: NES_BIT_SELECT,
+  Backspace: NES_BIT_SELECT,
+};
+
 interface StoredSync {
   lat: number;
   lon: number;
   at: number;
+}
+
+interface NesRuntimeStatus {
+  romId: string;
+  programId: string;
+  name: string;
+  profileId: string | null;
+  displayMode: 'auto' | 'fit' | 'zoom';
+  fpsMode: 60 | 30;
+  paused: boolean;
+  audioEnabled: boolean;
+  audioSampleRate: number;
+  frameCount: number;
+}
+
+interface LedStatusPayload {
+  power: boolean;
+  connected: boolean;
+  width: number;
+  height: number;
+  programId: string;
+  nes?: NesRuntimeStatus | null;
 }
 
 function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -94,6 +163,12 @@ export async function maybeBackgroundSyncLocation(): Promise<void> {
   }
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
+
 let cleanupActive: (() => void) | null = null;
 
 export function syncLedPage(): void {
@@ -122,7 +197,27 @@ export function syncLedPage(): void {
   const dotsCheckbox = root.querySelector<HTMLInputElement>('[data-led-dots]');
   const seamsCheckbox = root.querySelector<HTMLInputElement>('[data-led-seams]');
   const seamOverlay = root.querySelector<HTMLElement>('[data-led-seam-overlay]');
-  const programButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-led-program]'));
+
+  // NES Full-Screen Retro Controller & Reopen Banner elements
+  const nesPanel = root.querySelector<HTMLElement>('[data-nes-controller-panel]');
+  const nesReopenBar = root.querySelector<HTMLElement>('[data-nes-reopen-bar]');
+  const nesReopenNameEl = root.querySelector<HTMLElement>('[data-nes-reopen-name]');
+  const nesOpenBtn = root.querySelector<HTMLButtonElement>('[data-nes-open]');
+  const nesCloseBtn = root.querySelector<HTMLButtonElement>('[data-nes-close]');
+  const nesSettingsToggle = root.querySelector<HTMLButtonElement>('[data-nes-settings-toggle]');
+  const nesSettingsDrawer = root.querySelector<HTMLElement>('[data-nes-settings-drawer]');
+  const nesActiveNameEl = root.querySelector<HTMLElement>('[data-nes-active-name]');
+  const nesGamepadStatusEl = root.querySelector<HTMLElement>('[data-nes-gamepad-status]');
+  const nesSoundBtn = root.querySelector<HTMLButtonElement>('[data-nes-sound-toggle]');
+  const nesModeButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-nes-mode]'));
+  const nesFpsButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-nes-fps]'));
+  const nesPauseBtn = root.querySelector<HTMLButtonElement>('[data-nes-action="toggle-pause"]');
+  const nesResetBtn = root.querySelector<HTMLButtonElement>('[data-nes-action="reset"]');
+  const nesDpadEl = root.querySelector<HTMLElement>('[data-nes-dpad]');
+  const nesDpadArms = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-nes-dpad-arm]'));
+  const nesTouchButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-nes-btn]'));
+
+  // Weather / Location UI elements
   const weatherPanel = root.querySelector<HTMLElement>('[data-led-weather-panel]');
   const weatherActiveLabel = root.querySelector<HTMLElement>('[data-weather-active-label]');
   const weatherSourceBadge = root.querySelector<HTMLElement>('[data-weather-source-badge]');
@@ -136,7 +231,20 @@ export function syncLedPage(): void {
   let powerOn = root.dataset.power === '1';
   let autoLocation = weatherPanel?.dataset.weatherAuto !== '0';
   let autoSyncAttempted = false;
-  let activeProgramId = programButtons.find((b) => b.getAttribute('aria-pressed') === 'true')?.dataset.ledProgram ?? 'weather';
+  let activeProgramId = root.dataset.activeProgram || 'weather';
+  let activeNesState: NesRuntimeStatus | null = nesPanel && !nesPanel.hidden ? ({
+    romId: activeProgramId.replace(/^nes:/, ''),
+    programId: activeProgramId,
+    name: nesActiveNameEl?.textContent?.trim() || '',
+    profileId: null,
+    displayMode: 'auto',
+    fpsMode: 60,
+    paused: false,
+    audioEnabled: false,
+    audioSampleRate: 22050,
+    frameCount: 0,
+  }) : null;
+
   let ws: WebSocket | null = null;
   let reconnectTimer = 0;
   let pollTimer = 0;
@@ -144,6 +252,27 @@ export function syncLedPage(): void {
   const palette: Array<[number, number, number]> = Array.from({ length: 16 }, () => [0, 0, 0]);
   const pixels = new Uint8Array(width * height);
   const frameTimes: number[] = [];
+
+  // NES Controller state (merged bitwise OR of keyboard + D-pad slide + multi-touch buttons + Web Gamepad API)
+  let nesOverlayDismissed = false;
+  let keyMask = 0;
+  let touchMask = 0;
+  let dpadMask = 0;
+  let gamepadMask = 0;
+  let lastSentMask = 0;
+  const activeTouches = new Map<number, number>();
+  const activeDpadPointers = new Map<number, number>();
+  let gamepadRaf = 0;
+
+  // Live NES AudioWorklet state (opt-in via Sound toggle; iOS Safari PWA compatible)
+  let soundEnabled = false;
+  let audioCtx: AudioContext | null = null;
+  let audioNode: AudioWorkletNode | null = null;
+  let audioLoading: Promise<void> | null = null;
+
+  function isNesActive(): boolean {
+    return powerOn && (activeNesState !== null || activeProgramId === 'nes-tetris' || activeProgramId.startsWith('nes:'));
+  }
 
   function setError(msg: string | null) {
     if (!errEl) return;
@@ -154,6 +283,226 @@ export function syncLedPage(): void {
       errEl.textContent = msg;
       errEl.hidden = false;
     }
+  }
+
+  function sendAudioSubscribe(enabled: boolean) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(new Uint8Array([0x11, enabled ? 1 : 0]));
+    }
+  }
+
+  function flushControllerMask(force = false) {
+    const combined = isNesActive() ? (keyMask | touchMask | dpadMask | gamepadMask) & 0xff : 0;
+    if (!force && combined === lastSentMask) return;
+    lastSentMask = combined;
+    syncPressedVisuals(combined);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(new Uint8Array([0x10, 1, combined]));
+    }
+  }
+
+  function syncPressedVisuals(mask: number) {
+    for (const arm of nesDpadArms) {
+      const bit = NES_BTN_TO_BIT[arm.dataset.nesDpadArm ?? ''] ?? 0;
+      arm.classList.toggle('pressed', (mask & bit) !== 0);
+    }
+    for (const btn of nesTouchButtons) {
+      const bit = NES_BTN_TO_BIT[btn.dataset.nesBtn ?? ''] ?? 0;
+      btn.classList.toggle('pressed', (mask & bit) !== 0);
+    }
+  }
+
+  function releaseAllInputs() {
+    keyMask = 0;
+    touchMask = 0;
+    dpadMask = 0;
+    gamepadMask = 0;
+    activeTouches.clear();
+    activeDpadPointers.clear();
+    flushControllerMask(true);
+  }
+
+  function setSettingsOpen(open: boolean) {
+    if (nesSettingsDrawer) nesSettingsDrawer.hidden = !open;
+    if (nesSettingsToggle) nesSettingsToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function updateSoundButtonUI() {
+    if (!nesSoundBtn) return;
+    nesSoundBtn.textContent = soundEnabled ? 'Sound: ON' : 'Sound: OFF';
+    nesSoundBtn.setAttribute('aria-pressed', soundEnabled ? 'true' : 'false');
+  }
+
+  async function ensureAudioStarted(): Promise<void> {
+    // Allow NES music to play even if iPhone physical Silent switch is flipped (iOS 17+)
+    try {
+      const nav = navigator as unknown as { audioSession?: { type: string } };
+      if (nav.audioSession) nav.audioSession.type = 'playback';
+    } catch {
+      // ignore on unsupported browsers
+    }
+
+    const AudioCtxCtor =
+      window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtxCtor) {
+      throw new Error('Web Audio is not supported in this browser');
+    }
+
+    if (!audioCtx) {
+      audioCtx = new AudioCtxCtor({ latencyHint: 'interactive' });
+    }
+    if (audioCtx.state === 'suspended') {
+      await audioCtx.resume();
+    }
+    if (!audioNode) {
+      if (!audioCtx.audioWorklet) {
+        throw new Error('AudioWorklet is not supported in this browser');
+      }
+      if (!audioLoading) {
+        audioLoading = audioCtx.audioWorklet.addModule('/nes-audio-worklet.js').then(() => {
+          if (!audioCtx || disposed) return;
+          audioNode = new AudioWorkletNode(audioCtx, 'nes-audio-processor', {
+            numberOfInputs: 0,
+            numberOfOutputs: 1,
+            outputChannelCount: [2],
+          });
+          audioNode.connect(audioCtx.destination);
+        });
+      }
+      await audioLoading;
+    }
+    audioNode?.port.postMessage({ type: 'clear' });
+  }
+
+  function stopAudio(closeContext: boolean) {
+    soundEnabled = false;
+    sendAudioSubscribe(false);
+    audioNode?.port.postMessage({ type: 'clear' });
+    if (closeContext && audioCtx) {
+      void audioCtx.close().catch(() => {});
+      audioCtx = null;
+      audioNode = null;
+      audioLoading = null;
+    } else if (audioCtx && audioCtx.state === 'running') {
+      void audioCtx.suspend().catch(() => {});
+    }
+    updateSoundButtonUI();
+  }
+
+  async function toggleSound() {
+    if (soundEnabled) {
+      stopAudio(false);
+      return;
+    }
+    setError(null);
+    try {
+      await ensureAudioStarted();
+      if (disposed) return;
+      soundEnabled = true;
+      updateSoundButtonUI();
+      sendAudioSubscribe(true);
+    } catch (err) {
+      stopAudio(false);
+      setError(err instanceof Error ? err.message : 'Could not start browser audio');
+    }
+  }
+
+  function pollGamepadFrame() {
+    gamepadRaf = 0;
+    if (disposed || !isNesActive()) {
+      if (gamepadMask !== 0) {
+        gamepadMask = 0;
+        flushControllerMask();
+      }
+      return;
+    }
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    let activePad: Gamepad | null = null;
+    for (const p of pads) {
+      if (p && p.connected) {
+        activePad = p;
+        break;
+      }
+    }
+    if (nesGamepadStatusEl) {
+      nesGamepadStatusEl.textContent = activePad
+        ? `Gamepad: ${activePad.id.slice(0, 26)}`
+        : 'Keyboard · Touch · Gamepad';
+    }
+    let nextMask = 0;
+    if (activePad) {
+      const b = activePad.buttons;
+      const axX = activePad.axes[0] ?? 0;
+      const axY = activePad.axes[1] ?? 0;
+      if (b[12]?.pressed || axY < -0.45) nextMask |= NES_BIT_UP;
+      if (b[13]?.pressed || axY > 0.45) nextMask |= NES_BIT_DOWN;
+      if (b[14]?.pressed || axX < -0.45) nextMask |= NES_BIT_LEFT;
+      if (b[15]?.pressed || axX > 0.45) nextMask |= NES_BIT_RIGHT;
+      // Standard controller mapping: East (1) / West (2) = A, South (0) / North (3) = B
+      if (b[1]?.pressed || b[2]?.pressed) nextMask |= NES_BIT_A;
+      if (b[0]?.pressed || b[3]?.pressed) nextMask |= NES_BIT_B;
+      if (b[8]?.pressed) nextMask |= NES_BIT_SELECT;
+      if (b[9]?.pressed) nextMask |= NES_BIT_START;
+    }
+    if (nextMask !== gamepadMask) {
+      gamepadMask = nextMask;
+      flushControllerMask();
+    }
+    gamepadRaf = window.requestAnimationFrame(pollGamepadFrame);
+  }
+
+  function syncGamepadLoop() {
+    if (isNesActive()) {
+      if (!gamepadRaf) gamepadRaf = window.requestAnimationFrame(pollGamepadFrame);
+    } else if (gamepadRaf) {
+      window.cancelAnimationFrame(gamepadRaf);
+      gamepadRaf = 0;
+      if (gamepadMask !== 0) {
+        gamepadMask = 0;
+        flushControllerMask();
+      }
+    }
+  }
+
+  function syncNesControlsUI(nes: NesRuntimeStatus | null) {
+    activeNesState = nes;
+    const isActive = powerOn && nes !== null;
+    const showOverlay = isActive && !nesOverlayDismissed;
+    if (nesPanel) nesPanel.hidden = !showOverlay;
+    if (nesReopenBar) nesReopenBar.hidden = !isActive;
+    document.body.style.overflow = showOverlay ? 'hidden' : '';
+
+    if (!isActive) {
+      nesOverlayDismissed = false;
+      setSettingsOpen(false);
+      if (lastSentMask !== 0) releaseAllInputs();
+      if (soundEnabled) stopAudio(false);
+      syncGamepadLoop();
+      return;
+    }
+    if (nesActiveNameEl) nesActiveNameEl.textContent = nes.name;
+    if (nesReopenNameEl) nesReopenNameEl.textContent = nes.name;
+    for (const btn of nesModeButtons) {
+      const active = btn.dataset.nesMode === nes.displayMode;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.classList.toggle('bg-red-600', active);
+      btn.classList.toggle('text-white', active);
+      btn.classList.toggle('bg-neutral-900', !active);
+      btn.classList.toggle('text-neutral-300', !active);
+    }
+    for (const btn of nesFpsButtons) {
+      const active = Number(btn.dataset.nesFps) === nes.fpsMode;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.classList.toggle('bg-red-600', active);
+      btn.classList.toggle('text-white', active);
+      btn.classList.toggle('bg-neutral-900', !active);
+      btn.classList.toggle('text-neutral-300', !active);
+    }
+    if (nesPauseBtn) {
+      nesPauseBtn.textContent = nes.paused ? 'Resume' : 'Pause';
+    }
+    updateSoundButtonUI();
+    syncGamepadLoop();
   }
 
   function renderCanvas() {
@@ -218,6 +567,17 @@ export function syncLedPage(): void {
       while (frameTimes.length > 0 && frameTimes[0] < now - 1000) frameTimes.shift();
       if (frameEl) frameEl.textContent = `#${frameNum}`;
       if (fpsEl) fpsEl.textContent = frameTimes.length.toFixed(1);
+      return;
+    }
+    if (bytes[0] === 0x04 && soundEnabled && audioNode && bytes.length > 3 && (bytes.length - 3) % 2 === 0) {
+      const view = new DataView(buf);
+      const sampleRate = view.getUint16(1, false);
+      const sampleCount = (bytes.length - 3) / 2;
+      const samples = new Int16Array(sampleCount);
+      for (let i = 0; i < sampleCount; i++) {
+        samples[i] = view.getInt16(3 + i * 2, true);
+      }
+      audioNode.port.postMessage({ type: 'pcm', sampleRate, samples }, [samples.buffer]);
     }
   }
 
@@ -241,6 +601,8 @@ export function syncLedPage(): void {
     ws.onopen = () => {
       if (streamStatusEl) streamStatusEl.textContent = 'Live preview connected';
       setError(null);
+      if (soundEnabled) sendAudioSubscribe(true);
+      if (lastSentMask !== 0) flushControllerMask(true);
     };
     ws.onmessage = (evt) => {
       if (evt.data instanceof ArrayBuffer) handleBinary(evt.data);
@@ -252,7 +614,7 @@ export function syncLedPage(): void {
     };
   }
 
-  function applyStateUI(state: { power: boolean; connected: boolean; width: number; height: number; programId: string }) {
+  function applyStateUI(state: LedStatusPayload) {
     powerOn = state.power;
     activeProgramId = state.programId;
 
@@ -285,7 +647,8 @@ export function syncLedPage(): void {
     if (!powerOn && fpsEl) {
       fpsEl.textContent = '0.0';
     }
-    for (const btn of programButtons) {
+    const allProgramBtns = root?.querySelectorAll<HTMLButtonElement>('[data-led-program]') ?? [];
+    for (const btn of allProgramBtns) {
       const isActive = powerOn && btn.dataset.ledProgram === activeProgramId;
       btn.disabled = !powerOn;
       btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
@@ -294,6 +657,8 @@ export function syncLedPage(): void {
       btn.classList.toggle('border-border', !isActive);
       btn.classList.toggle('bg-card', !isActive);
     }
+    syncNesControlsUI(state.nes ?? null);
+
     if (weatherPanel && autoLocation && !autoSyncAttempted) {
       autoSyncAttempted = true;
       void syncPhoneLocation(false);
@@ -305,9 +670,7 @@ export function syncLedPage(): void {
     try {
       const res = await fetch('/api/led/status');
       if (!res.ok) return;
-      const body = (await res.json()) as {
-        data?: { power: boolean; connected: boolean; width: number; height: number; programId: string };
-      };
+      const body = (await res.json()) as { data?: LedStatusPayload };
       if (body.data) applyStateUI(body.data);
     } catch {
       // ignore transient poll failures
@@ -324,7 +687,7 @@ export function syncLedPage(): void {
         body: JSON.stringify({ power: !powerOn }),
       });
       const body = (await res.json().catch(() => null)) as {
-        data?: { power: boolean; connected: boolean; width: number; height: number; programId: string };
+        data?: LedStatusPayload;
         error?: { message?: string };
       } | null;
       if (!res.ok) {
@@ -341,6 +704,8 @@ export function syncLedPage(): void {
 
   async function selectProgram(programId: string) {
     setError(null);
+    releaseAllInputs();
+    audioNode?.port.postMessage({ type: 'clear' });
     try {
       const res = await fetch('/api/led/program', {
         method: 'POST',
@@ -348,7 +713,7 @@ export function syncLedPage(): void {
         body: JSON.stringify({ programId }),
       });
       const body = (await res.json().catch(() => null)) as {
-        data?: { power: boolean; connected: boolean; width: number; height: number; programId: string };
+        data?: LedStatusPayload;
         error?: { message?: string };
       } | null;
       if (!res.ok) {
@@ -358,6 +723,35 @@ export function syncLedPage(): void {
       if (body?.data) applyStateUI(body.data);
     } catch {
       setError('Network error switching LED program');
+    }
+  }
+
+  async function sendNesControl(payload: {
+    action?: 'reset' | 'pause' | 'resume' | 'toggle-pause';
+    displayMode?: 'auto' | 'fit' | 'zoom';
+    fpsMode?: 60 | 30;
+  }) {
+    setError(null);
+    if (payload.action === 'reset') {
+      audioNode?.port.postMessage({ type: 'clear' });
+    }
+    try {
+      const res = await fetch('/api/led/nes/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const body = (await res.json().catch(() => null)) as {
+        data?: { active?: NesRuntimeStatus };
+        error?: { message?: string };
+      } | null;
+      if (!res.ok) {
+        setError(body?.error?.message ?? `Control failed (${res.status})`);
+        return;
+      }
+      if (body?.data?.active) syncNesControlsUI(body.data.active);
+    } catch {
+      setError('Network error updating NES settings');
     }
   }
 
@@ -372,15 +766,195 @@ export function syncLedPage(): void {
   };
   seamsCheckbox?.addEventListener('change', onSeamsChange);
 
-  const programListeners: Array<[HTMLButtonElement, () => void]> = [];
-  for (const btn of programButtons) {
-    const handler = () => {
-      const id = btn.dataset.ledProgram;
+  // Delegated click handler for all Mini-Programs (including NES game mini-programs)
+  const onRootClick = (e: Event) => {
+    const target = e.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (nesSettingsDrawer && !nesSettingsDrawer.hidden && !target.closest('[data-nes-settings-drawer]') && !target.closest('[data-nes-settings-toggle]')) {
+      setSettingsOpen(false);
+    }
+    const progBtn = target.closest<HTMLButtonElement>('[data-led-program]');
+    if (progBtn && !progBtn.disabled) {
+      const id = progBtn.dataset.ledProgram;
+      const kind = progBtn.dataset.ledProgramKind;
+      if (kind === 'nes') nesOverlayDismissed = false;
       if (id) void selectProgram(id);
+    }
+  };
+  root.addEventListener('click', onRootClick);
+
+  const onOpenOverlayClick = () => {
+    nesOverlayDismissed = false;
+    syncNesControlsUI(activeNesState);
+  };
+  nesOpenBtn?.addEventListener('click', onOpenOverlayClick);
+
+  const onCloseOverlayClick = () => {
+    nesOverlayDismissed = true;
+    setSettingsOpen(false);
+    releaseAllInputs();
+    syncNesControlsUI(activeNesState);
+  };
+  nesCloseBtn?.addEventListener('click', onCloseOverlayClick);
+
+  const onSettingsToggleClick = () => {
+    if (!nesSettingsDrawer) return;
+    setSettingsOpen(Boolean(nesSettingsDrawer.hidden));
+  };
+  nesSettingsToggle?.addEventListener('click', onSettingsToggleClick);
+
+  const onSoundClick = () => void toggleSound();
+  nesSoundBtn?.addEventListener('click', onSoundClick);
+
+  const modeListeners: Array<[HTMLButtonElement, () => void]> = [];
+  for (const btn of nesModeButtons) {
+    const handler = () => {
+      const mode = btn.dataset.nesMode as 'auto' | 'fit' | 'zoom' | undefined;
+      if (mode) void sendNesControl({ displayMode: mode });
     };
     btn.addEventListener('click', handler);
-    programListeners.push([btn, handler]);
+    modeListeners.push([btn, handler]);
   }
+
+  const fpsListeners: Array<[HTMLButtonElement, () => void]> = [];
+  for (const btn of nesFpsButtons) {
+    const handler = () => {
+      const fps = Number(btn.dataset.nesFps);
+      if (fps === 60 || fps === 30) void sendNesControl({ fpsMode: fps });
+    };
+    btn.addEventListener('click', handler);
+    fpsListeners.push([btn, handler]);
+  }
+
+  const onPauseClick = () => void sendNesControl({ action: 'toggle-pause' });
+  nesPauseBtn?.addEventListener('click', onPauseClick);
+
+  const onResetClick = () => void sendNesControl({ action: 'reset' });
+  nesResetBtn?.addEventListener('click', onResetClick);
+
+  // Continuous thumb-slide multi-touch D-Pad (clean cardinal 4-way snapping for accurate Tetris play)
+  function dpadBitFromPoint(clientX: number, clientY: number): number {
+    if (!nesDpadEl) return 0;
+    const rect = nesDpadEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return 0;
+    const dx = (clientX - (rect.left + rect.width / 2)) / (rect.width / 2);
+    const dy = (clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
+    if (Math.hypot(dx, dy) < 0.16) return 0;
+    if (Math.abs(dx) >= Math.abs(dy)) return dx < 0 ? NES_BIT_LEFT : NES_BIT_RIGHT;
+    return dy < 0 ? NES_BIT_UP : NES_BIT_DOWN;
+  }
+
+  function recomputeDpadMask() {
+    let next = 0;
+    for (const bit of activeDpadPointers.values()) next |= bit;
+    if (next !== dpadMask) {
+      dpadMask = next;
+      flushControllerMask();
+    }
+  }
+
+  const onDpadDown = (ev: Event) => {
+    const pe = ev as PointerEvent;
+    pe.preventDefault();
+    try {
+      nesDpadEl?.setPointerCapture(pe.pointerId);
+    } catch {
+      // ignore
+    }
+    const armEl = (pe.target instanceof HTMLElement ? pe.target.closest<HTMLElement>('[data-nes-dpad-arm]') : null);
+    const directBit = armEl ? (NES_BTN_TO_BIT[armEl.dataset.nesDpadArm ?? ''] ?? 0) : 0;
+    const bit = directBit || dpadBitFromPoint(pe.clientX, pe.clientY);
+    activeDpadPointers.set(pe.pointerId, bit);
+    recomputeDpadMask();
+  };
+  const onDpadMove = (ev: Event) => {
+    const pe = ev as PointerEvent;
+    if (!activeDpadPointers.has(pe.pointerId)) return;
+    pe.preventDefault();
+    activeDpadPointers.set(pe.pointerId, dpadBitFromPoint(pe.clientX, pe.clientY));
+    recomputeDpadMask();
+  };
+  const onDpadUp = (ev: Event) => {
+    const pe = ev as PointerEvent;
+    if (activeDpadPointers.delete(pe.pointerId)) {
+      recomputeDpadMask();
+    }
+  };
+  nesDpadEl?.addEventListener('pointerdown', onDpadDown);
+  nesDpadEl?.addEventListener('pointermove', onDpadMove);
+  nesDpadEl?.addEventListener('pointerup', onDpadUp);
+  nesDpadEl?.addEventListener('pointercancel', onDpadUp);
+  nesDpadEl?.addEventListener('lostpointercapture', onDpadUp);
+
+  // Multi-touch pointer handlers for B, A, SELECT, START
+  function recomputeTouchMask() {
+    let next = 0;
+    for (const bit of activeTouches.values()) next |= bit;
+    if (next !== touchMask) {
+      touchMask = next;
+      flushControllerMask();
+    }
+  }
+
+  const touchListeners: Array<[HTMLButtonElement, string, EventListener]> = [];
+  for (const btn of nesTouchButtons) {
+    const bit = NES_BTN_TO_BIT[btn.dataset.nesBtn ?? ''] ?? 0;
+    if (!bit) continue;
+    const onDown = (ev: Event) => {
+      const pe = ev as PointerEvent;
+      pe.preventDefault();
+      try {
+        btn.setPointerCapture(pe.pointerId);
+      } catch {
+        // ignore
+      }
+      activeTouches.set(pe.pointerId, bit);
+      recomputeTouchMask();
+    };
+    const onUp = (ev: Event) => {
+      const pe = ev as PointerEvent;
+      if (activeTouches.delete(pe.pointerId)) {
+        recomputeTouchMask();
+      }
+    };
+    btn.addEventListener('pointerdown', onDown);
+    btn.addEventListener('pointerup', onUp);
+    btn.addEventListener('pointercancel', onUp);
+    btn.addEventListener('lostpointercapture', onUp);
+    touchListeners.push(
+      [btn, 'pointerdown', onDown],
+      [btn, 'pointerup', onUp],
+      [btn, 'pointercancel', onUp],
+      [btn, 'lostpointercapture', onUp],
+    );
+  }
+
+  // Desktop keyboard handler for NES play
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (!isNesActive() || isEditableTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+    const bit = KEY_CODE_TO_NES_BIT[e.code];
+    if (!bit) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    keyMask |= bit;
+    flushControllerMask();
+  };
+  const onKeyUp = (e: KeyboardEvent) => {
+    const bit = KEY_CODE_TO_NES_BIT[e.code];
+    if (!bit) return;
+    if ((keyMask & bit) !== 0) {
+      keyMask &= ~bit;
+      flushControllerMask();
+    }
+  };
+  const onWindowBlur = () => releaseAllInputs();
+  const onVisibilityChange = () => {
+    if (document.hidden) releaseAllInputs();
+  };
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onWindowBlur);
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   interface LedLoc {
     name?: string;
@@ -557,6 +1131,7 @@ export function syncLedPage(): void {
   weatherSearchForm?.addEventListener('submit', onSearchSubmit);
 
   renderCanvas();
+  syncNesControlsUI(activeNesState);
   connectViewer();
   pollTimer = window.setInterval(() => void pollStatus(), 3000);
   if (autoLocation) {
@@ -568,6 +1143,13 @@ export function syncLedPage(): void {
     disposed = true;
     clearTimeout(reconnectTimer);
     clearInterval(pollTimer);
+    if (gamepadRaf) {
+      window.cancelAnimationFrame(gamepadRaf);
+      gamepadRaf = 0;
+    }
+    releaseAllInputs();
+    stopAudio(true);
+    document.body.style.overflow = '';
     if (ws) {
       ws.onclose = null;
       ws.onerror = null;
@@ -577,10 +1159,26 @@ export function syncLedPage(): void {
     powerBtn?.removeEventListener('click', onPowerClick);
     dotsCheckbox?.removeEventListener('change', onDotsChange);
     seamsCheckbox?.removeEventListener('change', onSeamsChange);
+    root.removeEventListener('click', onRootClick);
+    nesOpenBtn?.removeEventListener('click', onOpenOverlayClick);
+    nesCloseBtn?.removeEventListener('click', onCloseOverlayClick);
+    nesSettingsToggle?.removeEventListener('click', onSettingsToggleClick);
+    nesSoundBtn?.removeEventListener('click', onSoundClick);
+    nesPauseBtn?.removeEventListener('click', onPauseClick);
+    nesResetBtn?.removeEventListener('click', onResetClick);
+    nesDpadEl?.removeEventListener('pointerdown', onDpadDown);
+    nesDpadEl?.removeEventListener('pointermove', onDpadMove);
+    nesDpadEl?.removeEventListener('pointerup', onDpadUp);
+    nesDpadEl?.removeEventListener('pointercancel', onDpadUp);
+    nesDpadEl?.removeEventListener('lostpointercapture', onDpadUp);
+    for (const [btn, handler] of modeListeners) btn.removeEventListener('click', handler);
+    for (const [btn, handler] of fpsListeners) btn.removeEventListener('click', handler);
+    for (const [btn, evtName, handler] of touchListeners) btn.removeEventListener(evtName, handler);
+    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('keyup', onKeyUp);
+    window.removeEventListener('blur', onWindowBlur);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
     weatherCurrentBtn?.removeEventListener('click', onCurrentLocationClick);
     weatherSearchForm?.removeEventListener('submit', onSearchSubmit);
-    for (const [btn, handler] of programListeners) {
-      btn.removeEventListener('click', handler);
-    }
   };
 }

@@ -13,6 +13,18 @@ import {
   setLedLocation,
 } from '../lib/led/location';
 import { getWeatherRuntimeStatus } from '../lib/led/programs/weather';
+import { DEFAULT_PROGRAM_ID } from '../lib/led/programs/registry';
+import {
+  MAX_NES_ROM_BYTES,
+  NesRomValidationError,
+  controlActiveNes,
+  deleteNesRom,
+  getNesRuntimeState,
+  isValidRomId,
+  listNesRoms,
+  programIdForRom,
+  saveNesRom,
+} from '../lib/led/nes';
 
 const SetPowerSchema = z.object({
   power: z.boolean(),
@@ -56,6 +68,12 @@ const LedLocationSchema = z.object({
 
 const LocationAutoSchema = z.object({
   auto: z.boolean(),
+});
+
+const NesControlSchema = z.object({
+  action: z.enum(['reset', 'pause', 'resume', 'toggle-pause']).optional(),
+  displayMode: z.enum(['auto', 'fit', 'zoom']).optional(),
+  fpsMode: z.union([z.literal(60), z.literal(30)]).optional(),
 });
 
 const ShortcutLocationSchema = z
@@ -210,3 +228,95 @@ ledApi.put('/weather/auto', async (c) => {
 ledApi.put('/weather/location', handlePutLocation);
 ledApi.post('/weather/location', handlePostShortcutLocation);
 ledApi.get('/weather/search', handleSearchLocations);
+
+// Centralized NES emulator ROM catalog & runtime controls
+ledApi.get('/nes/roms', (c) => {
+  return ok(c, {
+    roms: listNesRoms(),
+    active: getNesRuntimeState(),
+  });
+});
+
+ledApi.post('/nes/roms', async (c) => {
+  const contentType = (c.req.header('content-type') ?? '').toLowerCase();
+  let fileName = (c.req.query('filename') ?? c.req.header('x-rom-filename') ?? '').trim();
+  let displayName = (c.req.query('name') ?? '').trim() || undefined;
+  let bytes: Uint8Array;
+
+  if (contentType.includes('multipart/form-data')) {
+    let form: FormData;
+    try {
+      form = await c.req.formData();
+    } catch {
+      return fail(c, 'Invalid multipart form data', 'VALIDATION_ERROR', 400);
+    }
+    const file = form.get('file');
+    if (!(file instanceof File)) {
+      return fail(c, 'Missing ROM file field "file"', 'VALIDATION_ERROR', 400);
+    }
+    if (file.size > MAX_NES_ROM_BYTES) {
+      return fail(c, `ROM file exceeds maximum size of ${MAX_NES_ROM_BYTES} bytes`, 'VALIDATION_ERROR', 413);
+    }
+    fileName = fileName || file.name || 'game.nes';
+    const formName = form.get('name');
+    if (typeof formName === 'string' && formName.trim()) {
+      displayName = formName.trim();
+    }
+    bytes = new Uint8Array(await file.arrayBuffer());
+  } else {
+    const rawLen = Number(c.req.header('content-length') ?? 0);
+    if (rawLen > MAX_NES_ROM_BYTES) {
+      return fail(c, `ROM file exceeds maximum size of ${MAX_NES_ROM_BYTES} bytes`, 'VALIDATION_ERROR', 413);
+    }
+    bytes = new Uint8Array(await c.req.arrayBuffer());
+    fileName = fileName || 'game.nes';
+  }
+
+  try {
+    const rom = saveNesRom({ fileName, bytes, name: displayName });
+    return ok(
+      c,
+      {
+        rom,
+        roms: listNesRoms(),
+        active: getNesRuntimeState(),
+      },
+      201,
+    );
+  } catch (err) {
+    if (err instanceof NesRomValidationError) {
+      const status = err.code === 'ROM_TOO_LARGE' ? 413 : 400;
+      return fail(c, err.message, 'VALIDATION_ERROR', status);
+    }
+    throw err;
+  }
+});
+
+ledApi.delete('/nes/roms/:id', (c) => {
+  const id = c.req.param('id');
+  if (!isValidRomId(id)) {
+    return fail(c, 'Invalid ROM id', 'VALIDATION_ERROR', 400);
+  }
+  const activeProgramId = ledHub.getStatus(isLedAuthRequired()).programId;
+  if (activeProgramId === programIdForRom(id)) {
+    ledHub.selectProgram(DEFAULT_PROGRAM_ID);
+  }
+  if (!deleteNesRom(id)) {
+    return fail(c, `Unknown NES ROM: ${id}`, 'NOT_FOUND', 404);
+  }
+  return ok(c, {
+    deleted: id,
+    roms: listNesRoms(),
+    active: getNesRuntimeState(),
+  });
+});
+
+ledApi.post('/nes/control', async (c) => {
+  const parsed = await parseJson(c, NesControlSchema);
+  if (!parsed.ok) return parsed.response;
+  const active = controlActiveNes(parsed.data);
+  if (!active) {
+    return fail(c, 'No active NES program is running', 'CONSTRAINT', 409);
+  }
+  return ok(c, { active });
+});

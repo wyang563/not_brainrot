@@ -163,7 +163,7 @@ describe('LED REST API & /led page', () => {
     };
     expect(b0.data.power).toBe(false);
     expect(b0.data.fps).toBe(0);
-    expect(b0.data.programs.map((p) => p.id)).toEqual(['weather', 'clock', 'nyan-cat', 'caltrain']);
+    expect(b0.data.programs.map((p) => p.id)).toEqual(['weather', 'clock', 'nyan-cat', 'caltrain', 'nes-tetris']);
 
     const pOn = await request('/api/led/power', {
       method: 'POST',

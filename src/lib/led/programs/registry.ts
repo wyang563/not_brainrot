@@ -1,29 +1,36 @@
 import type { LedProgramDefinition, LedProgramSummary } from '../program';
+import { getNesProgram, listNesPrograms } from '../nes';
 import { caltrainProgram } from './caltrain';
 import { clockProgram } from './clock';
+import { findTetrisRomEntry, nesTetrisProgram } from './nes-tetris';
 import { nyanCatProgram } from './nyan-cat';
 import { weatherProgram } from './weather';
 
 /**
  * Registry of runnable mini-programs for the HUB75 LED board.
- * Each program lives in its own subfolder (`programs/<id>/index.ts`).
- * Add future games, static images, GIFs, or feed widgets here to expose them on /led and /api/led.
+ * Built-in programs (including first-class NES game apps like `nes-tetris`) live in `programs/<id>/index.ts`,
+ * while any extra `.nes` ROMs placed on the persistent Fly volume (`/data/nes-roms/`) appear alongside them
+ * as separate individual game mini-programs.
  */
-const PROGRAMS: readonly LedProgramDefinition[] = [
+const BUILTIN_PROGRAMS: readonly LedProgramDefinition[] = [
   weatherProgram,
   clockProgram,
   nyanCatProgram,
   caltrainProgram,
+  nesTetrisProgram,
 ];
 
-const BY_ID = new Map<string, LedProgramDefinition>(PROGRAMS.map((p) => [p.id, p]));
+const BUILTIN_BY_ID = new Map<string, LedProgramDefinition>(BUILTIN_PROGRAMS.map((p) => [p.id, p]));
 
-export const DEFAULT_PROGRAM_ID = PROGRAMS[0].id;
+export const DEFAULT_PROGRAM_ID = BUILTIN_PROGRAMS[0].id;
 
 export function listLedPrograms(): LedProgramSummary[] {
-  return PROGRAMS.map(({ id, name, kind, description }) => ({ id, name, kind, description }));
+  const claimedTetrisProgramId = findTetrisRomEntry()?.programId ?? null;
+  const extraNesPrograms = listNesPrograms().filter((p) => p.id !== claimedTetrisProgramId);
+  const all: LedProgramDefinition[] = [...BUILTIN_PROGRAMS, ...extraNesPrograms];
+  return all.map(({ id, name, kind, description }) => ({ id, name, kind, description }));
 }
 
 export function getLedProgram(id: string): LedProgramDefinition | undefined {
-  return BY_ID.get(id);
+  return BUILTIN_BY_ID.get(id) ?? getNesProgram(id);
 }

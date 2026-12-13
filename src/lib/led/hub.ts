@@ -1,15 +1,21 @@
 import { WebSocket, type RawData } from 'ws';
 import { defaultDoorbellClient, type DoorbellClient } from './doorbell';
+import { getNesRuntimeState, type NesRuntimeState } from './nes';
 import type { LedProgramInput, LedProgramInstance, LedProgramSummary } from './program';
 import { DEFAULT_PROGRAM_ID, getLedProgram, listLedPrograms } from './programs/registry';
 import {
+  AUDIO_SUBSCRIBE_MSG_TYPE,
   BLACK_PALETTE,
+  CONTROLLER_INPUT_MSG_TYPE,
   DEFAULT_DISABLED_PIXELS,
   DEFAULT_LOGICAL_HEIGHT,
   DEFAULT_LOGICAL_WIDTH,
   FRAME_HEADER_BYTES,
   darkestPaletteIndex,
+  decodeAudioSubscribe,
+  decodeControllerInput,
   decodeHello,
+  encodeAudioPcm,
   encodeFrame,
   encodePalette,
   framePayloadBytes,
@@ -29,8 +35,10 @@ export interface LedStatus {
   fps: number;
   frameNumber: number;
   viewerCount: number;
+  audioSubscriberCount: number;
   programs: LedProgramSummary[];
   disabledPixels: DisabledPixel[];
+  nes: NesRuntimeState | null;
 }
 
 export interface LedHubOptions {
@@ -69,6 +77,8 @@ function palettesEqual(a: Palette | null, b: Palette): boolean {
 export class LedHub {
   private device: DeviceConn | null = null;
   private viewers = new Set<WebSocket>();
+  private audioSubscribers = new Set<WebSocket>();
+  private viewerControllerMasks = new Map<WebSocket, { 1: number; 2: number }>();
   private width = DEFAULT_LOGICAL_WIDTH;
   private height = DEFAULT_LOGICAL_HEIGHT;
   private power = false;
@@ -101,6 +111,14 @@ export class LedHub {
   }
 
   getStatus(authRequired: boolean): LedStatus {
+    const nes = this.power ? getNesRuntimeState() : null;
+    const reportedFps = this.power
+      ? nes
+        ? nes.paused
+          ? 0
+          : nes.fpsMode
+        : (this.instance?.fps ?? 0)
+      : 0;
     return {
       authRequired,
       power: this.power,
@@ -109,11 +127,13 @@ export class LedHub {
       height: this.height,
       connectedAt: this.device?.connectedAt ?? null,
       programId: this.programId,
-      fps: this.power ? (this.instance?.fps ?? 0) : 0,
+      fps: reportedFps,
       frameNumber: this.frameNumber,
       viewerCount: this.viewers.size,
+      audioSubscriberCount: this.audioSubscribers.size,
       programs: listLedPrograms(),
       disabledPixels: this.disabledPixels.map((p) => ({ ...p })),
+      nes,
     };
   }
 
@@ -281,8 +301,52 @@ export class LedHub {
     this.sendCurrentSnapshotTo(ws);
     this.updateLoop();
 
+    ws.on('message', (raw, isBinary) => {
+      if (!isBinary) return;
+      const bytes = rawDataToUint8Array(raw);
+      if (bytes.byteLength === 0) return;
+
+      if (bytes[0] === CONTROLLER_INPUT_MSG_TYPE) {
+        try {
+          const { player, mask } = decodeControllerInput(bytes);
+          let entry = this.viewerControllerMasks.get(ws);
+          if (!entry) {
+            entry = { 1: 0, 2: 0 };
+            this.viewerControllerMasks.set(ws, entry);
+          }
+          if (entry[player] !== mask) {
+            entry[player] = mask;
+            this.flushCombinedControllerMask(player);
+          }
+        } catch {
+          // ignore malformed controller packet
+        }
+        return;
+      }
+
+      if (bytes[0] === AUDIO_SUBSCRIBE_MSG_TYPE) {
+        try {
+          const { enabled } = decodeAudioSubscribe(bytes);
+          if (enabled) this.audioSubscribers.add(ws);
+          else this.audioSubscribers.delete(ws);
+          this.syncInstanceAudio();
+        } catch {
+          // ignore malformed audio subscribe packet
+        }
+      }
+    });
+
     const onViewerGone = () => {
+      const hadMask = this.viewerControllerMasks.delete(ws);
+      const hadAudio = this.audioSubscribers.delete(ws);
       if (!this.viewers.delete(ws)) return;
+      if (hadMask) {
+        this.flushCombinedControllerMask(1);
+        this.flushCombinedControllerMask(2);
+      }
+      if (hadAudio) {
+        this.syncInstanceAudio();
+      }
       this.updateLoop();
     };
     ws.on('close', onViewerGone);
@@ -319,6 +383,8 @@ export class LedHub {
     }
     this.device = null;
     this.viewers.clear();
+    this.audioSubscribers.clear();
+    this.viewerControllerMasks.clear();
     this.instance?.dispose?.();
     this.instance = null;
   }
@@ -358,10 +424,27 @@ export class LedHub {
     this.instance?.dispose?.();
     this.programId = def.id;
     this.instance = def.create(this.width, this.height);
+    this.syncInstanceAudio();
     this.tick = 0;
     this.lastPalette = null;
     this.pushTick(true, true);
     this.updateLoop();
+  }
+
+  private syncInstanceAudio(): void {
+    this.instance?.setAudioEnabled?.(this.audioSubscribers.size > 0);
+  }
+
+  private flushCombinedControllerMask(player: 1 | 2): void {
+    let combined = 0;
+    for (const masks of this.viewerControllerMasks.values()) {
+      combined |= masks[player];
+    }
+    this.sendInput({
+      type: 'action',
+      code: `mask:${player}:${combined}`,
+      pressed: combined !== 0,
+    });
   }
 
   private rebuildBuffersForDimensions(): void {
@@ -426,6 +509,20 @@ export class LedHub {
   private pushTick(forcePalette: boolean, sendToClients = true): void {
     if (!this.power || !this.instance) return;
     const frame = this.instance.render(this.tick++);
+
+    // Stream on-demand mono PCM audio strictly to subscribed browser viewers (never to ESP32).
+    if (sendToClients && this.audioSubscribers.size > 0 && this.instance.drainAudio) {
+      const audio = this.instance.drainAudio();
+      if (audio && audio.samples.length > 0) {
+        const audioMsg = encodeAudioPcm(audio.sampleRate, audio.samples);
+        this.broadcastAudio(audioMsg);
+      }
+    }
+
+    if (!forcePalette && frame.skipBroadcast) {
+      return;
+    }
+
     const offIndex = darkestPaletteIndex(frame.palette);
     let maskedPixels = frame.pixels;
     if (this.resolvedDisabledCoords.length > 0) {
@@ -474,6 +571,14 @@ export class LedHub {
     }
     for (const viewer of this.viewers) {
       if (viewer.readyState === WebSocket.OPEN && (critical || viewer.bufferedAmount < MAX_BUFFERED_BYTES)) {
+        viewer.send(payload);
+      }
+    }
+  }
+
+  private broadcastAudio(payload: Uint8Array): void {
+    for (const viewer of this.audioSubscribers) {
+      if (viewer.readyState === WebSocket.OPEN && viewer.bufferedAmount < MAX_BUFFERED_BYTES) {
         viewer.send(payload);
       }
     }

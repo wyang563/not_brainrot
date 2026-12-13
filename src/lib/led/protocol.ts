@@ -3,19 +3,28 @@
  * Byte-for-byte compatible with pixel_sway/frames.py and firmware/main/wire_format.hpp.
  *
  * Messages:
- *   0x01 (49 bytes):       palette — 16 RGB triplets in index order 0..15
- *   0x02 (5 + ceil(w*h/2)): frame   — uint32be frameNumber + packed 4-bit color indices (hi nibble first)
- *   0x03 (5 bytes):        hello   — uint16be width + uint16be height (sent by ESP32 on connect)
+ *   0x01 (49 bytes):          palette    — 16 RGB triplets in index order 0..15 (server -> ESP32 & viewers)
+ *   0x02 (5 + ceil(w*h/2)):   frame      — uint32be frameNumber + packed 4-bit color indices (server -> ESP32 & viewers)
+ *   0x03 (5 bytes):           hello      — uint16be width + uint16be height (ESP32 -> server on connect)
+ *   0x04 (3 + 2*N bytes):     audio      — uint16be sampleRate + Int16LE mono PCM (server -> subscribed viewers only)
+ *   0x10 (3 bytes):           controller — uint8 player (1|2) + uint8 8-bit NES button mask (viewer -> server)
+ *   0x11 (2 bytes):           audioSub   — uint8 enabled (0|1) (viewer -> server)
  */
 
 export const PALETTE_MSG_TYPE = 0x01;
 export const FRAME_MSG_TYPE = 0x02;
 export const HELLO_MSG_TYPE = 0x03;
+export const AUDIO_MSG_TYPE = 0x04;
+export const CONTROLLER_INPUT_MSG_TYPE = 0x10;
+export const AUDIO_SUBSCRIBE_MSG_TYPE = 0x11;
 
 export const PALETTE_SIZE = 16;
 export const PALETTE_MSG_BYTES = 1 + PALETTE_SIZE * 3; // 49 bytes
 export const FRAME_HEADER_BYTES = 5;
 export const HELLO_MSG_BYTES = 5;
+export const AUDIO_HEADER_BYTES = 3;
+export const CONTROLLER_INPUT_MSG_BYTES = 3;
+export const AUDIO_SUBSCRIBE_MSG_BYTES = 2;
 
 export const DEFAULT_PANEL_WIDTH = 64;
 export const DEFAULT_PANEL_HEIGHT = 32;
@@ -240,4 +249,67 @@ export function applyPixelMask(
     out[y * width + x] = masked;
   }
   return out;
+}
+
+export function encodeAudioPcm(sampleRate: number, samples: Int16Array): Uint8Array {
+  if (!Number.isInteger(sampleRate) || sampleRate < 1 || sampleRate > 0xffff) {
+    throw new RangeError(`Audio sampleRate out of uint16 range: ${sampleRate}`);
+  }
+  const out = new Uint8Array(AUDIO_HEADER_BYTES + samples.length * 2);
+  const view = new DataView(out.buffer);
+  out[0] = AUDIO_MSG_TYPE;
+  view.setUint16(1, sampleRate, false);
+  for (let i = 0; i < samples.length; i++) {
+    view.setInt16(AUDIO_HEADER_BYTES + i * 2, samples[i], true);
+  }
+  return out;
+}
+
+export function decodeAudioPcm(data: Uint8Array): { sampleRate: number; samples: Int16Array } {
+  if (data.byteLength < AUDIO_HEADER_BYTES || (data.byteLength - AUDIO_HEADER_BYTES) % 2 !== 0) {
+    throw new RangeError(`Invalid audio message length: ${data.byteLength}`);
+  }
+  if (data[0] !== AUDIO_MSG_TYPE) {
+    throw new RangeError(`Expected audio type 0x04, got 0x${data[0].toString(16)}`);
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const sampleRate = view.getUint16(1, false);
+  const count = (data.byteLength - AUDIO_HEADER_BYTES) / 2;
+  const samples = new Int16Array(count);
+  for (let i = 0; i < count; i++) {
+    samples[i] = view.getInt16(AUDIO_HEADER_BYTES + i * 2, true);
+  }
+  return { sampleRate, samples };
+}
+
+export function encodeControllerInput(player: 1 | 2, mask: number): Uint8Array {
+  return new Uint8Array([CONTROLLER_INPUT_MSG_TYPE, player, mask & 0xff]);
+}
+
+export function decodeControllerInput(data: Uint8Array): { player: 1 | 2; mask: number } {
+  if (data.byteLength !== CONTROLLER_INPUT_MSG_BYTES) {
+    throw new RangeError(`Controller message must be ${CONTROLLER_INPUT_MSG_BYTES} bytes, got ${data.byteLength}`);
+  }
+  if (data[0] !== CONTROLLER_INPUT_MSG_TYPE) {
+    throw new RangeError(`Expected controller type 0x10, got 0x${data[0].toString(16)}`);
+  }
+  const player = data[1];
+  if (player !== 1 && player !== 2) {
+    throw new RangeError(`Invalid controller player id: ${player}`);
+  }
+  return { player, mask: data[2] & 0xff };
+}
+
+export function encodeAudioSubscribe(enabled: boolean): Uint8Array {
+  return new Uint8Array([AUDIO_SUBSCRIBE_MSG_TYPE, enabled ? 1 : 0]);
+}
+
+export function decodeAudioSubscribe(data: Uint8Array): { enabled: boolean } {
+  if (data.byteLength !== AUDIO_SUBSCRIBE_MSG_BYTES) {
+    throw new RangeError(`Audio subscribe message must be ${AUDIO_SUBSCRIBE_MSG_BYTES} bytes, got ${data.byteLength}`);
+  }
+  if (data[0] !== AUDIO_SUBSCRIBE_MSG_TYPE) {
+    throw new RangeError(`Expected audio subscribe type 0x11, got 0x${data[0].toString(16)}`);
+  }
+  return { enabled: data[1] !== 0 };
 }
