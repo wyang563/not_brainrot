@@ -125,7 +125,8 @@ button { -webkit-user-select: none; user-select: none; }
 #bar.on { opacity: 1; transform: scaleX(.7); transition: transform 2s cubic-bezier(.1,.7,.2,1); }
 #bar.done { opacity: 0; transform: scaleX(1); transition: transform .15s, opacity .2s .1s; }
 
-/* Full-screen authentic 1985 NES-004 retro controller overlay for /led NES games. */
+/* Full-screen authentic 1985 NES-004 retro controller overlay for /led NES games.
+   Always displays in horizontal gamepad orientation (auto-rotated 90deg when phone is held vertically). */
 .nes-overlay {
   position: fixed;
   inset: 0;
@@ -134,13 +135,40 @@ button { -webkit-user-select: none; user-select: none; }
   flex-direction: column;
   background: linear-gradient(180deg, #dcdedf 0%, #cfd2d6 55%, #bfc3c9 100%);
   color: #1c1e22;
-  padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   touch-action: none;
   overscroll-behavior: none;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
   animation: fade .12s ease-out;
+}
+
+.nes-overlay * {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (orientation: portrait) {
+  .nes-overlay {
+    inset: auto;
+    top: 50%;
+    left: 50%;
+    width: 100dvh;
+    height: 100vw;
+    transform: translate(-50%, -50%) rotate(90deg);
+    /* Map physical portrait safe-area insets to rotated horizontal edges
+       (Dynamic Island / top -> left, home bar / bottom -> right). */
+    padding:
+      max(8px, env(safe-area-inset-right))
+      max(12px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left))
+      max(12px, env(safe-area-inset-top));
+  }
 }
 
 .nes-topbar {
@@ -167,7 +195,7 @@ button { -webkit-user-select: none; user-select: none; }
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  touch-action: manipulation;
+  touch-action: none;
 }
 .nes-top-btn:active { transform: translateY(1px); background: #c5c9d0; }
 .nes-top-btn[aria-pressed='true'] {
@@ -182,7 +210,7 @@ button { -webkit-user-select: none; user-select: none; }
   top: 44px;
   right: 4px;
   z-index: 65;
-  width: min(300px, calc(100vw - 32px));
+  width: min(300px, calc(100vmax - 32px));
   border-radius: 12px;
   border: 1.5px solid #3f434b;
   background: #1d2025;
@@ -192,7 +220,7 @@ button { -webkit-user-select: none; user-select: none; }
   display: flex;
   flex-direction: column;
   gap: 10px;
-  touch-action: manipulation;
+  touch-action: none;
 }
 
 .nes-face {
@@ -202,25 +230,14 @@ button { -webkit-user-select: none; user-select: none; }
   background: linear-gradient(180deg, #2b2e33 0%, #202226 100%);
   border: 3px solid #9ca1a8;
   box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.65), 0 1px 0 rgba(255, 255, 255, 0.75);
-  padding: clamp(14px, 3vw, 28px);
+  padding: clamp(12px, 3.2vmin, 32px);
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: auto 1fr;
-  grid-template-areas:
-    "center center"
-    "dpad ab";
+  grid-template-columns: 1.15fr 0.9fr 1.15fr;
+  grid-template-rows: 1fr;
+  grid-template-areas: "dpad center ab";
   align-items: center;
   justify-items: center;
-  gap: clamp(12px, 3vw, 24px);
-}
-
-@media (orientation: landscape), (min-width: 720px) {
-  .nes-face {
-    grid-template-columns: 1.15fr 0.9fr 1.15fr;
-    grid-template-rows: 1fr;
-    grid-template-areas: "dpad center ab";
-    padding: clamp(16px, 3.2vw, 36px);
-  }
+  gap: clamp(10px, 2.8vmin, 24px);
 }
 
 .nes-dpad-zone {
@@ -234,16 +251,9 @@ button { -webkit-user-select: none; user-select: none; }
 
 .nes-dpad {
   position: relative;
-  width: clamp(152px, 44vw, 212px);
-  height: clamp(152px, 44vw, 212px);
+  width: clamp(148px, 44vmin, 224px);
+  height: clamp(148px, 44vmin, 224px);
   touch-action: none;
-}
-
-@media (orientation: landscape), (min-width: 720px) {
-  .nes-dpad {
-    width: clamp(156px, 44vh, 224px);
-    height: clamp(156px, 44vh, 224px);
-  }
 }
 
 /* Classic recessed light-gray cross halo behind the matte black NES D-Pad. */
@@ -380,7 +390,7 @@ button { -webkit-user-select: none; user-select: none; }
 .nes-brand {
   color: #dc2626;
   font-weight: 800;
-  font-size: clamp(16px, 3.6vw, 22px);
+  font-size: clamp(15px, 4.4vmin, 22px);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
@@ -400,7 +410,7 @@ button { -webkit-user-select: none; user-select: none; }
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(12px, 3.5vw, 22px);
+  gap: clamp(10px, 3.2vmin, 22px);
 }
 
 .nes-ab-col {
@@ -411,8 +421,8 @@ button { -webkit-user-select: none; user-select: none; }
 }
 
 .nes-ab-bezel {
-  width: clamp(72px, 21vw, 94px);
-  height: clamp(72px, 21vw, 94px);
+  width: clamp(74px, 21vmin, 102px);
+  height: clamp(74px, 21vmin, 102px);
   border-radius: 12px;
   padding: 8px;
   background: linear-gradient(180deg, #dfe1e5 0%, #c6cad0 100%);
@@ -420,13 +430,6 @@ button { -webkit-user-select: none; user-select: none; }
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-@media (orientation: landscape), (min-width: 720px) {
-  .nes-ab-bezel {
-    width: clamp(78px, 21vh, 102px);
-    height: clamp(78px, 21vh, 102px);
-  }
 }
 
 .nes-ab-btn {

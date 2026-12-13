@@ -265,6 +265,11 @@ export function syncLedPage(): void {
 
   // NES Controller state (merged bitwise OR of keyboard + D-pad slide + multi-touch buttons + Web Gamepad API)
   let nesOverlayDismissed = false;
+  const viewportMeta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  const origViewportContent = viewportMeta?.getAttribute('content') ?? 'width=device-width, initial-scale=1, viewport-fit=cover';
+  const LOCKED_VIEWPORT_CONTENT = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
+  let viewportLocked = false;
+  let lastTopBarTouchEnd = 0;
   let keyMask = 0;
   let touchMask = 0;
   let dpadMask = 0;
@@ -493,6 +498,12 @@ export function syncLedPage(): void {
     }
   }
 
+  function setViewportZoomLocked(locked: boolean) {
+    if (!viewportMeta || viewportLocked === locked) return;
+    viewportLocked = locked;
+    viewportMeta.setAttribute('content', locked ? LOCKED_VIEWPORT_CONTENT : origViewportContent);
+  }
+
   function syncNesControlsUI(nes: NesRuntimeStatus | null) {
     activeNesState = nes;
     const isActive = powerOn && nes !== null;
@@ -500,6 +511,7 @@ export function syncLedPage(): void {
     if (nesPanel) nesPanel.hidden = !showOverlay;
     if (nesReopenBar) nesReopenBar.hidden = !isActive;
     document.body.style.overflow = showOverlay ? 'hidden' : '';
+    setViewportZoomLocked(showOverlay);
     syncVideoSubscription();
 
     if (!isActive) {
@@ -901,17 +913,47 @@ export function syncLedPage(): void {
   const onResetClick = () => void sendNesControl({ action: 'reset' });
   nesResetBtn?.addEventListener('click', onResetClick);
 
-  // Continuous thumb-slide multi-touch D-Pad (clean cardinal 4-way snapping for crisp NES control)
+  // Continuous thumb-slide multi-touch D-Pad (clean cardinal 4-way snapping for crisp NES control).
+  // In portrait orientation `.nes-overlay` is rotated +90deg clockwise so it always displays horizontally;
+  // counter-rotate pointer deltas by -90deg so thumb slides match the visual D-Pad orientation.
   function dpadBitFromPoint(clientX: number, clientY: number): number {
     if (!nesDpadEl) return 0;
     const rect = nesDpadEl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return 0;
-    const dx = (clientX - (rect.left + rect.width / 2)) / (rect.width / 2);
-    const dy = (clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
+    const screenDx = (clientX - (rect.left + rect.width / 2)) / (rect.width / 2);
+    const screenDy = (clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
+    const rotated90 = window.matchMedia('(orientation: portrait)').matches;
+    const dx = rotated90 ? screenDy : screenDx;
+    const dy = rotated90 ? -screenDx : screenDy;
     if (Math.hypot(dx, dy) < 0.16) return 0;
     if (Math.abs(dx) >= Math.abs(dy)) return dx < 0 ? NES_BIT_LEFT : NES_BIT_RIGHT;
     return dy < 0 ? NES_BIT_UP : NES_BIT_DOWN;
   }
+
+  // Block iOS Safari double-tap zoom, pinch-to-zoom, and rubber-band scrolling inside the controller overlay.
+  const onOverlayPrevent = (ev: Event) => {
+    ev.preventDefault();
+  };
+  const onOverlayTouchEnd = (ev: Event) => {
+    const target = ev.target;
+    if (target instanceof HTMLElement && target.closest('.nes-face')) {
+      // All buttons inside .nes-face use pointerdown/pointerup (not click), so preventing touchend
+      // cleanly eliminates iOS double-tap-to-zoom on rapid B/A/D-pad taps without affecting inputs.
+      ev.preventDefault();
+      return;
+    }
+    const now = Date.now();
+    if (now - lastTopBarTouchEnd < 350) {
+      ev.preventDefault();
+    }
+    lastTopBarTouchEnd = now;
+  };
+  nesPanel?.addEventListener('dblclick', onOverlayPrevent);
+  nesPanel?.addEventListener('gesturestart', onOverlayPrevent, { passive: false });
+  nesPanel?.addEventListener('gesturechange', onOverlayPrevent, { passive: false });
+  nesPanel?.addEventListener('gestureend', onOverlayPrevent, { passive: false });
+  nesPanel?.addEventListener('touchmove', onOverlayPrevent, { passive: false });
+  nesPanel?.addEventListener('touchend', onOverlayTouchEnd, { passive: false });
 
   function recomputeDpadMask() {
     let next = 0;
@@ -1223,7 +1265,14 @@ export function syncLedPage(): void {
     }
     releaseAllInputs();
     stopAudio(true);
+    setViewportZoomLocked(false);
     document.body.style.overflow = '';
+    nesPanel?.removeEventListener('dblclick', onOverlayPrevent);
+    nesPanel?.removeEventListener('gesturestart', onOverlayPrevent);
+    nesPanel?.removeEventListener('gesturechange', onOverlayPrevent);
+    nesPanel?.removeEventListener('gestureend', onOverlayPrevent);
+    nesPanel?.removeEventListener('touchmove', onOverlayPrevent);
+    nesPanel?.removeEventListener('touchend', onOverlayTouchEnd);
     if (ws) {
       ws.onclose = null;
       ws.onerror = null;
