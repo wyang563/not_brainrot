@@ -9,6 +9,7 @@
  *   0x04 (3 + 2*N bytes):     audio      — uint16be sampleRate + Int16LE mono PCM (server -> subscribed viewers only)
  *   0x10 (3 bytes):           controller — uint8 player (1|2) + uint8 8-bit NES button mask (viewer -> server)
  *   0x11 (2 bytes):           audioSub   — uint8 enabled (0|1) (viewer -> server)
+ *   0x12 (2 bytes):           videoSub   — uint8 enabled (0|1) (viewer -> server, default 1)
  */
 
 export const PALETTE_MSG_TYPE = 0x01;
@@ -17,6 +18,7 @@ export const HELLO_MSG_TYPE = 0x03;
 export const AUDIO_MSG_TYPE = 0x04;
 export const CONTROLLER_INPUT_MSG_TYPE = 0x10;
 export const AUDIO_SUBSCRIBE_MSG_TYPE = 0x11;
+export const VIDEO_SUBSCRIBE_MSG_TYPE = 0x12;
 
 export const PALETTE_SIZE = 16;
 export const PALETTE_MSG_BYTES = 1 + PALETTE_SIZE * 3; // 49 bytes
@@ -25,6 +27,7 @@ export const HELLO_MSG_BYTES = 5;
 export const AUDIO_HEADER_BYTES = 3;
 export const CONTROLLER_INPUT_MSG_BYTES = 3;
 export const AUDIO_SUBSCRIBE_MSG_BYTES = 2;
+export const VIDEO_SUBSCRIBE_MSG_BYTES = 2;
 
 export const DEFAULT_PANEL_WIDTH = 64;
 export const DEFAULT_PANEL_HEIGHT = 32;
@@ -310,6 +313,20 @@ export function decodeAudioSubscribe(data: Uint8Array): { enabled: boolean } {
   }
   if (data[0] !== AUDIO_SUBSCRIBE_MSG_TYPE) {
     throw new RangeError(`Expected audio subscribe type 0x11, got 0x${data[0].toString(16)}`);
+  }
+  return { enabled: data[1] !== 0 };
+}
+
+export function encodeVideoSubscribe(enabled: boolean): Uint8Array {
+  return new Uint8Array([VIDEO_SUBSCRIBE_MSG_TYPE, enabled ? 1 : 0]);
+}
+
+export function decodeVideoSubscribe(data: Uint8Array): { enabled: boolean } {
+  if (data.byteLength !== VIDEO_SUBSCRIBE_MSG_BYTES) {
+    throw new RangeError(`Video subscribe message must be ${VIDEO_SUBSCRIBE_MSG_BYTES} bytes, got ${data.byteLength}`);
+  }
+  if (data[0] !== VIDEO_SUBSCRIBE_MSG_TYPE) {
+    throw new RangeError(`Expected video subscribe type 0x12, got 0x${data[0].toString(16)}`);
   }
   return { enabled: data[1] !== 0 };
 }

@@ -41,14 +41,17 @@ import { getLedProgram, listLedPrograms } from '../src/lib/led/programs/registry
 import {
   AUDIO_MSG_TYPE,
   DEFAULT_DISABLED_PIXELS,
+  FRAME_MSG_TYPE,
   darkestPaletteIndex,
   decodeAudioPcm,
   decodeAudioSubscribe,
   decodeControllerInput,
+  decodeVideoSubscribe,
   encodeAudioPcm,
   encodeAudioSubscribe,
   encodeControllerInput,
   encodeHello,
+  encodeVideoSubscribe,
 } from '../src/lib/led/protocol';
 import { attachLedWebSocket } from '../src/lib/led/ws-server';
 import { request, resetDb } from './helpers';
@@ -413,7 +416,7 @@ describe('NES REST API & LedHub integration', () => {
     expect(getNesRuntimeState()).toMatchObject({
       romId: 'test-cart',
       displayMode: 'auto',
-      fpsMode: 60,
+      fpsMode: 30,
       paused: false,
     });
 
@@ -421,12 +424,12 @@ describe('NES REST API & LedHub integration', () => {
     const ctrlRes = await request('/api/led/nes/control', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ displayMode: 'zoom', fpsMode: 30, action: 'pause' }),
+      body: JSON.stringify({ displayMode: 'zoom', fpsMode: 60, action: 'pause' }),
     });
     expect(ctrlRes.status).toBe(200);
     expect(getNesRuntimeState()).toMatchObject({
       displayMode: 'zoom',
-      fpsMode: 30,
+      fpsMode: 60,
       paused: true,
     });
 
@@ -692,6 +695,11 @@ describe('Phase 2 binary WS protocol (controller 0x10 & audio 0x11/0x04)', () =>
     expect(subOn.byteLength).toBe(2);
     expect(decodeAudioSubscribe(subOn)).toEqual({ enabled: true });
     expect(decodeAudioSubscribe(encodeAudioSubscribe(false))).toEqual({ enabled: false });
+
+    const vidOff = encodeVideoSubscribe(false);
+    expect(vidOff.byteLength).toBe(2);
+    expect(decodeVideoSubscribe(vidOff)).toEqual({ enabled: false });
+    expect(decodeVideoSubscribe(encodeVideoSubscribe(true))).toEqual({ enabled: true });
   });
 
   it('routes 0x10 controller input and streams 0x04 audio only to subscribed viewers (never ESP32), releasing on disconnect', async () => {
@@ -710,16 +718,24 @@ describe('Phase 2 binary WS protocol (controller 0x10 & audio 0x11/0x04)', () =>
     const viewer = new WebSocket(`ws://127.0.0.1:${port}/ws/led?role=viewer`);
 
     const espMsgTypes = new Set<number>();
+    let espFrameCount = 0;
+    let viewerFrameCount = 0;
     const viewerAudioChunks: Int16Array[] = [];
 
     esp.on('message', (data, isBinary) => {
       if (!isBinary) return;
       const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
-      if (buf.length > 0) espMsgTypes.add(buf[0]);
+      if (buf.length > 0) {
+        espMsgTypes.add(buf[0]);
+        if (buf[0] === FRAME_MSG_TYPE) espFrameCount++;
+      }
     });
     viewer.on('message', (data, isBinary) => {
       if (!isBinary) return;
       const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+      if (buf.length > 0 && buf[0] === FRAME_MSG_TYPE) {
+        viewerFrameCount++;
+      }
       if (buf.length > 0 && buf[0] === AUDIO_MSG_TYPE) {
         const decoded = decodeAudioPcm(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
         viewerAudioChunks.push(decoded.samples);
@@ -731,13 +747,24 @@ describe('Phase 2 binary WS protocol (controller 0x10 & audio 0x11/0x04)', () =>
       new Promise<void>((resolve) => viewer.once('open', () => resolve())),
     ]);
 
-    // Subscribe viewer to audio & hold Controller 1 Button A
+    // Pause video preview on the controller viewer (simulating full-screen phone controller overlay)
+    viewer.send(encodeVideoSubscribe(false));
+    await new Promise((r) => setTimeout(r, 40));
+    const viewerFramesAfterPause = viewerFrameCount;
+    const espFramesBeforeInput = espFrameCount;
+
+    // Subscribe viewer to audio & hold Controller 1 Button A (changes backdrop blue -> red!)
     viewer.send(encodeAudioSubscribe(true));
     viewer.send(encodeControllerInput(1, NES_BUTTON_A));
 
-    // Wait up to 400ms for several 60Hz frames to run
+    // Wait up to 400ms for frames & audio to flow
     const deadline = Date.now() + 400;
-    while (Date.now() < deadline && (viewerAudioChunks.length < 2 || getActiveNesSession()?.core.readRam(0x10) !== 1)) {
+    while (
+      Date.now() < deadline &&
+      (viewerAudioChunks.length < 2 ||
+        getActiveNesSession()?.core.readRam(0x10) !== 1 ||
+        espFrameCount <= espFramesBeforeInput)
+    ) {
       await new Promise((r) => setTimeout(r, 20));
     }
 
@@ -746,6 +773,17 @@ describe('Phase 2 binary WS protocol (controller 0x10 & audio 0x11/0x04)', () =>
     expect(espMsgTypes.has(AUDIO_MSG_TYPE)).toBe(false);
     expect(getActiveNesSession()?.core.readRam(0x10)).toBe(1);
     expect(hub.getStatus(false).audioSubscriberCount).toBe(1);
+    // ESP32 received the changed frame while video-paused viewer received zero extra 0x02 frames
+    expect(espFrameCount).toBeGreaterThan(espFramesBeforeInput);
+    expect(viewerFrameCount).toBe(viewerFramesAfterPause);
+
+    // Re-enabling video preview immediately pushes a fresh snapshot frame to the viewer
+    viewer.send(encodeVideoSubscribe(true));
+    const resumeDeadline = Date.now() + 250;
+    while (Date.now() < resumeDeadline && viewerFrameCount <= viewerFramesAfterPause) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    expect(viewerFrameCount).toBeGreaterThan(viewerFramesAfterPause);
 
     // Disconnect viewer -> automatically releases held buttons and disables APU audio
     viewer.close();

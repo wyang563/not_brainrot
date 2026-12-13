@@ -137,7 +137,10 @@ export function createNesRomProgram(
           : (getNesDisplayProfile(rom.profileId) ?? matchNesDisplayProfile(rom));
 
       let displayMode: NesDisplayMode = 'auto';
-      let fpsMode: NesFpsMode = 60;
+      // Default to 30 FPS wire output (while stepping NES at authentic 60 Hz) so ESP32 TLS+Wi-Fi
+      // stays completely backlog-free; controller input changes bypass the 30 FPS skip immediately.
+      let fpsMode: NesFpsMode = 30;
+      let inputDirty = false;
       let paused = false;
       let frameCount = 0;
       let disposed = false;
@@ -195,7 +198,10 @@ export function createNesRomProgram(
         },
         setControllerMask(player: NesPlayerId, mask: number): void {
           if (!romLoaded) return;
-          core.setControllerMask(player, mask);
+          if (core.getControllerMask(player) !== (mask & 0xff)) {
+            core.setControllerMask(player, mask);
+            inputDirty = true;
+          }
         },
         setAudioEnabled(enabled: boolean): void {
           core.setAudioEnabled(enabled);
@@ -223,8 +229,11 @@ export function createNesRomProgram(
             return lastFrame;
           }
 
-          // In 30 FPS output mode, step NES at full 60 Hz but skip display conversion & wire broadcast on odd ticks.
-          if (fpsMode === 30 && tick > 0 && (tick & 1) === 1) {
+          // In 30 FPS output mode, step NES at full 60 Hz and normally skip display broadcast on odd ticks,
+          // EXCEPT immediately after controller input changes so button presses appear on the very next tick!
+          const forceForInput = inputDirty;
+          inputDirty = false;
+          if (!forceForInput && fpsMode === 30 && tick > 0 && (tick & 1) === 1) {
             return { palette: lastFrame.palette, pixels: lastFrame.pixels, skipBroadcast: true };
           }
 
@@ -246,7 +255,10 @@ export function createNesRomProgram(
           if (input.type === 'action') {
             const parsedMask = parseMaskAction(input.code);
             if (parsedMask) {
-              core.setControllerMask(parsedMask.player, parsedMask.mask);
+              if (core.getControllerMask(parsedMask.player) !== parsedMask.mask) {
+                core.setControllerMask(parsedMask.player, parsedMask.mask);
+                inputDirty = true;
+              }
               return;
             }
             if (input.code === 'reset' && input.pressed) {
@@ -261,7 +273,11 @@ export function createNesRomProgram(
 
           const mapped = CODE_TO_BUTTON[input.code] ?? CODE_TO_BUTTON[input.code.toUpperCase()];
           if (mapped) {
+            const prevMask = core.getControllerMask(1);
             core.setButton(1, mapped, input.pressed);
+            if (core.getControllerMask(1) !== prevMask) {
+              inputDirty = true;
+            }
           }
         },
         dispose(): void {

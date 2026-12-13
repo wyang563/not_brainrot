@@ -8,6 +8,7 @@
  *   0x04 (3 + 2*N, S->C):   uint16be sampleRate + Int16LE mono NES PCM audio (only when subscribed)
  *   0x10 (3 B, C->S):       player (1|2) + 8-bit NES controller mask
  *   0x11 (2 B, C->S):       audio subscribe (0|1)
+ *   0x12 (2 B, C->S):       video subscribe (0|1, paused while full-screen controller covers canvas)
  */
 
 const CELL_PX = 5;
@@ -243,7 +244,7 @@ export function syncLedPage(): void {
     name: nesActiveNameEl?.textContent?.trim() || '',
     profileId: null,
     displayMode: 'auto',
-    fpsMode: 60,
+    fpsMode: 30,
     paused: false,
     audioEnabled: false,
     audioSampleRate: 22050,
@@ -256,7 +257,11 @@ export function syncLedPage(): void {
   let hasPalette = false;
   const palette: Array<[number, number, number]> = Array.from({ length: 16 }, () => [0, 0, 0]);
   const pixels = new Uint8Array(width * height);
+  const pixelBuckets: Uint16Array[] = Array.from({ length: 16 }, () => new Uint16Array(width * height));
+  const bucketCounts = new Int32Array(16);
   const frameTimes: number[] = [];
+  let videoSubscribed = true;
+  let renderRaf = 0;
 
   // NES Controller state (merged bitwise OR of keyboard + D-pad slide + multi-touch buttons + Web Gamepad API)
   let nesOverlayDismissed = false;
@@ -293,6 +298,25 @@ export function syncLedPage(): void {
   function sendAudioSubscribe(enabled: boolean) {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(new Uint8Array([0x11, enabled ? 1 : 0]));
+    }
+  }
+
+  function wantPreviewVideo(): boolean {
+    if (document.hidden) return false;
+    if (nesPanel && !nesPanel.hidden) return false;
+    return true;
+  }
+
+  function syncVideoSubscription(force = false) {
+    const want = wantPreviewVideo();
+    if (!want && renderRaf) {
+      window.cancelAnimationFrame(renderRaf);
+      renderRaf = 0;
+    }
+    if (!force && want === videoSubscribed) return;
+    videoSubscribed = want;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(new Uint8Array([0x12, want ? 1 : 0]));
     }
   }
 
@@ -476,6 +500,7 @@ export function syncLedPage(): void {
     if (nesPanel) nesPanel.hidden = !showOverlay;
     if (nesReopenBar) nesReopenBar.hidden = !isActive;
     document.body.style.overflow = showOverlay ? 'hidden' : '';
+    syncVideoSubscription();
 
     if (!isActive) {
       nesOverlayDismissed = false;
@@ -510,18 +535,40 @@ export function syncLedPage(): void {
     syncGamepadLoop();
   }
 
+  function scheduleCanvasRender() {
+    if (!wantPreviewVideo()) return;
+    if (renderRaf) return;
+    renderRaf = window.requestAnimationFrame(() => {
+      renderRaf = 0;
+      if (!disposed && wantPreviewVideo()) renderCanvas();
+    });
+  }
+
   function renderCanvas() {
     if (!canvas || !ctx) return;
     const ledDots = dotsCheckbox ? dotsCheckbox.checked : true;
     ctx.fillStyle = '#06080b';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+    // Bucket pixels by 4-bit palette index so we execute <= 16 batched fills instead of 6,144 draw calls/frame.
+    bucketCounts.fill(0);
+    const total = width * height;
+    for (let i = 0; i < total; i++) {
+      const idx = pixels[i] & 0x0f;
+      pixelBuckets[idx][bucketCounts[idx]++] = i;
+    }
+
     if (!ledDots) {
-      for (let y = 0; y < height; y++) {
-        const row = y * width;
-        for (let x = 0; x < width; x++) {
-          const [r, g, b] = palette[pixels[row + x] & 0x0f];
-          ctx.fillStyle = `rgb(${r},${g},${b})`;
+      for (let c = 0; c < 16; c++) {
+        const count = bucketCounts[c];
+        if (count === 0) continue;
+        const [r, g, b] = palette[c];
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
+        const bucket = pixelBuckets[c];
+        for (let j = 0; j < count; j++) {
+          const idx = bucket[j];
+          const x = idx % width;
+          const y = (idx - x) / width;
           ctx.fillRect(x * CELL_PX, y * CELL_PX, CELL_PX, CELL_PX);
         }
       }
@@ -530,17 +577,24 @@ export function syncLedPage(): void {
 
     const radius = CELL_PX * 0.37;
     const half = CELL_PX * 0.5;
-    for (let y = 0; y < height; y++) {
-      const row = y * width;
-      const cy = y * CELL_PX + half;
-      for (let x = 0; x < width; x++) {
-        const [r, g, b] = palette[pixels[row + x] & 0x0f];
+    const twoPi = Math.PI * 2;
+    for (let c = 0; c < 16; c++) {
+      const count = bucketCounts[c];
+      if (count === 0) continue;
+      const [r, g, b] = palette[c];
+      ctx.fillStyle = r === 0 && g === 0 && b === 0 ? '#12161d' : `rgb(${r},${g},${b})`;
+      ctx.beginPath();
+      const bucket = pixelBuckets[c];
+      for (let j = 0; j < count; j++) {
+        const idx = bucket[j];
+        const x = idx % width;
+        const y = (idx - x) / width;
         const cx = x * CELL_PX + half;
-        ctx.fillStyle = r === 0 && g === 0 && b === 0 ? '#12161d' : `rgb(${r},${g},${b})`;
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.fill();
+        const cy = y * CELL_PX + half;
+        ctx.moveTo(cx + radius, cy);
+        ctx.arc(cx, cy, radius, 0, twoPi);
       }
+      ctx.fill();
     }
   }
 
@@ -565,7 +619,7 @@ export function syncLedPage(): void {
         pixels[p++] = (byte >> 4) & 0x0f;
         if (p < count) pixels[p++] = byte & 0x0f;
       }
-      renderCanvas();
+      scheduleCanvasRender();
 
       const now = performance.now();
       frameTimes.push(now);
@@ -606,6 +660,7 @@ export function syncLedPage(): void {
     ws.onopen = () => {
       if (streamStatusEl) streamStatusEl.textContent = 'Live preview connected';
       setError(null);
+      syncVideoSubscription(true);
       if (soundEnabled) sendAudioSubscribe(true);
       if (lastSentMask !== 0) flushControllerMask(true);
     };
@@ -964,6 +1019,7 @@ export function syncLedPage(): void {
   const onWindowBlur = () => releaseAllInputs();
   const onVisibilityChange = () => {
     if (document.hidden) releaseAllInputs();
+    syncVideoSubscription();
   };
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
@@ -1157,6 +1213,10 @@ export function syncLedPage(): void {
     disposed = true;
     clearTimeout(reconnectTimer);
     clearInterval(pollTimer);
+    if (renderRaf) {
+      window.cancelAnimationFrame(renderRaf);
+      renderRaf = 0;
+    }
     if (gamepadRaf) {
       window.cancelAnimationFrame(gamepadRaf);
       gamepadRaf = 0;

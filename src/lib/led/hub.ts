@@ -11,10 +11,12 @@ import {
   DEFAULT_LOGICAL_HEIGHT,
   DEFAULT_LOGICAL_WIDTH,
   FRAME_HEADER_BYTES,
+  VIDEO_SUBSCRIBE_MSG_TYPE,
   darkestPaletteIndex,
   decodeAudioSubscribe,
   decodeControllerInput,
   decodeHello,
+  decodeVideoSubscribe,
   encodeAudioPcm,
   encodeFrame,
   encodePalette,
@@ -55,10 +57,20 @@ interface DeviceConn {
   remoteIp: string;
 }
 
-const MAX_BUFFERED_BYTES = 32 * 1024;
+// Keep Node-side WS send queue tiny (~2 frames max) so stale frames never pile up ahead of the ESP32.
+const MAX_BUFFERED_BYTES = 6 * 1024;
+const FRAME_KEEPALIVE_MS = 1000;
 const FRAME_POOL_SIZE = 16;
 const MAX_LOOP_FPS = 120;
 const POWER_OFF_CLOSE_CODE = 4000;
+
+function pixelsEqual(a: Uint8Array | null, b: Uint8Array): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 function rawDataToUint8Array(data: RawData): Uint8Array {
   if (data instanceof Uint8Array) return data;
@@ -78,6 +90,7 @@ export class LedHub {
   private device: DeviceConn | null = null;
   private viewers = new Set<WebSocket>();
   private audioSubscribers = new Set<WebSocket>();
+  private videoPausedViewers = new Set<WebSocket>();
   private viewerControllerMasks = new Map<WebSocket, { 1: number; 2: number }>();
   private width = DEFAULT_LOGICAL_WIDTH;
   private height = DEFAULT_LOGICAL_HEIGHT;
@@ -97,6 +110,9 @@ export class LedHub {
   private lastPalette: Palette | null = null;
   private lastPaletteMsg: Uint8Array | null = null;
   private lastFrameMsg: Uint8Array | null = null;
+  private lastSentPixels: Uint8Array | null = null;
+  private lastSentPixelsValid = false;
+  private lastBroadcastAtMs = 0;
 
   private readonly doorbell: DoorbellClient;
   private readonly doorbellRefreshMs: number;
@@ -333,12 +349,28 @@ export class LedHub {
         } catch {
           // ignore malformed audio subscribe packet
         }
+        return;
+      }
+
+      if (bytes[0] === VIDEO_SUBSCRIBE_MSG_TYPE) {
+        try {
+          const { enabled } = decodeVideoSubscribe(bytes);
+          if (enabled) {
+            const wasPaused = this.videoPausedViewers.delete(ws);
+            if (wasPaused) this.sendCurrentSnapshotTo(ws);
+          } else {
+            this.videoPausedViewers.add(ws);
+          }
+        } catch {
+          // ignore malformed video subscribe packet
+        }
       }
     });
 
     const onViewerGone = () => {
       const hadMask = this.viewerControllerMasks.delete(ws);
       const hadAudio = this.audioSubscribers.delete(ws);
+      this.videoPausedViewers.delete(ws);
       if (!this.viewers.delete(ws)) return;
       if (hadMask) {
         this.flushCombinedControllerMask(1);
@@ -384,7 +416,10 @@ export class LedHub {
     this.device = null;
     this.viewers.clear();
     this.audioSubscribers.clear();
+    this.videoPausedViewers.clear();
     this.viewerControllerMasks.clear();
+    this.lastSentPixelsValid = false;
+    this.lastBroadcastAtMs = 0;
     this.instance?.dispose?.();
     this.instance = null;
   }
@@ -415,6 +450,8 @@ export class LedHub {
       this.height,
       new Uint8Array(this.width * this.height),
     );
+    this.lastSentPixelsValid = false;
+    this.lastBroadcastAtMs = 0;
   }
 
   private startActiveProgram(): void {
@@ -427,6 +464,8 @@ export class LedHub {
     this.syncInstanceAudio();
     this.tick = 0;
     this.lastPalette = null;
+    this.lastSentPixelsValid = false;
+    this.lastBroadcastAtMs = 0;
     this.pushTick(true, true);
     this.updateLoop();
   }
@@ -451,6 +490,8 @@ export class LedHub {
     const pixelCount = this.width * this.height;
     const msgBytes = FRAME_HEADER_BYTES + framePayloadBytes(this.width, this.height);
     this.maskScratch = new Uint8Array(pixelCount);
+    this.lastSentPixels = new Uint8Array(pixelCount);
+    this.lastSentPixelsValid = false;
     this.framePool = Array.from({ length: FRAME_POOL_SIZE }, () => new Uint8Array(msgBytes));
     this.framePoolIdx = 0;
     this.resolvedDisabledCoords = resolveDisabledPixels(this.disabledPixels, this.width, this.height);
@@ -537,6 +578,22 @@ export class LedHub {
       maskedPixels = this.maskScratch;
     }
     const paletteChanged = forcePalette || !palettesEqual(this.lastPalette, frame.palette);
+    const pixelsChanged =
+      forcePalette || !this.lastSentPixelsValid || !pixelsEqual(this.lastSentPixels, maskedPixels);
+    const now = performance.now();
+    const keepaliveDue = sendToClients && now - this.lastBroadcastAtMs >= FRAME_KEEPALIVE_MS;
+
+    // Dirty-frame skip: when neither palette nor pixels changed, skip sending redundant 3 KB frames so
+    // the Fly proxy & ESP32 TCP receive queue stays empty for instant input-to-LED response.
+    if (!paletteChanged && !pixelsChanged && !keepaliveDue) {
+      return;
+    }
+
+    if (!this.lastSentPixels || this.lastSentPixels.length !== maskedPixels.length) {
+      this.lastSentPixels = new Uint8Array(maskedPixels.length);
+    }
+    this.lastSentPixels.set(maskedPixels);
+    this.lastSentPixelsValid = true;
 
     if (paletteChanged) {
       this.lastPalette = frame.palette;
@@ -551,10 +608,11 @@ export class LedHub {
     );
 
     if (!sendToClients) return;
+    this.lastBroadcastAtMs = now;
     if (paletteChanged && this.lastPaletteMsg) {
-      this.broadcastBinary(this.lastPaletteMsg, true);
+      this.broadcastBinary(this.lastPaletteMsg, true, false);
     }
-    this.broadcastBinary(this.lastFrameMsg, false);
+    this.broadcastBinary(this.lastFrameMsg, false, true);
   }
 
   private sendCurrentSnapshotTo(ws: WebSocket): void {
@@ -563,13 +621,14 @@ export class LedHub {
     if (this.lastFrameMsg) ws.send(this.lastFrameMsg);
   }
 
-  private broadcastBinary(payload: Uint8Array, critical: boolean): void {
+  private broadcastBinary(payload: Uint8Array, critical: boolean, isVideoFrame = false): void {
     if (this.device && this.device.ws.readyState === WebSocket.OPEN) {
       if (critical || this.device.ws.bufferedAmount < MAX_BUFFERED_BYTES) {
         this.device.ws.send(payload);
       }
     }
     for (const viewer of this.viewers) {
+      if (isVideoFrame && this.videoPausedViewers.has(viewer)) continue;
       if (viewer.readyState === WebSocket.OPEN && (critical || viewer.bufferedAmount < MAX_BUFFERED_BYTES)) {
         viewer.send(payload);
       }
