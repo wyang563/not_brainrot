@@ -146,11 +146,18 @@ button { -webkit-user-select: none; user-select: none; }
 }
 
 .nes-overlay * {
-  touch-action: none;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+.nes-face, .nes-face * {
+  touch-action: none;
+}
+
+.nes-topbar, .nes-topbar *, .nes-settings-drawer, .nes-settings-drawer * {
+  touch-action: manipulation;
 }
 
 @media (orientation: portrait) {

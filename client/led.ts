@@ -269,7 +269,6 @@ export function syncLedPage(): void {
   const origViewportContent = viewportMeta?.getAttribute('content') ?? 'width=device-width, initial-scale=1, viewport-fit=cover';
   const LOCKED_VIEWPORT_CONTENT = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
   let viewportLocked = false;
-  let lastTopBarTouchEnd = 0;
   let keyMask = 0;
   let touchMask = 0;
   let dpadMask = 0;
@@ -930,30 +929,18 @@ export function syncLedPage(): void {
     return dy < 0 ? NES_BIT_UP : NES_BIT_DOWN;
   }
 
-  // Block iOS Safari double-tap zoom, pinch-to-zoom, and rubber-band scrolling inside the controller overlay.
+  // Block iOS Safari pinch-to-zoom and double-tap zoom inside the controller WITHOUT intercepting
+  // touchmove/touchend on .nes-topbar or .nes-settings-drawer (which rely on native click events).
+  const nesFaceEl = nesPanel?.querySelector<HTMLElement>('.nes-face') ?? null;
   const onOverlayPrevent = (ev: Event) => {
     ev.preventDefault();
-  };
-  const onOverlayTouchEnd = (ev: Event) => {
-    const target = ev.target;
-    if (target instanceof HTMLElement && target.closest('.nes-face')) {
-      // All buttons inside .nes-face use pointerdown/pointerup (not click), so preventing touchend
-      // cleanly eliminates iOS double-tap-to-zoom on rapid B/A/D-pad taps without affecting inputs.
-      ev.preventDefault();
-      return;
-    }
-    const now = Date.now();
-    if (now - lastTopBarTouchEnd < 350) {
-      ev.preventDefault();
-    }
-    lastTopBarTouchEnd = now;
   };
   nesPanel?.addEventListener('dblclick', onOverlayPrevent);
   nesPanel?.addEventListener('gesturestart', onOverlayPrevent, { passive: false });
   nesPanel?.addEventListener('gesturechange', onOverlayPrevent, { passive: false });
   nesPanel?.addEventListener('gestureend', onOverlayPrevent, { passive: false });
-  nesPanel?.addEventListener('touchmove', onOverlayPrevent, { passive: false });
-  nesPanel?.addEventListener('touchend', onOverlayTouchEnd, { passive: false });
+  nesFaceEl?.addEventListener('touchmove', onOverlayPrevent, { passive: false });
+  nesFaceEl?.addEventListener('touchend', onOverlayPrevent, { passive: false });
 
   function recomputeDpadMask() {
     let next = 0;
@@ -1271,8 +1258,8 @@ export function syncLedPage(): void {
     nesPanel?.removeEventListener('gesturestart', onOverlayPrevent);
     nesPanel?.removeEventListener('gesturechange', onOverlayPrevent);
     nesPanel?.removeEventListener('gestureend', onOverlayPrevent);
-    nesPanel?.removeEventListener('touchmove', onOverlayPrevent);
-    nesPanel?.removeEventListener('touchend', onOverlayTouchEnd);
+    nesFaceEl?.removeEventListener('touchmove', onOverlayPrevent);
+    nesFaceEl?.removeEventListener('touchend', onOverlayPrevent);
     if (ws) {
       ws.onclose = null;
       ws.onerror = null;
