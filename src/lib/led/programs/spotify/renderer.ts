@@ -6,7 +6,9 @@ import type {
   SpotifyColorTheme,
   SpotifyConfig,
   SpotifyTrackState,
+  SpotifyWaveform,
 } from './types';
+import { sampleWaveformEnvelope } from './waveform';
 
 export const SPOTIFY_FPS = 30;
 
@@ -177,11 +179,17 @@ export function resolveLiveProgressMs(track: SpotifyTrackState, nowMs: number): 
   return Math.min(track.durationMs, track.progressMs + elapsed);
 }
 
-/** Step synthetic BPM + energy + loudness + danceability rhythm physics for 16 EQ bars & 32 wave cols. */
+/**
+ * Step visualizer physics for 16 EQ bars & 32 mirrored wave columns.
+ * When a SoundCloud loudness waveform is available for the track, bar height & hits
+ * are driven directly by the track's real per-100ms volume envelope and transients.
+ * Otherwise falls back to a synthetic BPM + energy + loudness oscillator.
+ */
 export function stepVisualizerPhysics(
   viz: SpotifyVisualizerState,
   track: SpotifyTrackState | null,
   nowMs: number,
+  waveform: SpotifyWaveform | null = null,
 ): void {
   if (!track || !track.isPlaying) {
     for (let i = 0; i < 16; i++) {
@@ -193,7 +201,8 @@ export function stepVisualizerPhysics(
   }
 
   const profile = track.audioProfile;
-  const playSec = resolveLiveProgressMs(track, nowMs) / 1000;
+  const liveProgressMs = resolveLiveProgressMs(track, nowMs);
+  const playSec = liveProgressMs / 1000;
   const bps = profile.tempo / 60;
   const beatPos = (playSec * bps) % 1;
   const barPos = ((playSec * bps) / 4) % 1;
@@ -204,6 +213,56 @@ export function stepVisualizerPhysics(
   let hash = 0;
   for (let i = 0; i < track.id.length; i++) hash = ((hash << 5) - hash + track.id.charCodeAt(i)) | 0;
   const phase = (Math.abs(hash) % 100) * 0.0628;
+
+  if (waveform && waveform.samples.length > 0) {
+    const env = sampleWaveformEnvelope(waveform, liveProgressMs, track.durationMs);
+    // Contrast curve so quiet intros/breakdowns stay genuinely low while drops hit full height
+    const vol = env.level < 0.04 ? 0 : Math.pow(env.level, 1.32);
+    const punch = env.transient;
+    const subtleBeat = Math.pow(Math.max(0, 1 - beatPos * 2.5), 2.0);
+
+    for (let i = 0; i < 16; i++) {
+      const f = i / 15;
+      const bassWeight = Math.exp(-Math.pow((f - 0.14) / 0.24, 2));
+      const midWeight = Math.exp(-Math.pow((f - 0.5) / 0.26, 2));
+      const hiWeight = Math.exp(-Math.pow((f - 0.85) / 0.22, 2));
+
+      const texture = 0.72 + 0.28 * Math.sin(playSec * (3.6 + i * 0.85) + i * 1.4 + phase);
+      const shimmer = 0.68 + 0.32 * Math.sin(playSec * (8.2 + i * 1.7) + phase);
+
+      let target = 0;
+      if (vol > 0) {
+        const bandShape =
+          bassWeight * (vol * (0.9 + 0.18 * subtleBeat) + punch * 0.58) +
+          midWeight * (vol * 0.88 * texture + punch * 0.34) +
+          hiWeight * (vol * 0.68 * shimmer + punch * 0.26);
+        // Gate strictly by real volume so quiet breaks never spike falsely
+        target = Math.min(1, bandShape * (0.18 + vol * 0.94));
+      }
+
+      if (target > viz.bars[i]) viz.bars[i] = viz.bars[i] * 0.28 + target * 0.72;
+      else viz.bars[i] = viz.bars[i] * 0.76 + target * 0.24;
+
+      if (viz.bars[i] >= viz.peaks[i]) {
+        viz.peaks[i] = viz.bars[i];
+        viz.peakHold[i] = 9;
+      } else if (viz.peakHold[i] > 0) {
+        viz.peakHold[i]--;
+      } else {
+        viz.peaks[i] = Math.max(viz.bars[i], viz.peaks[i] - 0.025);
+      }
+    }
+
+    for (let i = 0; i < 32; i++) {
+      const distFromCenter = Math.abs((i - 15.5) / 15.5);
+      const bandIdx = Math.min(15, Math.floor(distFromCenter * 15));
+      const taper = Math.pow(1 - distFromCenter * 0.78, 0.85);
+      const ripple = 0.82 + 0.18 * Math.sin(playSec * 8.5 + i * 0.85 + phase);
+      const target = Math.min(1, viz.bars[bandIdx] * taper * ripple * 1.08);
+      viz.wave[i] = viz.wave[i] * 0.4 + target * 0.6;
+    }
+    return;
+  }
 
   // Kick envelope on every beat, sharper when danceability is high
   const kickDecay = 2.2 + profile.danceability * 0.8;

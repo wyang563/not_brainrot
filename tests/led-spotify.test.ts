@@ -11,18 +11,23 @@ import {
   createVisualizerState,
   exchangeSpotifyCode,
   fetchReccoBeatsAudioProfile,
+  fetchSoundCloudWaveform,
   fetchSpotifyCurrentlyPlaying,
   getSpotifyConfig,
   getSpotifyTokens,
+  normalizeWaveformSamples,
+  pickBestSoundCloudTrack,
   quantizeAlbumArtRgb,
   renderSpotifyFrame,
   resolveLiveProgressMs,
   resolveSpotifyRedirectUri,
+  sampleWaveformEnvelope,
   setSpotifyConfig,
   setSpotifyTokens,
   spotifyProgram,
   stepVisualizerPhysics,
   type SpotifyTrackState,
+  type SpotifyWaveform,
 } from '../src/lib/led/programs/spotify';
 import { request, resetDb } from './helpers';
 
@@ -333,5 +338,131 @@ describe('Spotify LED API & /led page', () => {
 
     const discRes = await request('/api/led/spotify/disconnect', { method: 'POST' });
     expect(discRes.status).toBe(200);
+  });
+});
+
+describe('SoundCloud waveform envelope lookup & physics', () => {
+  it('picks exact duration-matched full track and rejects Go+ snippets and slowed edits', () => {
+    const picked = pickBestSoundCloudTrack(
+      [
+        {
+          title: 'Nights (slowed + reverb)',
+          user: { username: 'random' },
+          duration: 340_000,
+          full_duration: 340_000,
+          policy: 'ALLOW',
+          waveform_url: 'https://wave.sndcdn.com/slowed_m.json',
+        },
+        {
+          title: 'Nights',
+          user: { username: 'blonded' },
+          duration: 30_000,
+          full_duration: 307_000,
+          policy: 'SNIP',
+          waveform_url: 'https://wave.sndcdn.com/snip_m.json',
+        },
+        {
+          title: 'Nights',
+          user: { username: 'blonded' },
+          duration: 307_197,
+          full_duration: 307_151,
+          policy: 'MONETIZE',
+          waveform_url: 'https://wave.sndcdn.com/real_m.json',
+        },
+      ],
+      { title: 'Nights', artist: 'Frank Ocean', durationMs: 307_000 },
+    );
+    expect(picked?.waveform_url).toBe('https://wave.sndcdn.com/real_m.json');
+  });
+
+  it('normalizes waveform samples and drives visualizer low on quiet sections and high on drops', () => {
+    // 100 samples: first 50 quiet (2), last 50 loud drop (135)
+    const raw = Array.from({ length: 100 }, (_, i) => (i < 50 ? 2 : 135));
+    const samples = normalizeWaveformSamples(raw);
+    expect(samples[10]).toBeLessThan(0.05);
+    expect(samples[80]).toBeGreaterThan(0.95);
+
+    const wf: SpotifyWaveform = {
+      trackId: 't1',
+      samples,
+      durationMs: 100_000,
+      source: 'soundcloud',
+      matchedTitle: 'Test Track',
+    };
+
+    const quietEnv = sampleWaveformEnvelope(wf, 10_000, 100_000);
+    expect(quietEnv.level).toBeLessThan(0.05);
+
+    const dropEdgeEnv = sampleWaveformEnvelope(wf, 50_200, 100_000);
+    expect(dropEdgeEnv.level).toBeGreaterThan(0.9);
+    expect(dropEdgeEnv.transient).toBeGreaterThan(0.5);
+
+    // Physics collapses bars near zero in quiet intro and spikes high on drop
+    const track = sampleTrack({ id: 't1', durationMs: 100_000, progressMs: 10_000, fetchedAtMs: 1_700_000_000_000 });
+    const viz = createVisualizerState();
+    for (let f = 0; f < 10; f++) {
+      stepVisualizerPhysics(viz, track, track.fetchedAtMs + f * 33, wf);
+    }
+    const quietMax = Math.max(...viz.bars);
+    expect(quietMax).toBeLessThan(0.05);
+
+    const loudTrack = sampleTrack({ id: 't1', durationMs: 100_000, progressMs: 50_500, fetchedAtMs: 1_700_000_000_000 });
+    for (let f = 0; f < 10; f++) {
+      stepVisualizerPhysics(viz, loudTrack, loudTrack.fetchedAtMs + f * 33, wf);
+    }
+    const loudMax = Math.max(...viz.bars);
+    expect(loudMax).toBeGreaterThan(0.75);
+  });
+
+  it('bootstraps SoundCloud client_id, fetches waveform JSON, and caches per track ID', async () => {
+    let wfCalls = 0;
+    const fetcher: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === 'https://soundcloud.com') {
+        return new Response('<script src="https://a-v2.sndcdn.com/assets/app-123.js"></script>', { status: 200 });
+      }
+      if (url === 'https://a-v2.sndcdn.com/assets/app-123.js') {
+        return new Response('const cfg={client_id:"AbCdEfGhIjKlMnOpQrStUvWxYz123456"};', { status: 200 });
+      }
+      if (url.startsWith('https://api-v2.soundcloud.com/search/tracks')) {
+        return mockResponse({
+          collection: [
+            {
+              title: 'London Song (Genesis Owusu Remix)',
+              user: { username: 'Ninajirachi' },
+              duration: 172_800,
+              full_duration: 172_800,
+              policy: 'MONETIZE',
+              waveform_url: 'https://wave.sndcdn.com/kwpdp9AHFUtt_m.json',
+            },
+          ],
+        });
+      }
+      if (url === 'https://wave.sndcdn.com/kwpdp9AHFUtt_m.json') {
+        wfCalls++;
+        return mockResponse({
+          width: 64,
+          height: 140,
+          samples: Array.from({ length: 64 }, (_, i) => (i < 32 ? 10 : 120)),
+        });
+      }
+      return mockResponse({ error: 'unexpected url ' + url }, 404);
+    };
+
+    const wf1 = await fetchSoundCloudWaveform(
+      { id: 'sp_london', title: 'London Song - Genesis Owusu Remix', artist: 'Ninajirachi, Darcy Baylis', durationMs: 172_000 },
+      { fetcher },
+    );
+    expect(wf1?.source).toBe('soundcloud');
+    expect(wf1?.samples.length).toBe(64);
+    expect(wfCalls).toBe(1);
+
+    // Second lookup hits in-memory cache without re-fetching
+    const wf2 = await fetchSoundCloudWaveform(
+      { id: 'sp_london', title: 'London Song - Genesis Owusu Remix', artist: 'Ninajirachi, Darcy Baylis', durationMs: 172_000 },
+      { fetcher },
+    );
+    expect(wf2).toBe(wf1);
+    expect(wfCalls).toBe(1);
   });
 });

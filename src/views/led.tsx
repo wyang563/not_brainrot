@@ -387,6 +387,16 @@ export function LedPage({
                             >
                               {spTrack ? `${spTrack.loudness.toFixed(1)} dB` : ''}
                             </span>
+                            <span
+                              data-spotify-waveform-badge
+                              class={`px-1.5 py-0.5 rounded border ${
+                                spTrack?.waveformSource === 'soundcloud'
+                                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                                  : 'border-border bg-background text-muted-foreground'
+                              }`}
+                            >
+                              {spTrack?.waveformSource === 'soundcloud' ? 'WAVEFORM' : 'SYNTH'}
+                            </span>
                           </div>
                         </div>
                       </div>

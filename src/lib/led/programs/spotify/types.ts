@@ -48,6 +48,14 @@ export interface SpotifyAlbumArt {
   barScale: readonly number[];
 }
 
+export interface SpotifyWaveform {
+  trackId: string;
+  samples: Float32Array;
+  durationMs: number;
+  source: 'soundcloud';
+  matchedTitle: string;
+}
+
 export interface SpotifyTrackState {
   id: string;
   title: string;
@@ -75,6 +83,7 @@ export interface SpotifyTrackSummary {
   energy: number;
   loudness: number;
   profileSource: 'reccobeats' | 'fallback';
+  waveformSource: 'soundcloud' | 'synth';
 }
 
 export interface SpotifyRuntimeStatus {

@@ -183,6 +183,7 @@ interface SpotifyTrackPayload {
   energy: number;
   loudness: number;
   profileSource: 'reccobeats' | 'fallback';
+  waveformSource?: 'soundcloud' | 'synth';
 }
 
 interface SpotifyStatusPayload {
@@ -387,6 +388,7 @@ export function syncLedPage(): void {
   const spotifyBpmEl = root.querySelector<HTMLElement>('[data-spotify-bpm]');
   const spotifyEnergyEl = root.querySelector<HTMLElement>('[data-spotify-energy]');
   const spotifyLoudnessEl = root.querySelector<HTMLElement>('[data-spotify-loudness]');
+  const spotifyWaveformBadge = root.querySelector<HTMLElement>('[data-spotify-waveform-badge]');
   const spotifyProgressWrap = root.querySelector<HTMLElement>('[data-spotify-progress-wrap]');
   const spotifyProgressFill = root.querySelector<HTMLElement>('[data-spotify-progress-fill]');
   const spotifyTimeCur = root.querySelector<HTMLElement>('[data-spotify-time-cur]');
@@ -1727,6 +1729,15 @@ export function syncLedPage(): void {
       if (spotifyBpmEl) spotifyBpmEl.textContent = `${track.bpm} BPM`;
       if (spotifyEnergyEl) spotifyEnergyEl.textContent = `ENERGY ${track.energy}%`;
       if (spotifyLoudnessEl) spotifyLoudnessEl.textContent = `${track.loudness.toFixed(1)} dB`;
+      if (spotifyWaveformBadge) {
+        const isWf = track.waveformSource === 'soundcloud';
+        spotifyWaveformBadge.textContent = isWf ? 'WAVEFORM' : 'SYNTH';
+        spotifyWaveformBadge.className = `px-1.5 py-0.5 rounded border ${
+          isWf
+            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+            : 'border-border bg-background text-muted-foreground'
+        }`;
+      }
       if (spotifyArtEl) {
         if (track.albumArtUrl && track.albumArtUrl.startsWith('https://')) {
           if (spotifyArtEl.getAttribute('src') !== track.albumArtUrl) {
