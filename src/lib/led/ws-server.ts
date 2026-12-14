@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
+import { verifySessionCookieHeader } from '../auth';
 import { verifyLedBearerHeader } from './auth';
 import type { LedHub } from './hub';
 
@@ -34,6 +35,10 @@ export function attachLedWebSocket(server: UpgradeCapableServer, hub: LedHub): W
 
     const role = url.searchParams.get('role');
     if (role === 'viewer') {
+      if (!verifySessionCookieHeader(req.headers.cookie)) {
+        rejectUpgrade(socket, 401, 'Unauthorized');
+        return;
+      }
       // Read-only browser preview canvas on /led (never exposes LED_AUTH_TOKEN to the frontend).
       wss.handleUpgrade(req, socket, head, (ws) => {
         hub.attachViewer(ws);

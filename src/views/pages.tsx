@@ -396,7 +396,7 @@ function youTubeSettingsLabel(s: YouTubeFeedInfo): string {
 
 const moveBtnClass = 'w-6 h-6 rounded-full text-muted-foreground active:bg-accent disabled:opacity-30 text-base leading-none';
 
-export function ManagePage({ topics, feeds }: { topics: TopicRecord[]; feeds: FeedDTO[] }) {
+export function ManagePage({ topics, feeds, authEnabled = false }: { topics: TopicRecord[]; feeds: FeedDTO[]; authEnabled?: boolean }) {
   return (
     <div class="pt-3 flex flex-col gap-3" data-view="manage">
       <section data-testid="topics-manager" class="rounded-lg border border-border bg-card p-3 flex flex-col gap-3">
@@ -470,14 +470,27 @@ export function ManagePage({ topics, feeds }: { topics: TopicRecord[]; feeds: Fe
           </ul>
         )}
       </section>
-      <button
-        type="button"
-        data-open="add-feed"
-        data-testid="add-feed-btn"
-        class="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm self-start"
-      >
-        + Add feed
-      </button>
+      <div class="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          data-open="add-feed"
+          data-testid="add-feed-btn"
+          class="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm"
+        >
+          + Add feed
+        </button>
+        {authEnabled && (
+          <form method="post" action="/logout" data-logout-form>
+            <button
+              type="submit"
+              data-testid="logout-btn"
+              class="h-10 px-4 rounded-md border border-border text-sm text-muted-foreground hover:text-foreground"
+            >
+              Sign out
+            </button>
+          </form>
+        )}
+      </div>
       {feeds.length === 0 ? (
         <EmptyState message="No feeds yet. Add your first one above." />
       ) : (

@@ -58,6 +58,12 @@ function reloadIfStale(res: Response): boolean {
   return true;
 }
 
+function redirectToLogin(): void {
+  const next = location.pathname + location.search;
+  const target = next && next !== '/' ? `/login?next=${encodeURIComponent(next)}` : '/login';
+  void ('caches' in window ? caches.delete('pages-v1') : Promise.resolve()).finally(() => location.replace(target));
+}
+
 // ---------- view cache ----------
 
 function kindOf(path: string): Kind {
@@ -79,6 +85,10 @@ function load(key: string, force = false): Promise<string> {
   const entry: Entry = { html: hit?.html, at: hit?.at ?? 0 };
   entry.p = fetch(key, { headers: { 'X-Partial': '1' } })
     .then((r) => {
+      if (r.status === 401) {
+        redirectToLogin();
+        return new Promise<string>(() => {});
+      }
       if (!r.ok) throw new Error(String(r.status));
       if (reloadIfStale(r)) return new Promise<string>(() => {}); // the page is going away
       return r.text();
@@ -125,7 +135,7 @@ function refreshPageCache() {
     if (!navigator.serviceWorker?.controller) return;
     const url = location.pathname + location.search;
     const res = await fetch(url).catch(() => null);
-    if (res?.ok) await (await caches.open('pages-v1')).put(url, res);
+    if (res?.ok && !res.redirected) await (await caches.open('pages-v1')).put(url, res);
   }, 600);
 }
 
@@ -263,6 +273,10 @@ async function loadMore(sentinel: HTMLElement) {
   sentinel.after(more);
   try {
     const res = await fetch(`/_f/items?${sentinel.dataset.q}&cursor=${encodeURIComponent(sentinel.dataset.cursor!)}`);
+    if (res.status === 401) {
+      redirectToLogin();
+      return;
+    }
     if (!res.ok) throw new Error();
     if (reloadIfStale(res)) return;
     const html = await res.text();
@@ -284,6 +298,10 @@ async function api<T = unknown>(method: string, url: string, body?: unknown): Pr
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (res.status === 401) {
+    redirectToLogin();
+    return new Promise<T>(() => {});
+  }
   const json = (await res.json().catch(() => null)) as { data?: T; error?: { message?: string } } | null;
   if (!res.ok) throw new Error(json?.error?.message ?? 'Failed');
   return json?.data as T;
@@ -876,6 +894,12 @@ document.addEventListener('change', (e) => {
 });
 
 document.addEventListener('submit', (e) => {
+  const logoutForm = (e.target as Element).closest<HTMLFormElement>('form[data-logout-form]');
+  if (logoutForm) {
+    e.preventDefault();
+    void ('caches' in window ? caches.delete('pages-v1') : Promise.resolve()).finally(() => logoutForm.submit());
+    return;
+  }
   const form = (e.target as Element).closest<HTMLFormElement>('form[data-form]');
   if (!form) return;
   e.preventDefault();

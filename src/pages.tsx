@@ -2,6 +2,20 @@ import { Hono, type Context } from 'hono';
 import type { Child } from 'hono/jsx';
 import { parseFeedItemsQuery } from './api/feed-items';
 import { assets } from './assets';
+import {
+  buildClearSessionCookie,
+  buildSessionCookie,
+  clearLoginFailures,
+  clientIp,
+  createSessionToken,
+  isAppAuthEnabled,
+  isLoginRateLimited,
+  isSecureRequest,
+  recordLoginFailure,
+  sanitizeNextPath,
+  verifyAppPassword,
+  verifySessionCookieHeader,
+} from './lib/auth';
 import { getItemSummary, listActiveFeedsForTopic, listFeedItems, listFeeds, listSavedLinks } from './lib/queries';
 import { isLedAuthRequired } from './lib/led/auth';
 import { ledHub } from './lib/led/hub';
@@ -10,6 +24,7 @@ import { listTopics } from './lib/topics';
 import type { SortOrder } from './lib/types';
 import { decodeEntities, reflowText } from './lib/utils';
 import { LedPage } from './views/led';
+import { LoginPage } from './views/login';
 import { Document, FeedItemsChunk, FeedPage, Main, ManagePage, NavBar, SavedPage } from './views/pages';
 
 export const pagesRouter = new Hono();
@@ -47,8 +62,45 @@ pagesRouter.get('/saved', (c) => {
   return render(c, '/saved', topic, <SavedPage links={listSavedLinks(topic)} topics={listTopics()} />);
 });
 
+pagesRouter.get('/login', (c) => {
+  c.header('Cache-Control', 'no-store');
+  const next = sanitizeNextPath(c.req.query('next'));
+  if (!isAppAuthEnabled() || verifySessionCookieHeader(c.req.header('cookie'))) {
+    return c.redirect(next, 302);
+  }
+  return c.html(<LoginPage next={next} />);
+});
+
+pagesRouter.post('/login', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  if (!isAppAuthEnabled()) return c.redirect('/', 302);
+  const body = await c.req.parseBody();
+  const password = typeof body.password === 'string' ? body.password : '';
+  const next = sanitizeNextPath(typeof body.next === 'string' ? body.next : c.req.query('next'));
+  const ip = clientIp(c);
+
+  if (isLoginRateLimited(ip)) {
+    return c.html(<LoginPage error="Too many failed attempts. Try again in a few minutes." next={next} />, 429);
+  }
+
+  if (!verifyAppPassword(password)) {
+    recordLoginFailure(ip);
+    return c.html(<LoginPage error="Incorrect password." next={next} />, 401);
+  }
+
+  clearLoginFailures(ip);
+  c.header('Set-Cookie', buildSessionCookie(createSessionToken(), isSecureRequest(c)));
+  return c.redirect(next, 303);
+});
+
+pagesRouter.post('/logout', (c) => {
+  c.header('Cache-Control', 'no-store');
+  c.header('Set-Cookie', buildClearSessionCookie(isSecureRequest(c)));
+  return c.redirect(isAppAuthEnabled() ? '/login' : '/', 303);
+});
+
 pagesRouter.get('/manage', (c) => {
-  return render(c, '/manage', 'ALL', <ManagePage topics={listTopics()} feeds={listFeeds()} />);
+  return render(c, '/manage', 'ALL', <ManagePage topics={listTopics()} feeds={listFeeds()} authEnabled={isAppAuthEnabled()} />);
 });
 
 pagesRouter.get('/led', (c) => {

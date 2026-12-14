@@ -16,19 +16,23 @@ function pickTargetMinute(hourKey) {
   return WINDOW_START_MIN + (h % WINDOW_LENGTH_MIN);
 }
 
-async function triggerRefresh(maxJitterMs) {
+async function triggerRefresh(maxJitterMs, env) {
   const jitterMs = maxJitterMs > 0 ? Math.floor(Math.random() * maxJitterMs) : 0;
   if (jitterMs > 0) {
     console.log(`[cron] Sub-minute jitter delay: ${Math.round(jitterMs / 1000)}s`);
     await sleep(jitterMs);
   }
 
+  const headers = { 'content-type': 'application/json' };
+  const secret = env?.CRON_SECRET?.trim();
+  if (secret) headers.authorization = `Bearer ${secret}`;
+
   let lastError;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
       const res = await fetch(REFRESH_URL, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers,
         body: '{}',
         signal: AbortSignal.timeout(240_000),
       });
@@ -50,9 +54,9 @@ async function triggerRefresh(maxJitterMs) {
 }
 
 export default {
-  async scheduled(controller, _env, _ctx) {
+  async scheduled(controller, env, _ctx) {
     if (controller.cron === 'manual-test') {
-      await triggerRefresh(0);
+      await triggerRefresh(0, env);
       return;
     }
 
@@ -66,6 +70,6 @@ export default {
     console.log(
       `[cron] Hour ${scheduledAt.toISOString().slice(0, 13)}:00Z selected minute :${String(targetMinute).padStart(2, '0')}`,
     );
-    await triggerRefresh(MAX_SECOND_JITTER_MS);
+    await triggerRefresh(MAX_SECOND_JITTER_MS, env);
   },
 };

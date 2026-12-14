@@ -8,7 +8,7 @@ Standalone Cloudflare Workers supporting `not-brainrot` on Fly.io. Excluded from
 ## Deploying
 
 ```bash
-# Feed refresh cron worker
+# Feed refresh cron worker (set CRON_SECRET Cloudflare secret when APP_PASSWORD is enabled on Fly)
 cd worker/cron && npx wrangler deploy
 
 # LED doorbell worker (requires LED_AUTH_TOKEN Cloudflare secret)

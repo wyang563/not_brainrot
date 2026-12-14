@@ -1,4 +1,5 @@
 import type { MiddlewareHandler } from 'hono';
+import { SESSION_COOKIE_NAME } from './lib/auth';
 
 /**
  * Base URL of the Redlib container, from REDLIB_URL (scripts/restart.sh uses port 8180 on loopback), or null when
@@ -70,8 +71,17 @@ export const redlibProxy: MiddlewareHandler = async (c, next) => {
 
   const headers = new Headers({ 'accept-encoding': 'identity' });
   for (const name of FORWARDED_REQUEST_HEADERS) {
-    const value = c.req.header(name);
-    if (value) headers.set(name, value);
+    let value = c.req.header(name);
+    if (!value) continue;
+    if (name === 'cookie') {
+      value = value
+        .split(';')
+        .map((p) => p.trim())
+        .filter((p) => p && !p.startsWith(`${SESSION_COOKIE_NAME}=`))
+        .join('; ');
+      if (!value) continue;
+    }
+    headers.set(name, value);
   }
   const method = c.req.method;
   // Settings and subscribe forms are tiny, so the body is buffered rather than streamed.

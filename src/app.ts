@@ -12,6 +12,7 @@ import { ledApi } from './api/led';
 import { pagesRouter } from './pages';
 import { imageCache } from './image-cache';
 import { redlibProxy } from './redlib';
+import { requireAppAuth } from './lib/auth';
 
 /**
  * Set on every response that has none. Proxied Redlib pages keep Redlib's own CSP (with frame-ancestors 'self').
@@ -154,6 +155,7 @@ export function createApp(opts: { staticRoots?: string[] } = {}): Hono {
   });
   app.use('*', staticFiles(roots));
   app.use('*', compress);
+  app.use('*', requireAppAuth);
   // After compress, so Redlib's HTML, CSS and JS are compressed too; non-Redlib paths fall through.
   app.use('*', imageCache); // /_img/…: Reddit images, shrunk and cached
   app.use('*', redlibProxy);

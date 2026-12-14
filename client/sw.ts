@@ -41,7 +41,11 @@ async function page(event: FetchEvent): Promise<Response> {
   const cache = await caches.open(PAGES);
   const cached = await cache.match(event.request, { ignoreVary: true });
   const network = fetch(event.request).then((res) => {
-    if (res.ok && res.type === 'basic') void cache.put(event.request, res.clone());
+    if (res.redirected || res.status === 401) {
+      void caches.delete(PAGES);
+    } else if (res.ok && res.type === 'basic') {
+      void cache.put(event.request, res.clone());
+    }
     return res;
   });
   if (cached) {
