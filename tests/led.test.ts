@@ -156,6 +156,11 @@ describe('LED REST API & /led page', () => {
     expect(pageHtml).not.toContain('led-token-input');
     expect(pageHtml).not.toContain('super-secret-led-token');
 
+    expect(pageHtml).toContain('data-nes-tab="controls"');
+    expect(pageHtml).toContain('data-nes-pref-ab-bridge');
+    expect(pageHtml).toContain('data-nes-pref-hold-b');
+    expect(pageHtml).toContain('data-nes-rebind-btn="A"');
+
     const r0 = await request('/api/led/status');
     expect(r0.status).toBe(200);
     const b0 = (await r0.json()) as {
@@ -163,7 +168,7 @@ describe('LED REST API & /led page', () => {
     };
     expect(b0.data.power).toBe(false);
     expect(b0.data.fps).toBe(0);
-    expect(b0.data.programs.map((p) => p.id)).toEqual(['weather', 'clock', 'nyan-cat', 'caltrain', 'spotify', 'nes-tetris']);
+    expect(b0.data.programs.map((p) => p.id)).toEqual(['weather', 'clock', 'nyan-cat', 'caltrain', 'spotify', 'nes-tetris', 'nes-smb']);
 
     const pOn = await request('/api/led/power', {
       method: 'POST',

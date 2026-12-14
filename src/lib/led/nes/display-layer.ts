@@ -184,6 +184,7 @@ export class NesDisplayLayer implements NesDisplayConverter {
   private readonly rgbScratch: Uint32Array;
   private readonly pixelScratch: Uint8Array;
   private readonly paletteMapper = new LedPaletteMapper();
+  private lastProfile: NesDisplayProfile | null = null;
 
   constructor(width: number, height: number) {
     this.width = width;
@@ -196,6 +197,7 @@ export class NesDisplayLayer implements NesDisplayConverter {
     this.rgbScratch.fill(0);
     this.pixelScratch.fill(0);
     this.paletteMapper.reset();
+    this.lastProfile?.reset?.();
   }
 
   convert(
@@ -204,6 +206,10 @@ export class NesDisplayLayer implements NesDisplayConverter {
     mode: NesDisplayMode,
     profile: NesDisplayProfile | null,
   ): LedFrame {
+    if (profile !== this.lastProfile) {
+      profile?.reset?.();
+      this.lastProfile = profile;
+    }
     if (mode === 'fit') {
       renderFitMode(src, this.rgbScratch, this.width, this.height);
     } else if (profile) {

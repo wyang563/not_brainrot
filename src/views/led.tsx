@@ -122,24 +122,34 @@ export function LedPage({
       <section
         data-nes-reopen-bar
         hidden={!activeNes}
-        class="rounded-lg border border-red-500/40 bg-red-500/10 p-3 flex items-center justify-between gap-3"
+        class="rounded-lg border border-red-500/40 bg-red-500/10 p-3 flex items-center justify-between gap-2"
       >
         <div class="flex flex-col gap-0.5 min-w-0">
           <span class="text-sm font-bold text-foreground truncate">
             Playing: <span data-nes-reopen-name>{activeNes?.name ?? 'NES'}</span>
           </span>
           <span class="text-xs text-muted-foreground">
-            Tap to reopen the full-screen retro NES controller.
+            Open the retro controller or customize per-game controls &amp; keybindings.
           </span>
         </div>
-        <button
-          type="button"
-          data-nes-open
-          data-testid="nes-open-controller"
-          class="h-9 px-3.5 rounded-md text-xs font-bold bg-red-600 text-white hover:bg-red-500 transition-colors shrink-0"
-        >
-          Open Controller
-        </button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            data-nes-open-controls
+            data-testid="nes-open-controls"
+            class="h-9 px-3 rounded-md text-xs font-semibold border border-red-500/40 bg-background/80 text-foreground hover:bg-accent/60 transition-colors"
+          >
+            Controls
+          </button>
+          <button
+            type="button"
+            data-nes-open
+            data-testid="nes-open-controller"
+            class="h-9 px-3.5 rounded-md text-xs font-bold bg-red-600 text-white hover:bg-red-500 transition-colors"
+          >
+            Open Controller
+          </button>
+        </div>
       </section>
 
       <section class="rounded-lg border border-border bg-card p-4 flex flex-col items-center gap-3">
@@ -543,66 +553,149 @@ export function LedPage({
           </div>
 
           <div data-nes-settings-drawer hidden class="nes-settings-drawer">
-            <div class="flex items-center justify-between text-xs">
-              <span class="font-bold uppercase tracking-wider text-neutral-400">Display</span>
-              <div class="inline-flex rounded-md border border-neutral-700 overflow-hidden">
-                {(['auto', 'fit', 'zoom'] as const).map((mode) => (
-                  <button
-                    type="button"
-                    data-nes-mode={mode}
-                    aria-pressed={activeNes?.displayMode === mode ? 'true' : 'false'}
-                    class={`h-7 px-2.5 text-xs font-semibold capitalize ${
-                      activeNes?.displayMode === mode
-                        ? 'bg-red-600 text-white'
-                        : 'bg-neutral-900 text-neutral-300'
-                    }`}
-                  >
-                    {mode}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div class="flex items-center justify-between text-xs">
-              <span class="font-bold uppercase tracking-wider text-neutral-400">Stream FPS</span>
-              <div class="inline-flex rounded-md border border-neutral-700 overflow-hidden">
-                {([60, 30] as const).map((fps) => (
-                  <button
-                    type="button"
-                    data-nes-fps={fps}
-                    aria-pressed={activeNes?.fpsMode === fps ? 'true' : 'false'}
-                    class={`h-7 px-2.5 font-mono text-xs font-semibold ${
-                      activeNes?.fpsMode === fps
-                        ? 'bg-red-600 text-white'
-                        : 'bg-neutral-900 text-neutral-300'
-                    }`}
-                  >
-                    {fps}fps
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div class="flex items-center gap-2">
+            <div class="grid grid-cols-2 rounded-md border border-neutral-700 overflow-hidden shrink-0">
               <button
                 type="button"
-                data-nes-action="toggle-pause"
-                class="flex-1 h-8 rounded-md text-xs font-bold border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-white"
+                data-nes-tab="game"
+                aria-pressed="true"
+                class="h-7 text-xs font-bold bg-red-600 text-white"
               >
-                {activeNes?.paused ? 'Resume' : 'Pause'}
+                Game
               </button>
               <button
                 type="button"
-                data-nes-action="reset"
-                class="flex-1 h-8 rounded-md text-xs font-bold border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-white"
+                data-nes-tab="controls"
+                aria-pressed="false"
+                class="h-7 text-xs font-bold bg-neutral-900 text-neutral-300"
               >
-                Reset ROM
+                Controls &amp; Keys
               </button>
             </div>
 
-            <p data-nes-gamepad-status class="text-[11px] text-neutral-400 leading-snug">
-              Keys: Arrows/WASD · Z=B · X=A · Enter=Start · Shift=Select
-            </p>
+            <div data-nes-tab-panel="game" class="flex flex-col gap-2.5">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-bold uppercase tracking-wider text-neutral-400">Display</span>
+                <div class="inline-flex rounded-md border border-neutral-700 overflow-hidden">
+                  {(['auto', 'fit', 'zoom'] as const).map((mode) => (
+                    <button
+                      type="button"
+                      data-nes-mode={mode}
+                      aria-pressed={activeNes?.displayMode === mode ? 'true' : 'false'}
+                      class={`h-7 px-2.5 text-xs font-semibold capitalize ${
+                        activeNes?.displayMode === mode
+                          ? 'bg-red-600 text-white'
+                          : 'bg-neutral-900 text-neutral-300'
+                      }`}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-bold uppercase tracking-wider text-neutral-400">Stream FPS</span>
+                <div class="inline-flex rounded-md border border-neutral-700 overflow-hidden">
+                  {([60, 30] as const).map((fps) => (
+                    <button
+                      type="button"
+                      data-nes-fps={fps}
+                      aria-pressed={activeNes?.fpsMode === fps ? 'true' : 'false'}
+                      class={`h-7 px-2.5 font-mono text-xs font-semibold ${
+                        activeNes?.fpsMode === fps
+                          ? 'bg-red-600 text-white'
+                          : 'bg-neutral-900 text-neutral-300'
+                      }`}
+                    >
+                      {fps}fps
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-nes-action="toggle-pause"
+                  class="flex-1 h-8 rounded-md text-xs font-bold border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-white"
+                >
+                  {activeNes?.paused ? 'Resume' : 'Pause'}
+                </button>
+                <button
+                  type="button"
+                  data-nes-action="reset"
+                  class="flex-1 h-8 rounded-md text-xs font-bold border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-white"
+                >
+                  Reset ROM
+                </button>
+              </div>
+
+              <p data-nes-gamepad-status class="text-[11px] text-neutral-400 leading-snug">
+                Keyboard · Touch · Gamepad
+              </p>
+            </div>
+
+            <div data-nes-tab-panel="controls" hidden class="flex flex-col gap-2.5">
+              <div class="flex flex-col gap-1.5 border-b border-neutral-700/80 pb-2">
+                <span class="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                  Touch Options (Saved Per Game)
+                </span>
+                <label class="flex items-center justify-between gap-2 text-xs cursor-pointer py-0.5">
+                  <span class="flex flex-col">
+                    <span class="font-semibold text-neutral-100">B + A Thumb Bridge</span>
+                    <span class="text-[10px] text-neutral-400">Roll thumb across B/A seam to press both</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    data-nes-pref-ab-bridge
+                    class="h-4 w-4 accent-red-600 shrink-0"
+                  />
+                </label>
+                <label class="flex items-center justify-between gap-2 text-xs cursor-pointer py-0.5">
+                  <span class="flex flex-col">
+                    <span data-nes-hold-b-label class="font-semibold text-neutral-100">Hold B Lock</span>
+                    <span class="text-[10px] text-neutral-400">Auto-hold B; tap B to fire or release</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    data-nes-pref-hold-b
+                    class="h-4 w-4 accent-red-600 shrink-0"
+                  />
+                </label>
+              </div>
+
+              <div class="flex flex-col gap-1">
+                <div class="flex items-center justify-between">
+                  <span class="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                    Keyboard Bindings
+                  </span>
+                  <button
+                    type="button"
+                    data-nes-reset-controls
+                    class="text-[11px] font-semibold text-red-400 hover:text-red-300"
+                  >
+                    Reset Defaults
+                  </button>
+                </div>
+                <div class="grid grid-cols-1 gap-1" data-nes-keybind-list>
+                  {(['UP', 'DOWN', 'LEFT', 'RIGHT', 'B', 'A', 'SELECT', 'START'] as const).map((btnName) => (
+                    <div class="flex items-center justify-between gap-2 text-xs py-0.5">
+                      <span class="truncate text-neutral-200">
+                        <strong class="font-mono text-[11px] text-neutral-400 mr-1.5">{btnName}</strong>
+                        <span data-nes-btn-action={btnName} class="text-[11px] text-neutral-300" />
+                      </span>
+                      <button
+                        type="button"
+                        data-nes-rebind-btn={btnName}
+                        class="h-6 min-w-[74px] px-2 rounded border border-neutral-600 bg-neutral-900 hover:bg-neutral-800 font-mono text-[11px] text-neutral-100 shrink-0"
+                      >
+                        —
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 

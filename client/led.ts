@@ -25,7 +25,11 @@ const NES_BIT_DOWN = 1 << 5;
 const NES_BIT_LEFT = 1 << 6;
 const NES_BIT_RIGHT = 1 << 7;
 
-const NES_BTN_TO_BIT: Readonly<Record<string, number>> = {
+type NesBtnName = 'UP' | 'DOWN' | 'LEFT' | 'RIGHT' | 'B' | 'A' | 'SELECT' | 'START';
+
+const NES_BTN_ORDER: readonly NesBtnName[] = ['UP', 'DOWN', 'LEFT', 'RIGHT', 'B', 'A', 'SELECT', 'START'];
+
+const NES_BTN_TO_BIT: Readonly<Record<NesBtnName, number>> = {
   A: NES_BIT_A,
   B: NES_BIT_B,
   SELECT: NES_BIT_SELECT,
@@ -36,25 +40,114 @@ const NES_BTN_TO_BIT: Readonly<Record<string, number>> = {
   RIGHT: NES_BIT_RIGHT,
 };
 
-const KEY_CODE_TO_NES_BIT: Readonly<Record<string, number>> = {
-  ArrowUp: NES_BIT_UP,
-  KeyW: NES_BIT_UP,
-  ArrowDown: NES_BIT_DOWN,
-  KeyS: NES_BIT_DOWN,
-  ArrowLeft: NES_BIT_LEFT,
-  KeyA: NES_BIT_LEFT,
-  ArrowRight: NES_BIT_RIGHT,
-  KeyD: NES_BIT_RIGHT,
-  KeyZ: NES_BIT_B,
-  KeyK: NES_BIT_B,
-  KeyX: NES_BIT_A,
-  KeyJ: NES_BIT_A,
-  Space: NES_BIT_A,
-  Enter: NES_BIT_START,
-  ShiftLeft: NES_BIT_SELECT,
-  ShiftRight: NES_BIT_SELECT,
-  Backspace: NES_BIT_SELECT,
+const DEFAULT_NES_KEY_CODES: Readonly<Record<NesBtnName, readonly string[]>> = {
+  UP: ['ArrowUp', 'KeyW'],
+  DOWN: ['ArrowDown', 'KeyS'],
+  LEFT: ['ArrowLeft', 'KeyA'],
+  RIGHT: ['ArrowRight', 'KeyD'],
+  B: ['KeyZ', 'KeyK'],
+  A: ['KeyX', 'KeyJ', 'Space'],
+  SELECT: ['ShiftLeft', 'ShiftRight', 'Backspace'],
+  START: ['Enter'],
 };
+
+const NES_CONTROLS_STORAGE_PREFIX = 'nr-nes-controls:';
+
+interface NesControllerHints {
+  buttonLabels?: Partial<Record<NesBtnName, string>>;
+  defaultAbBridge?: boolean;
+  holdBLabel?: string;
+}
+
+interface NesGameControlPrefs {
+  abBridge?: boolean;
+  holdB?: boolean;
+  keys?: Partial<Record<NesBtnName, string>>;
+}
+
+function formatKeyCodeLabel(code: string): string {
+  if (code === 'ArrowUp') return '↑';
+  if (code === 'ArrowDown') return '↓';
+  if (code === 'ArrowLeft') return '←';
+  if (code === 'ArrowRight') return '→';
+  if (code === 'Space') return 'Space';
+  if (code === 'Enter') return 'Enter';
+  if (code === 'ShiftLeft') return 'L-Shift';
+  if (code === 'ShiftRight') return 'R-Shift';
+  if (code === 'Backspace') return 'Bksp';
+  if (code.startsWith('Key') && code.length === 4) return code.slice(3);
+  if (code.startsWith('Digit') && code.length === 6) return code.slice(5);
+  return code;
+}
+
+function readNesControlPrefs(programId: string): NesGameControlPrefs {
+  if (!programId) return {};
+  try {
+    const raw = localStorage.getItem(`${NES_CONTROLS_STORAGE_PREFIX}${programId}`);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Partial<NesGameControlPrefs>;
+    const out: NesGameControlPrefs = {};
+    if (typeof parsed.abBridge === 'boolean') out.abBridge = parsed.abBridge;
+    if (typeof parsed.holdB === 'boolean') out.holdB = parsed.holdB;
+    if (parsed.keys && typeof parsed.keys === 'object') {
+      const cleanKeys: Partial<Record<NesBtnName, string>> = {};
+      for (const btn of NES_BTN_ORDER) {
+        const val = parsed.keys[btn];
+        if (typeof val === 'string' && val.length > 0 && val.length <= 32) {
+          cleanKeys[btn] = val;
+        }
+      }
+      if (Object.keys(cleanKeys).length > 0) out.keys = cleanKeys;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeNesControlPrefs(programId: string, prefs: NesGameControlPrefs): void {
+  if (!programId) return;
+  try {
+    localStorage.setItem(`${NES_CONTROLS_STORAGE_PREFIX}${programId}`, JSON.stringify(prefs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearNesControlPrefs(programId: string): void {
+  if (!programId) return;
+  try {
+    localStorage.removeItem(`${NES_CONTROLS_STORAGE_PREFIX}${programId}`);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function buildKeyCodeToBitMap(customKeys: Partial<Record<NesBtnName, string>> | undefined): Map<string, number> {
+  const map = new Map<string, number>();
+  const claimedCodes = new Set<string>();
+  if (customKeys) {
+    for (const btn of NES_BTN_ORDER) {
+      const code = customKeys[btn];
+      if (code) claimedCodes.add(code);
+    }
+  }
+  for (const btn of NES_BTN_ORDER) {
+    if (customKeys?.[btn]) continue;
+    for (const code of DEFAULT_NES_KEY_CODES[btn]) {
+      if (!claimedCodes.has(code)) {
+        map.set(code, NES_BTN_TO_BIT[btn]);
+      }
+    }
+  }
+  if (customKeys) {
+    for (const btn of NES_BTN_ORDER) {
+      const code = customKeys[btn];
+      if (code) map.set(code, NES_BTN_TO_BIT[btn]);
+    }
+  }
+  return map;
+}
 
 interface StoredSync {
   lat: number;
@@ -67,6 +160,7 @@ interface NesRuntimeStatus {
   programId: string;
   name: string;
   profileId: string | null;
+  controllerHints?: NesControllerHints | null;
   displayMode: 'auto' | 'fit' | 'zoom';
   fpsMode: 60 | 30;
   paused: boolean;
@@ -231,9 +325,18 @@ export function syncLedPage(): void {
   const nesReopenBar = root.querySelector<HTMLElement>('[data-nes-reopen-bar]');
   const nesReopenNameEl = root.querySelector<HTMLElement>('[data-nes-reopen-name]');
   const nesOpenBtn = root.querySelector<HTMLButtonElement>('[data-nes-open]');
+  const nesOpenControlsBtn = root.querySelector<HTMLButtonElement>('[data-nes-open-controls]');
   const nesCloseBtn = root.querySelector<HTMLButtonElement>('[data-nes-close]');
   const nesSettingsToggle = root.querySelector<HTMLButtonElement>('[data-nes-settings-toggle]');
   const nesSettingsDrawer = root.querySelector<HTMLElement>('[data-nes-settings-drawer]');
+  const nesTabButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-nes-tab]'));
+  const nesTabPanels = Array.from(root.querySelectorAll<HTMLElement>('[data-nes-tab-panel]'));
+  const nesPrefAbBridgeInput = root.querySelector<HTMLInputElement>('[data-nes-pref-ab-bridge]');
+  const nesPrefHoldBInput = root.querySelector<HTMLInputElement>('[data-nes-pref-hold-b]');
+  const nesHoldBLabelEl = root.querySelector<HTMLElement>('[data-nes-hold-b-label]');
+  const nesResetControlsBtn = root.querySelector<HTMLButtonElement>('[data-nes-reset-controls]');
+  const nesRebindButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-nes-rebind-btn]'));
+  const nesBtnActionEls = Array.from(root.querySelectorAll<HTMLElement>('[data-nes-btn-action]'));
   const nesActiveNameEl = root.querySelector<HTMLElement>('[data-nes-active-name]');
   const nesGamepadStatusEl = root.querySelector<HTMLElement>('[data-nes-gamepad-status]');
   const nesSoundBtn = root.querySelector<HTMLButtonElement>('[data-nes-sound-toggle]');
@@ -326,6 +429,12 @@ export function syncLedPage(): void {
   const origViewportContent = viewportMeta?.getAttribute('content') ?? 'width=device-width, initial-scale=1, viewport-fit=cover';
   const LOCKED_VIEWPORT_CONTENT = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
   let viewportLocked = false;
+  let loadedPrefsProgramId = '';
+  let gameControlPrefs: NesGameControlPrefs = {};
+  let effectiveAbBridge = false;
+  let effectiveHoldB = false;
+  let activeKeyCodeToBit: Map<string, number> = buildKeyCodeToBitMap(undefined);
+  let listeningRebindBtn: NesBtnName | null = null;
   let keyMask = 0;
   let touchMask = 0;
   let dpadMask = 0;
@@ -382,8 +491,23 @@ export function syncLedPage(): void {
     }
   }
 
+  function computeEffectiveMask(): number {
+    if (!isNesActive()) return 0;
+    let combined = (keyMask | touchMask | dpadMask | gamepadMask) & 0xff;
+    if (effectiveHoldB) {
+      // Auto-hold B; tapping physical B alone (without A) momentarily drops B so Fire Mario can throw fireballs on release.
+      const tappingBAlone = ((touchMask & NES_BIT_B) !== 0 && (touchMask & NES_BIT_A) === 0) || (keyMask & NES_BIT_B) !== 0;
+      if (tappingBAlone) {
+        combined &= ~NES_BIT_B;
+      } else {
+        combined |= NES_BIT_B;
+      }
+    }
+    return combined;
+  }
+
   function flushControllerMask(force = false) {
-    const combined = isNesActive() ? (keyMask | touchMask | dpadMask | gamepadMask) & 0xff : 0;
+    const combined = computeEffectiveMask();
     if (!force && combined === lastSentMask) return;
     lastSentMask = combined;
     syncPressedVisuals(combined);
@@ -394,13 +518,78 @@ export function syncLedPage(): void {
 
   function syncPressedVisuals(mask: number) {
     for (const arm of nesDpadArms) {
-      const bit = NES_BTN_TO_BIT[arm.dataset.nesDpadArm ?? ''] ?? 0;
+      const bit = NES_BTN_TO_BIT[(arm.dataset.nesDpadArm ?? '') as NesBtnName] ?? 0;
       arm.classList.toggle('pressed', (mask & bit) !== 0);
     }
     for (const btn of nesTouchButtons) {
-      const bit = NES_BTN_TO_BIT[btn.dataset.nesBtn ?? ''] ?? 0;
+      const name = (btn.dataset.nesBtn ?? '') as NesBtnName;
+      const bit = NES_BTN_TO_BIT[name] ?? 0;
       btn.classList.toggle('pressed', (mask & bit) !== 0);
+      if (name === 'B') {
+        btn.classList.toggle('locked', isNesActive() && effectiveHoldB);
+      }
     }
+  }
+
+  function refreshPerGameControlsUI() {
+    const hints = activeNesState?.controllerHints ?? null;
+    effectiveAbBridge = gameControlPrefs.abBridge ?? Boolean(hints?.defaultAbBridge);
+    effectiveHoldB = gameControlPrefs.holdB ?? false;
+    activeKeyCodeToBit = buildKeyCodeToBitMap(gameControlPrefs.keys);
+
+    if (nesPrefAbBridgeInput) nesPrefAbBridgeInput.checked = effectiveAbBridge;
+    if (nesPrefHoldBInput) nesPrefHoldBInput.checked = effectiveHoldB;
+    if (nesHoldBLabelEl) nesHoldBLabelEl.textContent = hints?.holdBLabel ?? 'Hold B Lock';
+
+    for (const el of nesBtnActionEls) {
+      const btnName = el.dataset.nesBtnAction as NesBtnName | undefined;
+      if (!btnName) continue;
+      const label = hints?.buttonLabels?.[btnName] ?? '';
+      el.textContent = label;
+    }
+
+    for (const btn of nesRebindButtons) {
+      const btnName = btn.dataset.nesRebindBtn as NesBtnName | undefined;
+      if (!btnName) continue;
+      const isListening = listeningRebindBtn === btnName;
+      const customCode = gameControlPrefs.keys?.[btnName];
+      const primaryCode = customCode ?? DEFAULT_NES_KEY_CODES[btnName][0];
+      btn.textContent = isListening ? 'Press key…' : formatKeyCodeLabel(primaryCode);
+      btn.classList.toggle('border-red-500', isListening);
+      btn.classList.toggle('bg-red-600/20', isListening);
+      btn.classList.toggle('text-red-300', isListening);
+      btn.classList.toggle('border-neutral-600', !isListening);
+      btn.classList.toggle('bg-neutral-900', !isListening);
+      btn.classList.toggle('text-neutral-100', !isListening);
+    }
+    flushControllerMask();
+  }
+
+  function loadPerGameControlsFor(programId: string) {
+    if (loadedPrefsProgramId === programId) {
+      refreshPerGameControlsUI();
+      return;
+    }
+    loadedPrefsProgramId = programId;
+    listeningRebindBtn = null;
+    gameControlPrefs = readNesControlPrefs(programId);
+    refreshPerGameControlsUI();
+  }
+
+  function setSettingsTab(tab: 'game' | 'controls') {
+    if (tab !== 'controls') listeningRebindBtn = null;
+    for (const btn of nesTabButtons) {
+      const active = btn.dataset.nesTab === tab;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.classList.toggle('bg-red-600', active);
+      btn.classList.toggle('text-white', active);
+      btn.classList.toggle('bg-neutral-900', !active);
+      btn.classList.toggle('text-neutral-300', !active);
+    }
+    for (const panel of nesTabPanels) {
+      panel.hidden = panel.dataset.nesTabPanel !== tab;
+    }
+    refreshPerGameControlsUI();
   }
 
   function releaseAllInputs() {
@@ -415,8 +604,10 @@ export function syncLedPage(): void {
   }
 
   function setSettingsOpen(open: boolean) {
+    if (!open) listeningRebindBtn = null;
     if (nesSettingsDrawer) nesSettingsDrawer.hidden = !open;
     if (nesSettingsToggle) nesSettingsToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) refreshPerGameControlsUI();
   }
 
   function updateSoundButtonUI() {
@@ -601,6 +792,7 @@ export function syncLedPage(): void {
     if (nesPauseBtn) {
       nesPauseBtn.textContent = nes.paused ? 'Resume' : 'Pause';
     }
+    loadPerGameControlsFor(nes.programId);
     updateSoundButtonUI();
     syncGamepadLoop();
   }
@@ -925,9 +1117,65 @@ export function syncLedPage(): void {
 
   const onOpenOverlayClick = () => {
     nesOverlayDismissed = false;
+    setSettingsOpen(false);
     syncNesControlsUI(activeNesState);
   };
   nesOpenBtn?.addEventListener('click', onOpenOverlayClick);
+
+  const onOpenControlsClick = () => {
+    nesOverlayDismissed = false;
+    syncNesControlsUI(activeNesState);
+    setSettingsTab('controls');
+    setSettingsOpen(true);
+  };
+  nesOpenControlsBtn?.addEventListener('click', onOpenControlsClick);
+
+  const tabListeners: Array<[HTMLButtonElement, () => void]> = [];
+  for (const btn of nesTabButtons) {
+    const handler = () => {
+      const tab = btn.dataset.nesTab === 'controls' ? 'controls' : 'game';
+      setSettingsTab(tab);
+    };
+    btn.addEventListener('click', handler);
+    tabListeners.push([btn, handler]);
+  }
+
+  const onPrefAbBridgeChange = () => {
+    if (!activeNesState || !nesPrefAbBridgeInput) return;
+    gameControlPrefs = { ...gameControlPrefs, abBridge: nesPrefAbBridgeInput.checked };
+    writeNesControlPrefs(activeNesState.programId, gameControlPrefs);
+    refreshPerGameControlsUI();
+  };
+  nesPrefAbBridgeInput?.addEventListener('change', onPrefAbBridgeChange);
+
+  const onPrefHoldBChange = () => {
+    if (!activeNesState || !nesPrefHoldBInput) return;
+    gameControlPrefs = { ...gameControlPrefs, holdB: nesPrefHoldBInput.checked };
+    writeNesControlPrefs(activeNesState.programId, gameControlPrefs);
+    refreshPerGameControlsUI();
+  };
+  nesPrefHoldBInput?.addEventListener('change', onPrefHoldBChange);
+
+  const onResetControlsClick = () => {
+    if (!activeNesState) return;
+    listeningRebindBtn = null;
+    gameControlPrefs = {};
+    clearNesControlPrefs(activeNesState.programId);
+    refreshPerGameControlsUI();
+  };
+  nesResetControlsBtn?.addEventListener('click', onResetControlsClick);
+
+  const rebindListeners: Array<[HTMLButtonElement, () => void]> = [];
+  for (const btn of nesRebindButtons) {
+    const btnName = btn.dataset.nesRebindBtn as NesBtnName | undefined;
+    if (!btnName) continue;
+    const handler = () => {
+      listeningRebindBtn = listeningRebindBtn === btnName ? null : btnName;
+      refreshPerGameControlsUI();
+    };
+    btn.addEventListener('click', handler);
+    rebindListeners.push([btn, handler]);
+  }
 
   const onCloseOverlayClick = () => {
     nesOverlayDismissed = true;
@@ -991,13 +1239,27 @@ export function syncLedPage(): void {
   }
 
   // Zero-dead-zone B/A touch resolver: picks whichever button center (B or A) is closest to the pointer,
-  // automatically matching both portrait-rotated and landscape layouts + diagonal thumb-arc stagger.
+  // or emits B | A inside the center ~22% seam bridge when the active game enables B+A Thumb Bridge.
   function abBitFromPoint(clientX: number, clientY: number): number {
     if (!nesBtnB || !nesBtnA) return 0;
     const rb = nesBtnB.getBoundingClientRect();
     const ra = nesBtnA.getBoundingClientRect();
-    const db = Math.hypot(clientX - (rb.left + rb.width / 2), clientY - (rb.top + rb.height / 2));
-    const da = Math.hypot(clientX - (ra.left + ra.width / 2), clientY - (ra.top + ra.height / 2));
+    const bx = rb.left + rb.width / 2;
+    const by = rb.top + rb.height / 2;
+    const ax = ra.left + ra.width / 2;
+    const ay = ra.top + ra.height / 2;
+    if (effectiveAbBridge) {
+      const vx = ax - bx;
+      const vy = ay - by;
+      const lenSq = vx * vx + vy * vy;
+      if (lenSq > 1) {
+        const t = ((clientX - bx) * vx + (clientY - by) * vy) / lenSq;
+        if (t >= 0.39 && t <= 0.61) return NES_BIT_B | NES_BIT_A;
+        return t < 0.39 ? NES_BIT_B : NES_BIT_A;
+      }
+    }
+    const db = Math.hypot(clientX - bx, clientY - by);
+    const da = Math.hypot(clientX - ax, clientY - ay);
     return db <= da ? NES_BIT_B : NES_BIT_A;
   }
 
@@ -1032,7 +1294,7 @@ export function syncLedPage(): void {
       // ignore
     }
     const armEl = (pe.target instanceof HTMLElement ? pe.target.closest<HTMLElement>('[data-nes-dpad-arm]') : null);
-    const directBit = armEl ? (NES_BTN_TO_BIT[armEl.dataset.nesDpadArm ?? ''] ?? 0) : 0;
+    const directBit = armEl ? (NES_BTN_TO_BIT[(armEl.dataset.nesDpadArm ?? '') as NesBtnName] ?? 0) : 0;
     const bit = directBit || dpadBitFromPoint(pe.clientX, pe.clientY);
     activeDpadPointers.set(pe.pointerId, bit);
     recomputeDpadMask();
@@ -1076,8 +1338,9 @@ export function syncLedPage(): void {
       // ignore
     }
     const directBtn = pe.target instanceof HTMLElement ? pe.target.closest<HTMLButtonElement>('[data-nes-btn]') : null;
-    const directBit = directBtn ? (NES_BTN_TO_BIT[directBtn.dataset.nesBtn ?? ''] ?? 0) : 0;
-    const bit = directBit || abBitFromPoint(pe.clientX, pe.clientY);
+    const directBit = directBtn ? (NES_BTN_TO_BIT[(directBtn.dataset.nesBtn ?? '') as NesBtnName] ?? 0) : 0;
+    // When B+A Thumb Bridge is enabled, resolve via geometry first so tapping near the B/A seam activates B | A.
+    const bit = effectiveAbBridge ? (abBitFromPoint(pe.clientX, pe.clientY) || directBit) : (directBit || abBitFromPoint(pe.clientX, pe.clientY));
     if (bit) {
       activeAbPointers.set(pe.pointerId, bit);
       recomputeTouchMask();
@@ -1107,7 +1370,7 @@ export function syncLedPage(): void {
 
   const touchListeners: Array<[HTMLButtonElement, string, EventListener]> = [];
   for (const btn of nesTouchButtons) {
-    const name = btn.dataset.nesBtn ?? '';
+    const name = (btn.dataset.nesBtn ?? '') as NesBtnName;
     if (nesAbZoneEl && (name === 'B' || name === 'A')) continue;
     const bit = NES_BTN_TO_BIT[name] ?? 0;
     if (!bit) continue;
@@ -1140,10 +1403,31 @@ export function syncLedPage(): void {
     );
   }
 
-  // Desktop keyboard handler for NES play
+  // Desktop keyboard handler for NES play + interactive per-game key rebinding
   const onKeyDown = (e: KeyboardEvent) => {
+    if (listeningRebindBtn && activeNesState) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        listeningRebindBtn = null;
+        refreshPerGameControlsUI();
+        return;
+      }
+      if (e.code === 'MetaLeft' || e.code === 'MetaRight') return;
+      const nextKeys: Partial<Record<NesBtnName, string>> = { ...(gameControlPrefs.keys ?? {}) };
+      for (const b of NES_BTN_ORDER) {
+        if (nextKeys[b] === e.code) delete nextKeys[b];
+      }
+      nextKeys[listeningRebindBtn] = e.code;
+      gameControlPrefs = { ...gameControlPrefs, keys: nextKeys };
+      writeNesControlPrefs(activeNesState.programId, gameControlPrefs);
+      listeningRebindBtn = null;
+      keyMask = 0;
+      refreshPerGameControlsUI();
+      return;
+    }
     if (!isNesActive() || isEditableTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
-    const bit = KEY_CODE_TO_NES_BIT[e.code];
+    const bit = activeKeyCodeToBit.get(e.code);
     if (!bit) return;
     e.preventDefault();
     if (e.repeat) return;
@@ -1151,7 +1435,7 @@ export function syncLedPage(): void {
     flushControllerMask();
   };
   const onKeyUp = (e: KeyboardEvent) => {
-    const bit = KEY_CODE_TO_NES_BIT[e.code];
+    const bit = activeKeyCodeToBit.get(e.code);
     if (!bit) return;
     if ((keyMask & bit) !== 0) {
       keyMask &= ~bit;
@@ -1545,7 +1829,13 @@ export function syncLedPage(): void {
     seamsCheckbox?.removeEventListener('change', onSeamsChange);
     root.removeEventListener('click', onRootClick);
     nesOpenBtn?.removeEventListener('click', onOpenOverlayClick);
+    nesOpenControlsBtn?.removeEventListener('click', onOpenControlsClick);
     nesCloseBtn?.removeEventListener('click', onCloseOverlayClick);
+    nesPrefAbBridgeInput?.removeEventListener('change', onPrefAbBridgeChange);
+    nesPrefHoldBInput?.removeEventListener('change', onPrefHoldBChange);
+    nesResetControlsBtn?.removeEventListener('click', onResetControlsClick);
+    for (const [btn, handler] of tabListeners) btn.removeEventListener('click', handler);
+    for (const [btn, handler] of rebindListeners) btn.removeEventListener('click', handler);
     nesSettingsToggle?.removeEventListener('click', onSettingsToggleClick);
     nesSoundBtn?.removeEventListener('click', onSoundClick);
     nesPauseBtn?.removeEventListener('click', onPauseClick);

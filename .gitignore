@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 *.tsbuildinfo
 .env*
@@ -11,6 +11,7 @@ dist/
 *.sqlite
 *.sqlite3
 !data/rym_data.db
+data/nes-roms/
 coverage/
 scripts/bench/results/*.tmp
 .DS_Store

@@ -18,6 +18,7 @@ import {
 
 export * from './display-layer';
 export * from './engine';
+export * from './hud-primitives';
 export * from './palette';
 export * from './profiles';
 export * from './roms';
@@ -138,9 +139,10 @@ export function createNesRomProgram(
 
       let displayMode: NesDisplayMode = 'auto';
       // Default to 30 FPS wire output (while stepping NES at authentic 60 Hz) so ESP32 TLS+Wi-Fi
-      // stays completely backlog-free; controller input changes bypass the 30 FPS skip immediately.
+      // stays completely backlog-free; controller input changes bypass the 30 FPS skip for 2 ticks
+      // (both the input-polling frame and the immediate physics-displacement frame).
       let fpsMode: NesFpsMode = 30;
-      let inputDirty = false;
+      let inputDirtyTicks = 0;
       let paused = false;
       let frameCount = 0;
       let disposed = false;
@@ -174,6 +176,7 @@ export function createNesRomProgram(
             programId: rom.programId,
             name: rom.name,
             profileId: profile?.id ?? null,
+            controllerHints: profile?.controllerHints ?? null,
             displayMode,
             fpsMode,
             paused,
@@ -200,7 +203,7 @@ export function createNesRomProgram(
           if (!romLoaded) return;
           if (core.getControllerMask(player) !== (mask & 0xff)) {
             core.setControllerMask(player, mask);
-            inputDirty = true;
+            inputDirtyTicks = 2;
           }
         },
         setAudioEnabled(enabled: boolean): void {
@@ -230,9 +233,9 @@ export function createNesRomProgram(
           }
 
           // In 30 FPS output mode, step NES at full 60 Hz and normally skip display broadcast on odd ticks,
-          // EXCEPT immediately after controller input changes so button presses appear on the very next tick!
-          const forceForInput = inputDirty;
-          inputDirty = false;
+          // EXCEPT for 2 ticks after controller input changes so both the poll frame and physics move push immediately!
+          const forceForInput = inputDirtyTicks > 0;
+          if (inputDirtyTicks > 0) inputDirtyTicks--;
           if (!forceForInput && fpsMode === 30 && tick > 0 && (tick & 1) === 1) {
             return { palette: lastFrame.palette, pixels: lastFrame.pixels, skipBroadcast: true };
           }
@@ -257,7 +260,7 @@ export function createNesRomProgram(
             if (parsedMask) {
               if (core.getControllerMask(parsedMask.player) !== parsedMask.mask) {
                 core.setControllerMask(parsedMask.player, parsedMask.mask);
-                inputDirty = true;
+                inputDirtyTicks = 2;
               }
               return;
             }
@@ -276,7 +279,7 @@ export function createNesRomProgram(
             const prevMask = core.getControllerMask(1);
             core.setButton(1, mapped, input.pressed);
             if (core.getControllerMask(1) !== prevMask) {
-              inputDirty = true;
+              inputDirtyTicks = 2;
             }
           }
         },

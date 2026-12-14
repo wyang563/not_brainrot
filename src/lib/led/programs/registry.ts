@@ -2,6 +2,7 @@ import type { LedProgramDefinition, LedProgramSummary } from '../program';
 import { getNesProgram, listNesPrograms } from '../nes';
 import { caltrainProgram } from './caltrain';
 import { clockProgram } from './clock';
+import { findSmbRomEntry, nesSmbProgram } from './nes-smb';
 import { findTetrisRomEntry, nesTetrisProgram } from './nes-tetris';
 import { nyanCatProgram } from './nyan-cat';
 import { spotifyProgram } from './spotify';
@@ -20,6 +21,7 @@ const BUILTIN_PROGRAMS: readonly LedProgramDefinition[] = [
   caltrainProgram,
   spotifyProgram,
   nesTetrisProgram,
+  nesSmbProgram,
 ];
 
 const BUILTIN_BY_ID = new Map<string, LedProgramDefinition>(BUILTIN_PROGRAMS.map((p) => [p.id, p]));
@@ -27,8 +29,12 @@ const BUILTIN_BY_ID = new Map<string, LedProgramDefinition>(BUILTIN_PROGRAMS.map
 export const DEFAULT_PROGRAM_ID = BUILTIN_PROGRAMS[0].id;
 
 export function listLedPrograms(): LedProgramSummary[] {
-  const claimedTetrisProgramId = findTetrisRomEntry()?.programId ?? null;
-  const extraNesPrograms = listNesPrograms().filter((p) => p.id !== claimedTetrisProgramId);
+  const claimedIds = new Set<string>();
+  const claimedTetris = findTetrisRomEntry()?.programId;
+  if (claimedTetris) claimedIds.add(claimedTetris);
+  const claimedSmb = findSmbRomEntry()?.programId;
+  if (claimedSmb) claimedIds.add(claimedSmb);
+  const extraNesPrograms = listNesPrograms().filter((p) => !claimedIds.has(p.id));
   const all: LedProgramDefinition[] = [...BUILTIN_PROGRAMS, ...extraNesPrograms];
   return all.map(({ id, name, kind, description }) => ({ id, name, kind, description }));
 }

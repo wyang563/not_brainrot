@@ -90,11 +90,23 @@ export interface NesDisplayRenderContext {
   forceZoom: boolean;
 }
 
+export interface NesControllerHints {
+  /** Friendly per-game action labels shown in the per-game keybindings UI (e.g. A: 'Jump', B: 'Run / Fire'). */
+  buttonLabels?: Partial<Record<NesButtonName, string>>;
+  /** Default for the B+A touch thumb-bridge (true for platformers like SMB1, false for Tetris). */
+  defaultAbBridge?: boolean;
+  /** Optional custom label for the per-game Hold-B lock toggle (e.g. 'Run Lock (Hold B)'). */
+  holdBLabel?: string;
+}
+
 export interface NesDisplayProfile {
   readonly id: string;
   readonly name: string;
+  readonly controllerHints?: NesControllerHints;
   matches(rom: Pick<NesRomEntry, 'sha256' | 'name' | 'fileName'>): boolean;
   render(ctx: NesDisplayRenderContext): void;
+  /** Optional lifecycle hook invoked when the emulator resets or switches ROMs. */
+  reset?(): void;
 }
 
 export interface NesRuntimeState {
@@ -102,6 +114,7 @@ export interface NesRuntimeState {
   programId: string;
   name: string;
   profileId: string | null;
+  controllerHints: NesControllerHints | null;
   displayMode: NesDisplayMode;
   fpsMode: NesFpsMode;
   paused: boolean;
