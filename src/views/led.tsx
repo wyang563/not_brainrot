@@ -4,6 +4,40 @@ import {
   formatDetailedLocation,
   type LedLocation,
 } from '../lib/led/location';
+import type {
+  SpotifyColorTheme,
+  SpotifyLayout,
+  SpotifyRuntimeStatus,
+} from '../lib/led/programs/spotify';
+
+const DEFAULT_SPOTIFY_STATUS: SpotifyRuntimeStatus = {
+  configured: false,
+  connected: false,
+  layout: 'album-bars',
+  theme: 'album',
+  track: null,
+  error: null,
+};
+
+const SPOTIFY_LAYOUT_OPTIONS: readonly { id: SpotifyLayout; label: string }[] = [
+  { id: 'album-bars', label: 'Album + Bars' },
+  { id: 'full-bars', label: 'Full Bars' },
+  { id: 'wave', label: 'Mirrored Wave' },
+  { id: 'ring', label: 'Bass Ring' },
+];
+
+const SPOTIFY_THEME_OPTIONS: readonly { id: SpotifyColorTheme; label: string }[] = [
+  { id: 'album', label: 'Album Auto' },
+  { id: 'neon', label: 'Cyber Neon' },
+  { id: 'fire', label: 'Heat / Fire' },
+];
+
+function formatTrackTime(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
 
 function sourceLabel(source: LedLocation['source'], autoLocation: boolean): string {
   if (source === 'shortcut') return 'Shortcut';
@@ -15,12 +49,21 @@ export function LedPage({
   status,
   location = DEFAULT_LED_LOCATION,
   autoLocation = true,
+  spotify = status.spotify ?? DEFAULT_SPOTIFY_STATUS,
+  spotifyNotice = null,
 }: {
   status: LedStatus;
   location?: LedLocation;
   autoLocation?: boolean;
+  spotify?: SpotifyRuntimeStatus;
+  spotifyNotice?: { kind: 'ok' | 'error'; text: string } | null;
 }) {
   const activeNes = status.power ? status.nes : null;
+  const spTrack = spotify.connected ? spotify.track : null;
+  const spProgressPct =
+    spTrack && spTrack.durationMs > 0
+      ? Math.max(0, Math.min(100, (spTrack.progressMs / spTrack.durationMs) * 100))
+      : 0;
 
   return (
     <div
@@ -156,6 +199,15 @@ export function LedPage({
           {status.programs.map((prog) => {
             const active = status.power && prog.id === status.programId;
             const isNes = prog.kind === 'nes';
+            const isMusic = prog.kind === 'music';
+            const musicBadge =
+              isMusic && spotify.connected && spTrack?.isPlaying
+                ? 'LIVE'
+                : isMusic
+                  ? 'MUSIC'
+                  : isNes
+                    ? 'NES'
+                    : prog.kind;
             return (
               <button
                 type="button"
@@ -173,19 +225,219 @@ export function LedPage({
                 <div class="flex items-center justify-between gap-2">
                   <span class="font-bold text-sm">{prog.name}</span>
                   <span
+                    data-led-program-badge={prog.id}
                     class={`text-[11px] uppercase tracking-wider px-2 py-0.5 rounded border ${
                       isNes
                         ? 'border-red-500/40 bg-red-500/15 text-red-400 font-bold'
-                        : 'bg-background border-border text-muted-foreground'
+                        : isMusic
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400 font-bold'
+                          : 'bg-background border-border text-muted-foreground'
                     }`}
                   >
-                    {isNes ? 'NES' : prog.kind}
+                    {musicBadge}
                   </span>
                 </div>
-                <span class="text-xs text-muted-foreground">{prog.description}</span>
+                <span data-led-program-desc={prog.id} class="text-xs text-muted-foreground truncate">
+                  {isMusic && spTrack ? `${spTrack.title} · ${spTrack.bpm} BPM` : prog.description}
+                </span>
               </button>
             );
           })}
+        </div>
+      </section>
+
+      <section
+        data-led-spotify-panel
+        data-testid="led-spotify-panel"
+        class="rounded-lg border border-border bg-card p-4 flex flex-col gap-3.5"
+      >
+        {spotifyNotice && (
+          <p
+            data-spotify-notice
+            class={`text-xs rounded-md px-3 py-2 border ${
+              spotifyNotice.kind === 'ok'
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                : 'border-red-500/40 bg-red-500/10 text-red-300'
+            }`}
+          >
+            {spotifyNotice.text}
+          </p>
+        )}
+
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-bold">Spotify</h2>
+            <span
+              data-spotify-status-badge
+              class={`text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border font-semibold ${
+                !spotify.connected
+                  ? 'border-border bg-background text-muted-foreground'
+                  : spTrack?.isPlaying
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                    : spTrack
+                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                      : 'border-border bg-background text-muted-foreground'
+              }`}
+            >
+              {!spotify.connected
+                ? 'Not Linked'
+                : spTrack?.isPlaying
+                  ? '● Playing'
+                  : spTrack
+                    ? '⏸ Paused'
+                    : '○ Idle'}
+            </span>
+          </div>
+          <button
+            type="button"
+            data-spotify-disconnect
+            data-testid="spotify-disconnect"
+            hidden={!spotify.connected}
+            class="h-7 px-2.5 rounded-md text-xs font-medium border border-border bg-background text-muted-foreground hover:text-foreground transition-colors"
+          >
+            Disconnect
+          </button>
+        </div>
+
+        {/* Unlinked onboarding view */}
+        <div data-spotify-unlinked hidden={spotify.connected} class="flex flex-col gap-3">
+          <p class="text-xs text-muted-foreground leading-relaxed">
+            Connect once to automatically sync whatever you play on Spotify from your phone to the LED board.
+          </p>
+          {spotify.configured ? (
+            <a
+              href="/api/led/spotify/login"
+              data-spotify-connect
+              data-testid="spotify-connect"
+              class="h-10 w-full rounded-lg text-sm font-bold bg-[#1db954] hover:bg-[#22c55e] text-[#05200e] transition-colors inline-flex items-center justify-center"
+            >
+              Connect Spotify
+            </a>
+          ) : (
+            <p class="text-xs rounded-md border border-border bg-background px-3 py-2 text-muted-foreground">
+              Set <code class="font-mono text-foreground">SPOTIFY_CLIENT_ID</code> and{' '}
+              <code class="font-mono text-foreground">SPOTIFY_CLIENT_SECRET</code> env vars to enable Spotify sync.
+            </p>
+          )}
+          <p class="text-[11px] font-mono text-muted-foreground">
+            Scope: user-read-currently-playing (read-only)
+          </p>
+        </div>
+
+        {/* Connected Now Playing + Controls view */}
+        <div data-spotify-linked hidden={!spotify.connected} class="flex flex-col gap-3.5">
+          <div data-spotify-now-playing hidden={!spTrack} class="flex items-center gap-3">
+            <img
+              data-spotify-art
+              src={spTrack?.albumArtUrl ?? ''}
+              alt=""
+              width="56"
+              height="56"
+              hidden={!spTrack?.albumArtUrl}
+              class="w-14 h-14 rounded-md border border-border object-cover shrink-0 bg-background"
+            />
+            <div class="flex flex-col gap-1 min-w-0 flex-1">
+              <strong data-spotify-title class="text-sm font-bold truncate">
+                {spTrack?.title ?? ''}
+              </strong>
+              <span data-spotify-artist class="text-xs text-muted-foreground truncate">
+                {spTrack?.artist ?? ''}
+              </span>
+              <div class="flex flex-wrap items-center gap-1.5 mt-0.5 font-mono text-[10px]">
+                <span data-spotify-bpm class="px-1.5 py-0.5 rounded bg-background border border-border text-cyan-400">
+                  {spTrack ? `${spTrack.bpm} BPM` : ''}
+                </span>
+                <span data-spotify-energy class="px-1.5 py-0.5 rounded bg-background border border-border text-pink-400">
+                  {spTrack ? `ENERGY ${spTrack.energy}%` : ''}
+                </span>
+                <span data-spotify-loudness class="px-1.5 py-0.5 rounded bg-background border border-border text-amber-400">
+                  {spTrack ? `${spTrack.loudness.toFixed(1)} dB` : ''}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div
+            data-spotify-idle
+            hidden={Boolean(spTrack)}
+            class="rounded-md border border-border bg-background/60 p-3 text-xs text-muted-foreground"
+          >
+            Nothing playing on Spotify right now. Start a song on your phone and select the Spotify mini-program to
+            sync.
+          </div>
+
+          <div data-spotify-progress-wrap hidden={!spTrack} class="flex flex-col gap-1">
+            <div class="w-full h-1.5 rounded-full bg-background overflow-hidden border border-border/50">
+              <div
+                data-spotify-progress-fill
+                class="h-full transition-[width] duration-300"
+                style={`width:${spProgressPct.toFixed(1)}%;background:linear-gradient(90deg,#1db954,#22d3ee)`}
+              />
+            </div>
+            <div class="flex items-center justify-between text-[11px] font-mono text-muted-foreground">
+              <span data-spotify-time-cur>{spTrack ? formatTrackTime(spTrack.progressMs) : '0:00'}</span>
+              <span data-spotify-time-tot>{spTrack ? formatTrackTime(spTrack.durationMs) : '0:00'}</span>
+            </div>
+          </div>
+
+          <hr class="border-border" />
+
+          <div class="flex flex-col gap-2">
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Board Layout
+            </span>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {SPOTIFY_LAYOUT_OPTIONS.map((opt) => {
+                const selected = spotify.layout === opt.id;
+                return (
+                  <button
+                    type="button"
+                    data-spotify-layout={opt.id}
+                    aria-pressed={selected ? 'true' : 'false'}
+                    class={`h-8 px-2 rounded-md text-xs font-semibold border transition-colors ${
+                      selected
+                        ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Bar Colors
+            </span>
+            <div class="grid grid-cols-3 gap-1.5">
+              {SPOTIFY_THEME_OPTIONS.map((opt) => {
+                const selected = spotify.theme === opt.id;
+                return (
+                  <button
+                    type="button"
+                    data-spotify-theme={opt.id}
+                    aria-pressed={selected ? 'true' : 'false'}
+                    class={`h-8 px-2 rounded-md text-xs font-semibold border transition-colors ${
+                      selected
+                        ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <p data-spotify-error class="text-xs text-destructive" hidden={!spotify.error}>
+            {spotify.error ?? ''}
+          </p>
+          <p class="text-[11px] font-mono text-muted-foreground">
+            Syncs automatically while Board Power is ON · Polls Spotify every 2.5s
+          </p>
         </div>
       </section>
 

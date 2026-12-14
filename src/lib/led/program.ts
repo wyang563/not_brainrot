@@ -1,6 +1,6 @@
 import type { Palette } from './protocol';
 
-export type LedProgramKind = 'off' | 'animation' | 'game' | 'nes' | 'image' | 'gif';
+export type LedProgramKind = 'off' | 'animation' | 'music' | 'game' | 'nes' | 'image' | 'gif';
 
 export interface LedFrame {
   palette: Palette;

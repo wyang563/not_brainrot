@@ -15,6 +15,18 @@ import {
 import { getWeatherRuntimeStatus } from '../lib/led/programs/weather';
 import { DEFAULT_PROGRAM_ID } from '../lib/led/programs/registry';
 import {
+  buildSpotifyAuthorizeUrl,
+  consumeSpotifyOAuthState,
+  createSpotifyOAuthState,
+  disconnectSpotify,
+  exchangeSpotifyCode,
+  getSpotifyRuntimeStatus,
+  isSpotifyConfigured,
+  refreshSpotifyPlaybackNow,
+  resolveSpotifyRedirectUri,
+  setSpotifyConfig,
+} from '../lib/led/programs/spotify';
+import {
   MAX_NES_ROM_BYTES,
   NesRomValidationError,
   controlActiveNes,
@@ -74,6 +86,11 @@ const NesControlSchema = z.object({
   action: z.enum(['reset', 'pause', 'resume', 'toggle-pause']).optional(),
   displayMode: z.enum(['auto', 'fit', 'zoom']).optional(),
   fpsMode: z.union([z.literal(60), z.literal(30)]).optional(),
+});
+
+const SpotifyConfigSchema = z.object({
+  layout: z.enum(['album-bars', 'full-bars', 'wave', 'ring']).optional(),
+  theme: z.enum(['album', 'neon', 'fire']).optional(),
 });
 
 const ShortcutLocationSchema = z
@@ -319,4 +336,63 @@ ledApi.post('/nes/control', async (c) => {
     return fail(c, 'No active NES program is running', 'CONSTRAINT', 409);
   }
   return ok(c, { active });
+});
+
+// Spotify OAuth & Visualizer controls
+ledApi.get('/spotify', (c) => {
+  return ok(c, getSpotifyRuntimeStatus());
+});
+
+ledApi.get('/spotify/login', (c) => {
+  c.header('Cache-Control', 'no-store');
+  if (!isSpotifyConfigured()) {
+    return c.redirect('/led?spotify_error=not_configured', 302);
+  }
+  const redirectUri = resolveSpotifyRedirectUri(
+    c.req.url,
+    c.req.header('x-forwarded-proto'),
+    c.req.header('x-forwarded-host') ?? c.req.header('host'),
+  );
+  const state = createSpotifyOAuthState();
+  return c.redirect(buildSpotifyAuthorizeUrl(redirectUri, state), 302);
+});
+
+ledApi.get('/spotify/callback', async (c) => {
+  c.header('Cache-Control', 'no-store');
+  const errParam = c.req.query('error');
+  if (errParam) {
+    return c.redirect(`/led?spotify_error=${encodeURIComponent(errParam)}`, 302);
+  }
+  const code = c.req.query('code');
+  const state = c.req.query('state');
+  if (!code || !consumeSpotifyOAuthState(state)) {
+    return c.redirect('/led?spotify_error=invalid_state', 302);
+  }
+  const redirectUri = resolveSpotifyRedirectUri(
+    c.req.url,
+    c.req.header('x-forwarded-proto'),
+    c.req.header('x-forwarded-host') ?? c.req.header('host'),
+  );
+  try {
+    await exchangeSpotifyCode(code, redirectUri);
+    await refreshSpotifyPlaybackNow();
+    if (ledHub.getStatus(isLedAuthRequired()).power) {
+      ledHub.selectProgram('spotify');
+    }
+    return c.redirect('/led?spotify=connected', 302);
+  } catch (err) {
+    console.warn('[led/spotify] OAuth callback failed:', err instanceof Error ? err.message : err);
+    return c.redirect('/led?spotify_error=token_exchange_failed', 302);
+  }
+});
+
+ledApi.post('/spotify/disconnect', (c) => {
+  return ok(c, disconnectSpotify());
+});
+
+ledApi.put('/spotify/config', async (c) => {
+  const parsed = await parseJson(c, SpotifyConfigSchema);
+  if (!parsed.ok) return parsed.response;
+  setSpotifyConfig(parsed.data);
+  return ok(c, getSpotifyRuntimeStatus());
 });

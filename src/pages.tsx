@@ -20,6 +20,7 @@ import { getItemSummary, listActiveFeedsForTopic, listFeedItems, listFeeds, list
 import { isLedAuthRequired } from './lib/led/auth';
 import { ledHub } from './lib/led/hub';
 import { getAutoLedLocation, getLedLocation } from './lib/led/location';
+import { getSpotifyRuntimeStatus } from './lib/led/programs/spotify';
 import { listTopics } from './lib/topics';
 import type { SortOrder } from './lib/types';
 import { decodeEntities, reflowText } from './lib/utils';
@@ -104,6 +105,20 @@ pagesRouter.get('/manage', (c) => {
 });
 
 pagesRouter.get('/led', (c) => {
+  const spotifyFlag = c.req.query('spotify');
+  const spotifyErr = c.req.query('spotify_error');
+  let spotifyNotice: { kind: 'ok' | 'error'; text: string } | null = null;
+  if (spotifyFlag === 'connected') {
+    spotifyNotice = { kind: 'ok', text: 'Spotify connected! Play a song on your phone to sync.' };
+  } else if (spotifyErr) {
+    const errMap: Record<string, string> = {
+      not_configured: 'Spotify credentials are not set on the server (SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET).',
+      invalid_state: 'Spotify login expired or was invalid. Please try connecting again.',
+      access_denied: 'Spotify authorization was cancelled.',
+      token_exchange_failed: 'Could not complete Spotify login. Check Redirect URI & credentials.',
+    };
+    spotifyNotice = { kind: 'error', text: errMap[spotifyErr] ?? `Spotify login failed (${spotifyErr}).` };
+  }
   return render(
     c,
     '/led',
@@ -112,6 +127,8 @@ pagesRouter.get('/led', (c) => {
       status={ledHub.getStatus(isLedAuthRequired())}
       location={getLedLocation()}
       autoLocation={getAutoLedLocation()}
+      spotify={getSpotifyRuntimeStatus()}
+      spotifyNotice={spotifyNotice}
     />,
   );
 });

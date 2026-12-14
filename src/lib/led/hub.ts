@@ -3,6 +3,7 @@ import { defaultDoorbellClient, type DoorbellClient } from './doorbell';
 import { getNesRuntimeState, type NesRuntimeState } from './nes';
 import type { LedProgramInput, LedProgramInstance, LedProgramSummary } from './program';
 import { DEFAULT_PROGRAM_ID, getLedProgram, listLedPrograms } from './programs/registry';
+import { getSpotifyRuntimeStatus, type SpotifyRuntimeStatus } from './programs/spotify';
 import {
   AUDIO_SUBSCRIBE_MSG_TYPE,
   BLACK_PALETTE,
@@ -41,6 +42,7 @@ export interface LedStatus {
   programs: LedProgramSummary[];
   disabledPixels: DisabledPixel[];
   nes: NesRuntimeState | null;
+  spotify: SpotifyRuntimeStatus;
 }
 
 export interface LedHubOptions {
@@ -150,6 +152,7 @@ export class LedHub {
       programs: listLedPrograms(),
       disabledPixels: this.disabledPixels.map((p) => ({ ...p })),
       nes,
+      spotify: getSpotifyRuntimeStatus(),
     };
   }
 

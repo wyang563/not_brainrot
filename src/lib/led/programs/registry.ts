@@ -4,6 +4,7 @@ import { caltrainProgram } from './caltrain';
 import { clockProgram } from './clock';
 import { findTetrisRomEntry, nesTetrisProgram } from './nes-tetris';
 import { nyanCatProgram } from './nyan-cat';
+import { spotifyProgram } from './spotify';
 import { weatherProgram } from './weather';
 
 /**
@@ -17,6 +18,7 @@ const BUILTIN_PROGRAMS: readonly LedProgramDefinition[] = [
   clockProgram,
   nyanCatProgram,
   caltrainProgram,
+  spotifyProgram,
   nesTetrisProgram,
 ];
 
