@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
+import { assets } from '../assets';
 import { fail, ok, parseJson } from '../lib/api';
 import { isLedAuthRequired, verifyLedBearerHeader } from '../lib/led/auth';
 import { ledHub } from '../lib/led/hub';
@@ -178,6 +179,7 @@ async function handleSearchLocations(c: Context) {
 export const ledApi = new Hono();
 
 ledApi.get('/status', (c) => {
+  c.header('X-Build', assets().build);
   return ok(c, ledHub.getStatus(isLedAuthRequired()));
 });
 

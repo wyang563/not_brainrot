@@ -363,8 +363,18 @@ export function syncLedPage(): void {
   const weatherSearchResults = root.querySelector<HTMLElement>('[data-weather-search-results]');
   const weatherStatusEl = root.querySelector<HTMLElement>('[data-weather-status]');
 
+  // Global Settings view toggle elements
+  const ledMainView = root.querySelector<HTMLElement>('[data-led-main-view]');
+  const ledGlobalSettings = root.querySelector<HTMLElement>('[data-led-global-settings]');
+  const ledSettingsToggleBtn = root.querySelector<HTMLButtonElement>('[data-led-settings-toggle]');
+  const ledSettingsToggleLabel = root.querySelector<HTMLElement>('[data-led-settings-toggle-label]');
+  const ledSettingsBackBtn = root.querySelector<HTMLButtonElement>('[data-led-settings-back]');
+  let settingsOpen = false;
+
   // Spotify UI elements
+  const spotifyCard = root.querySelector<HTMLElement>('[data-led-program-card="spotify"]');
   const spotifyPanel = root.querySelector<HTMLElement>('[data-led-spotify-panel]');
+  const spotifyNoticeEl = root.querySelector<HTMLElement>('[data-spotify-notice]');
   const spotifyStatusBadge = root.querySelector<HTMLElement>('[data-spotify-status-badge]');
   const spotifyDisconnectBtn = root.querySelector<HTMLButtonElement>('[data-spotify-disconnect]');
   const spotifyUnlinkedEl = root.querySelector<HTMLElement>('[data-spotify-unlinked]');
@@ -474,6 +484,7 @@ export function syncLedPage(): void {
 
   function wantPreviewVideo(): boolean {
     if (document.hidden) return false;
+    if (settingsOpen) return false;
     if (nesPanel && !nesPanel.hidden) return false;
     return true;
   }
@@ -980,14 +991,31 @@ export function syncLedPage(): void {
     }
     const allProgramBtns = root?.querySelectorAll<HTMLButtonElement>('[data-led-program]') ?? [];
     for (const btn of allProgramBtns) {
-      const isActive = powerOn && btn.dataset.ledProgram === activeProgramId;
+      const progId = btn.dataset.ledProgram ?? '';
+      const isActive = powerOn && progId === activeProgramId;
       btn.disabled = !powerOn;
       btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
-      btn.classList.toggle('border-primary', isActive);
-      btn.classList.toggle('bg-primary/10', isActive);
-      btn.classList.toggle('border-border', !isActive);
-      btn.classList.toggle('bg-card', !isActive);
+      const wrapper = btn.closest<HTMLElement>('[data-led-program-card]');
+      if (wrapper) {
+        wrapper.classList.toggle('border-primary', isActive);
+        wrapper.classList.toggle('bg-primary/10', isActive);
+        wrapper.classList.toggle('border-border', !isActive);
+        wrapper.classList.toggle('bg-card', !isActive);
+      } else {
+        btn.classList.toggle('border-primary', isActive);
+        btn.classList.toggle('bg-primary/10', isActive);
+        btn.classList.toggle('border-border', !isActive);
+        btn.classList.toggle('bg-card', !isActive);
+      }
     }
+    if (spotifyNoticeEl && activeProgramId !== 'spotify' && powerOn) {
+      spotifyNoticeEl.hidden = true;
+    }
+    const showSpotifyEmbedded =
+      (powerOn && activeProgramId === 'spotify') || Boolean(spotifyNoticeEl && !spotifyNoticeEl.hidden);
+    if (spotifyPanel) spotifyPanel.hidden = !showSpotifyEmbedded;
+    if (spotifyCard) spotifyCard.classList.toggle('sm:col-span-2', showSpotifyEmbedded);
+
     syncNesControlsUI(state.nes ?? null);
     if (state.spotify) syncSpotifyUI(state.spotify);
 
@@ -1002,6 +1030,13 @@ export function syncLedPage(): void {
     try {
       const res = await fetch('/api/led/status');
       if (!res.ok) return;
+      const nextBuild = res.headers.get('X-Build');
+      const curBuild = document.documentElement.dataset.build;
+      if (nextBuild && curBuild && nextBuild !== curBuild && sessionStorage.getItem('nr-reloaded') !== nextBuild) {
+        sessionStorage.setItem('nr-reloaded', nextBuild);
+        location.reload();
+        return;
+      }
       const body = (await res.json()) as { data?: LedStatusPayload };
       if (body.data) applyStateUI(body.data);
     } catch {
@@ -1777,6 +1812,29 @@ export function syncLedPage(): void {
   };
   spotifyDisconnectBtn?.addEventListener('click', onSpotifyDisconnect);
 
+  function setGlobalSettingsOpen(open: boolean) {
+    settingsOpen = open;
+    if (ledMainView) ledMainView.hidden = open;
+    if (ledGlobalSettings) ledGlobalSettings.hidden = !open;
+    if (ledSettingsToggleBtn) {
+      ledSettingsToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      ledSettingsToggleBtn.className = `h-7 px-2.5 rounded-full text-xs font-semibold border transition-colors inline-flex items-center gap-1 ${
+        open
+          ? 'border-primary bg-primary/15 text-foreground'
+          : 'border-border bg-card text-muted-foreground hover:text-foreground hover:bg-accent/50'
+      }`;
+    }
+    if (ledSettingsToggleLabel) {
+      ledSettingsToggleLabel.textContent = open ? 'Board' : 'Settings';
+    }
+    syncVideoSubscription();
+  }
+
+  const onGlobalSettingsToggleClick = () => setGlobalSettingsOpen(!settingsOpen);
+  const onGlobalSettingsBackClick = () => setGlobalSettingsOpen(false);
+  ledSettingsToggleBtn?.addEventListener('click', onGlobalSettingsToggleClick);
+  ledSettingsBackBtn?.addEventListener('click', onGlobalSettingsBackClick);
+
   // Clean one-time OAuth query params from the URL bar after rendering the banner
   if (location.search.includes('spotify=') || location.search.includes('spotify_error=')) {
     const cleanUrl = new URL(location.href);
@@ -1860,6 +1918,8 @@ export function syncLedPage(): void {
     weatherCurrentBtn?.removeEventListener('click', onCurrentLocationClick);
     weatherSearchForm?.removeEventListener('submit', onSearchSubmit);
     spotifyDisconnectBtn?.removeEventListener('click', onSpotifyDisconnect);
+    ledSettingsToggleBtn?.removeEventListener('click', onGlobalSettingsToggleClick);
+    ledSettingsBackBtn?.removeEventListener('click', onGlobalSettingsBackClick);
     for (const [btn, handler] of spotifyLayoutListeners) btn.removeEventListener('click', handler);
     for (const [btn, handler] of spotifyThemeListeners) btn.removeEventListener('click', handler);
   };

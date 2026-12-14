@@ -314,9 +314,22 @@ describe('Spotify LED API & /led page', () => {
     const pageRes = await request('/led');
     expect(pageRes.status).toBe(200);
     const html = await pageRes.text();
+    expect(html).toContain('data-led-program-card="spotify"');
     expect(html).toContain('data-testid="led-program-spotify"');
     expect(html).toContain('data-testid="led-spotify-panel"');
+    expect(html).toContain('data-testid="led-settings-toggle"');
+    expect(html).toContain('data-testid="led-global-settings"');
     expect(html).toContain('Connect Spotify');
+    // Spotify settings start hidden when weather is active, and global settings start hidden
+    expect(html).toMatch(/data-testid="led-spotify-panel"[^>]*hidden/);
+    expect(html).toMatch(/data-testid="led-global-settings"[^>]*hidden/);
+
+    // When board power is ON and Spotify is selected, embedded Spotify settings appear
+    await ledHub.setPower(true);
+    ledHub.selectProgram('spotify');
+    const activePageRes = await request('/led');
+    const activeHtml = await activePageRes.text();
+    expect(activeHtml).not.toMatch(/data-testid="led-spotify-panel"[^>]*hidden/);
 
     const discRes = await request('/api/led/spotify/disconnect', { method: 'POST' });
     expect(discRes.status).toBe(200);
