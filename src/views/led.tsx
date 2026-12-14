@@ -370,7 +370,7 @@ export function LedPage({
             </div>
           </div>
 
-          {/* Center: Compact Retro Stripes + SELECT / START Console (tucked out of thumb path) */}
+          {/* Center: Compact Retro Stripes + SELECT / START Console + Nintendo NES Badge */}
           <div class="nes-center">
             <div class="nes-stripes" aria-hidden="true">
               <div class="nes-stripe" />
@@ -388,26 +388,24 @@ export function LedPage({
             <div class="nes-stripes" aria-hidden="true">
               <div class="nes-stripe" />
             </div>
+            <div class="nes-brand" aria-hidden="true">
+              <span>NES</span>
+              <span class="nes-brand-pill">004</span>
+            </div>
           </div>
 
-          {/* Right: Giant Thumb-Arc B & A Buttons (entire right area is seamless zero-dead-zone touch pad) */}
+          {/* Right: Full-Height Aligned Tall-Rectangle B & A Buttons filling the entire right side */}
           <div data-nes-ab-zone class="nes-ab-zone">
-            <div class="nes-brand" aria-hidden="true">
-              <span>Nintendo</span>
-              <span class="nes-brand-pill">NES</span>
-            </div>
             <div class="nes-ab-row">
               <div class="nes-ab-col is-b">
                 <div class="nes-ab-bezel">
-                  <button type="button" data-nes-btn="B" aria-label="B Button" class="nes-ab-btn" />
+                  <button type="button" data-nes-btn="B" aria-label="B Button" class="nes-ab-btn">B</button>
                 </div>
-                <span class="nes-ab-label" aria-hidden="true">B</span>
               </div>
               <div class="nes-ab-col is-a">
                 <div class="nes-ab-bezel">
-                  <button type="button" data-nes-btn="A" aria-label="A Button" class="nes-ab-btn" />
+                  <button type="button" data-nes-btn="A" aria-label="A Button" class="nes-ab-btn">A</button>
                 </div>
-                <span class="nes-ab-label" aria-hidden="true">A</span>
               </div>
             </div>
           </div>
