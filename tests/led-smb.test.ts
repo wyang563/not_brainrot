@@ -310,32 +310,120 @@ describe('Super Mario Bros. RAM reader, display profile & registry', () => {
     expect(tetrisPortraitProfile.controllerHints?.defaultAbBridge).toBe(false);
   });
 
-  it('bypasses 30 FPS odd-tick skip for 2 consecutive ticks on controller input changes', () => {
+  it('uses changed-frame aware 30 FPS pacing with 2-tick input bypass and defaults Tetris to 60 FPS', () => {
     const saved = saveNesRom({ fileName: 'BypassTest.nes', bytes: buildMinimalNromRom(), name: 'Bypass Test' });
-    const prog = createNesRomProgram(saved);
-    const inst = prog.create(64, 96);
+
+    // 1. Dense changing frames in 30 FPS mode throttle to <=30 FPS while bypassing for 2 ticks on input changes
+    let frameSeq = 0;
+    const fb = new Uint32Array(NES_WIDTH * NES_HEIGHT);
+    const masks: Record<1 | 2, number> = { 1: 0, 2: 0 };
+    const denseProg = createNesRomProgram(saved, {
+      createCore: () => ({
+        audioSampleRate: 22050,
+        loadRom() {},
+        reset() {
+          frameSeq = 0;
+        },
+        stepFrame() {
+          frameSeq++;
+          fb.fill(frameSeq & 1 ? 0x00ff0000 : 0x0000ff00);
+        },
+        setControllerMask(p, m) {
+          masks[p] = m;
+        },
+        setButton() {},
+        getControllerMask(p) {
+          return masks[p];
+        },
+        getFramebuffer() {
+          return fb;
+        },
+        readRam() {
+          return 0;
+        },
+        setAudioEnabled() {},
+        isAudioEnabled() {
+          return false;
+        },
+        drainAudioSamples() {
+          return null;
+        },
+      }),
+    });
+    const inst = denseProg.create(64, 96);
 
     // Tick 0: initial broadcast
     expect(inst.render(0).skipBroadcast).toBeFalsy();
-    // Tick 1 (odd, no input): skipped in 30 FPS mode
+    // Tick 1 (<2 ticks after tick 0): skipped in 30 FPS mode
     expect(inst.render(1).skipBroadcast).toBe(true);
-    // Tick 2 (even): broadcast
+    // Tick 2 (>=2 ticks after tick 0): broadcast
     expect(inst.render(2).skipBroadcast).toBeFalsy();
 
-    // Input change -> forces 2 consecutive frames (tick 3 odd AND tick 4 even, or tick 4 even AND tick 5 odd!)
+    // Input change -> forces 2 consecutive 60 Hz ticks (tick 3 AND tick 4)
     inst.onInput?.({ type: 'action', code: `mask:1:${NES_BUTTON_A}`, pressed: true });
-    expect(inst.render(3).skipBroadcast).toBeFalsy(); // tick 1 of 2 (odd tick bypassed!)
+    expect(inst.render(3).skipBroadcast).toBeFalsy(); // tick 1 of 2 (bypass!)
     expect(inst.render(4).skipBroadcast).toBeFalsy(); // tick 2 of 2
-    expect(inst.render(5).skipBroadcast).toBe(true); // odd skip resumes
+    expect(inst.render(5).skipBroadcast).toBe(true); // 30 FPS spacing resumes (5 - 4 < 2)
 
-    // Input change right before an even tick also guarantees the following odd physics tick broadcasts!
+    // Input change right before tick 6 forces ticks 6 & 7, then spaces tick 8 (8 - 7 < 2) and resumes tick 9
     inst.onInput?.({ type: 'action', code: `mask:1:${NES_BUTTON_A | NES_BUTTON_RIGHT}`, pressed: true });
-    expect(inst.render(6).skipBroadcast).toBeFalsy(); // poll frame (even)
-    expect(inst.render(7).skipBroadcast).toBeFalsy(); // physics displacement frame (odd tick bypassed!)
-    expect(inst.render(8).skipBroadcast).toBeFalsy();
-    expect(inst.render(9).skipBroadcast).toBe(true);
-
+    expect(inst.render(6).skipBroadcast).toBeFalsy(); // poll frame
+    expect(inst.render(7).skipBroadcast).toBeFalsy(); // physics displacement frame
+    expect(inst.render(8).skipBroadcast).toBe(true); // spaced 1 tick after tick 7
+    expect(inst.render(9).skipBroadcast).toBeFalsy();
     inst.dispose?.();
+
+    // 2. Sparse updates in 30 FPS mode land immediately on odd ticks (zero odd-tick lag!)
+    let sparseTick = 0;
+    const sparseFb = new Uint32Array(NES_WIDTH * NES_HEIGHT);
+    const sparseProg = createNesRomProgram(saved, {
+      createCore: () => ({
+        audioSampleRate: 22050,
+        loadRom() {},
+        reset() {},
+        stepFrame() {
+          sparseTick++;
+          // Static for render ticks 0..4 (sparseTick 1..5), then changes on odd render tick 5 (sparseTick 6)
+          sparseFb.fill(sparseTick >= 6 ? 0x00ffffff : 0x00112233);
+        },
+        setControllerMask() {},
+        setButton() {},
+        getControllerMask() {
+          return 0;
+        },
+        getFramebuffer() {
+          return sparseFb;
+        },
+        readRam() {
+          return 0;
+        },
+        setAudioEnabled() {},
+        isAudioEnabled() {
+          return false;
+        },
+        drainAudioSamples() {
+          return null;
+        },
+      }),
+    });
+    const sparseInst = sparseProg.create(64, 96);
+    expect(sparseInst.render(0).skipBroadcast).toBeFalsy(); // initial broadcast (lastBroadcastTick = 0)
+    expect(sparseInst.render(1).skipBroadcast).toBe(true); // within 1 tick of tick 0
+    expect(sparseInst.render(2).skipBroadcast).toBeFalsy(); // unchanged -> does NOT bump lastBroadcastTick
+    expect(sparseInst.render(3).skipBroadcast).toBeFalsy(); // odd tick NOT skipped!
+    expect(sparseInst.render(4).skipBroadcast).toBeFalsy(); // unchanged -> still at lastBroadcastTick = 0
+    expect(sparseInst.render(5).skipBroadcast).toBeFalsy(); // odd tick 5 change lands immediately!
+    expect(sparseInst.render(6).skipBroadcast).toBe(true); // now spaced after tick 5's real change
+    sparseInst.dispose?.();
+
+    // 3. Tetris profile defaults to native 60 FPS out of the box
+    expect(tetrisPortraitProfile.defaultFpsMode).toBe(60);
+    const tetrisSaved = saveNesRom({ fileName: 'TetrisTest.nes', bytes: buildMinimalNromRom(), name: 'Tetris Test' });
+    const tetrisProg = createNesRomProgram(tetrisSaved, { profile: tetrisPortraitProfile });
+    const tetrisInst = tetrisProg.create(64, 96);
+    expect(tetrisInst.render(0).skipBroadcast).toBeFalsy();
+    expect(tetrisInst.render(1).skipBroadcast).toBeFalsy();
+    tetrisInst.dispose?.();
   });
 
   const localSmbRom = path.resolve(process.cwd(), 'data/nes-roms/smb.nes');

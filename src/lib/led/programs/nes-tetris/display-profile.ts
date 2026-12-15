@@ -539,6 +539,9 @@ export const tetrisPortraitProfile: NesDisplayProfile = {
     },
     defaultAbBridge: false,
   },
+  // Sparse gameplay emits ~6-18 changed frames/s after LedHub dedup, so native 60 Hz gives
+  // lag-free DAS autorepeat and soft-drop without saturating ESP32 Wi-Fi/TLS.
+  defaultFpsMode: 60,
   matches(rom: Pick<NesRomEntry, 'sha256' | 'name' | 'fileName'>): boolean {
     const label = `${rom.name} ${rom.fileName}`.toLowerCase();
     return label.includes('tetris');

@@ -1130,4 +1130,45 @@ describe('Caltrain mini-program (Design 1A)', () => {
       expect(silverCount).toBeGreaterThanOrEqual(12);
     }
   });
+
+  it('tracks ESP32 frame telemetry and skips redundant 3 KB idle frames in LedHub', async () => {
+    const hub = new LedHub();
+    const server = createServer();
+    attachLedWebSocket(server, hub);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      await hub.setPower(true);
+      hub.selectProgram('weather');
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/led`);
+      const receivedTypes: number[] = [];
+      ws.on('message', (data: Buffer) => {
+        if (data.length > 0) receivedTypes.push(data[0]);
+      });
+
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', () => {
+          ws.send(encodeHello(64, 96));
+          resolve();
+        });
+        ws.once('error', reject);
+      });
+
+      // Wait briefly for initial palette + frame and a couple of weather ticks
+      await new Promise((r) => setTimeout(r, 350));
+      const status = hub.getStatus(false);
+      expect(status.connected).toBe(true);
+      expect(status.telemetry.deviceFramesDropped).toBe(0);
+      expect(typeof status.telemetry.deviceFramesSent).toBe('number');
+      expect(typeof status.telemetry.framesSkippedIdentical).toBe('number');
+      expect(receivedTypes).toContain(0x01);
+      expect(receivedTypes).toContain(0x02);
+
+      ws.close();
+      await hub.shutdown();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

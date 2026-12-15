@@ -27,6 +27,12 @@ import {
   type Palette,
 } from './protocol';
 
+export interface LedTelemetry {
+  deviceFramesSent: number;
+  deviceFramesDropped: number;
+  framesSkippedIdentical: number;
+}
+
 export interface LedStatus {
   authRequired: boolean;
   power: boolean;
@@ -43,6 +49,7 @@ export interface LedStatus {
   disabledPixels: DisabledPixel[];
   nes: NesRuntimeState | null;
   spotify: SpotifyRuntimeStatus;
+  telemetry: LedTelemetry;
 }
 
 export interface LedHubOptions {
@@ -61,7 +68,9 @@ interface DeviceConn {
 
 // Keep Node-side WS send queue tiny (~2 frames max) so stale frames never pile up ahead of the ESP32.
 const MAX_BUFFERED_BYTES = 6 * 1024;
-const FRAME_KEEPALIVE_MS = 1000;
+// Lightweight RFC 6455 WebSocket ping keeps Fly.io / NAT / Wi-Fi connections alive without 3 KB idle frames.
+const WS_PING_INTERVAL_MS = 20_000;
+const DROP_WARN_INTERVAL_MS = 5_000;
 const FRAME_POOL_SIZE = 16;
 const MAX_LOOP_FPS = 120;
 const POWER_OFF_CLOSE_CODE = 4000;
@@ -103,6 +112,7 @@ export class LedHub {
   private frameNumber = 0;
   private timer: NodeJS.Timeout | null = null;
   private nextTickAtMs = 0;
+  private pingTimer: NodeJS.Timeout | null = null;
   private doorbellRefreshTimer: NodeJS.Timeout | null = null;
   private disabledPixels: DisabledPixel[] = DEFAULT_DISABLED_PIXELS.map((p) => ({ ...p }));
   private resolvedDisabledCoords: Array<[number, number]> = [];
@@ -114,7 +124,10 @@ export class LedHub {
   private lastFrameMsg: Uint8Array | null = null;
   private lastSentPixels: Uint8Array | null = null;
   private lastSentPixelsValid = false;
-  private lastBroadcastAtMs = 0;
+  private deviceFramesSent = 0;
+  private deviceFramesDropped = 0;
+  private framesSkippedIdentical = 0;
+  private lastDropWarnAtMs = 0;
 
   private readonly doorbell: DoorbellClient;
   private readonly doorbellRefreshMs: number;
@@ -153,6 +166,11 @@ export class LedHub {
       disabledPixels: this.disabledPixels.map((p) => ({ ...p })),
       nes,
       spotify: getSpotifyRuntimeStatus(),
+      telemetry: {
+        deviceFramesSent: this.deviceFramesSent,
+        deviceFramesDropped: this.deviceFramesDropped,
+        framesSkippedIdentical: this.framesSkippedIdentical,
+      },
     };
   }
 
@@ -172,6 +190,7 @@ export class LedHub {
 
     console.log('[led] Board power OFF — clearing doorbell, blanking and disconnecting ESP32');
     this.stopTimer();
+    this.stopPingTimer();
     this.stopDoorbellRefresh();
     this.instance?.dispose?.();
     this.instance = null;
@@ -287,6 +306,10 @@ export class LedHub {
         this.rebuildBuffersForDimensions();
       }
       this.device = { ws, width: dims.width, height: dims.height, connectedAt: Date.now(), remoteIp };
+      this.deviceFramesSent = 0;
+      this.deviceFramesDropped = 0;
+      this.framesSkippedIdentical = 0;
+      this.lastDropWarnAtMs = 0;
       console.log(`[led] ESP32 connected from ${remoteIp} (${dims.width}x${dims.height})`);
 
       ws.on('close', () => {
@@ -391,6 +414,7 @@ export class LedHub {
   async shutdown(): Promise<void> {
     this.power = false;
     this.stopTimer();
+    this.stopPingTimer();
     this.stopDoorbellRefresh();
     if (this.doorbell.enabled()) {
       await this.doorbell.clear();
@@ -422,7 +446,10 @@ export class LedHub {
     this.videoPausedViewers.clear();
     this.viewerControllerMasks.clear();
     this.lastSentPixelsValid = false;
-    this.lastBroadcastAtMs = 0;
+    this.deviceFramesSent = 0;
+    this.deviceFramesDropped = 0;
+    this.framesSkippedIdentical = 0;
+    this.lastDropWarnAtMs = 0;
     this.instance?.dispose?.();
     this.instance = null;
   }
@@ -454,7 +481,6 @@ export class LedHub {
       new Uint8Array(this.width * this.height),
     );
     this.lastSentPixelsValid = false;
-    this.lastBroadcastAtMs = 0;
   }
 
   private startActiveProgram(): void {
@@ -468,7 +494,6 @@ export class LedHub {
     this.tick = 0;
     this.lastPalette = null;
     this.lastSentPixelsValid = false;
-    this.lastBroadcastAtMs = 0;
     this.pushTick(true, true);
     this.updateLoop();
   }
@@ -518,6 +543,40 @@ export class LedHub {
     this.nextTickAtMs = 0;
   }
 
+  private startPingTimer(): void {
+    if (this.pingTimer) return;
+    this.pingTimer = setInterval(() => {
+      if (!this.power || !this.hasClients()) {
+        this.stopPingTimer();
+        return;
+      }
+      if (this.device && this.device.ws.readyState === WebSocket.OPEN) {
+        try {
+          this.device.ws.ping();
+        } catch {
+          // ignore
+        }
+      }
+      for (const viewer of this.viewers) {
+        if (viewer.readyState === WebSocket.OPEN) {
+          try {
+            viewer.ping();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }, WS_PING_INTERVAL_MS);
+    this.pingTimer.unref?.();
+  }
+
+  private stopPingTimer(): void {
+    if (this.pingTimer) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
   private hasClients(): boolean {
     const deviceOpen = this.device !== null && this.device.ws.readyState === WebSocket.OPEN;
     return deviceOpen || this.viewers.size > 0;
@@ -525,9 +584,13 @@ export class LedHub {
 
   private updateLoop(): void {
     this.stopTimer();
-    if (!this.power) return;
+    if (!this.power || !this.hasClients()) {
+      this.stopPingTimer();
+      return;
+    }
+    this.startPingTimer();
     const rawFps = this.instance?.fps ?? 0;
-    if (rawFps <= 0 || !this.hasClients()) return;
+    if (rawFps <= 0) return;
     const periodMs = 1000 / Math.min(MAX_LOOP_FPS, rawFps);
     this.nextTickAtMs = performance.now() + periodMs;
     this.scheduleNextTick(periodMs);
@@ -583,12 +646,11 @@ export class LedHub {
     const paletteChanged = forcePalette || !palettesEqual(this.lastPalette, frame.palette);
     const pixelsChanged =
       forcePalette || !this.lastSentPixelsValid || !pixelsEqual(this.lastSentPixels, maskedPixels);
-    const now = performance.now();
-    const keepaliveDue = sendToClients && now - this.lastBroadcastAtMs >= FRAME_KEEPALIVE_MS;
 
     // Dirty-frame skip: when neither palette nor pixels changed, skip sending redundant 3 KB frames so
-    // the Fly proxy & ESP32 TCP receive queue stays empty for instant input-to-LED response.
-    if (!paletteChanged && !pixelsChanged && !keepaliveDue) {
+    // the Fly proxy & ESP32 TCP receive queue stays empty (RFC 6455 ws.ping() handles idle keepalive).
+    if (!paletteChanged && !pixelsChanged) {
+      if (sendToClients) this.framesSkippedIdentical++;
       return;
     }
 
@@ -611,7 +673,6 @@ export class LedHub {
     );
 
     if (!sendToClients) return;
-    this.lastBroadcastAtMs = now;
     if (paletteChanged && this.lastPaletteMsg) {
       this.broadcastBinary(this.lastPaletteMsg, true, false);
     }
@@ -628,6 +689,16 @@ export class LedHub {
     if (this.device && this.device.ws.readyState === WebSocket.OPEN) {
       if (critical || this.device.ws.bufferedAmount < MAX_BUFFERED_BYTES) {
         this.device.ws.send(payload);
+        if (isVideoFrame) this.deviceFramesSent++;
+      } else if (isVideoFrame) {
+        this.deviceFramesDropped++;
+        const now = performance.now();
+        if (now - this.lastDropWarnAtMs >= DROP_WARN_INTERVAL_MS) {
+          this.lastDropWarnAtMs = now;
+          console.warn(
+            `[led] ESP32 backpressure drop (buffered=${this.device.ws.bufferedAmount} B, dropped=${this.deviceFramesDropped}, sent=${this.deviceFramesSent}, program=${this.programId})`,
+          );
+        }
       }
     }
     for (const viewer of this.viewers) {

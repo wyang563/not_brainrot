@@ -1,5 +1,5 @@
 import type { LedFrame, LedProgramDefinition, LedProgramInput, LedProgramInstance } from '../program';
-import { BLACK_PALETTE } from '../protocol';
+import { BLACK_PALETTE, type Palette } from '../protocol';
 import { NesDisplayLayer } from './display-layer';
 import { JsnesEngine } from './engine';
 import { getNesDisplayProfile, matchNesDisplayProfile } from './profiles';
@@ -138,11 +138,16 @@ export function createNesRomProgram(
           : (getNesDisplayProfile(rom.profileId) ?? matchNesDisplayProfile(rom));
 
       let displayMode: NesDisplayMode = 'auto';
-      // Default to 30 FPS wire output (while stepping NES at authentic 60 Hz) so ESP32 TLS+Wi-Fi
-      // stays completely backlog-free; controller input changes bypass the 30 FPS skip for 2 ticks
-      // (both the input-polling frame and the immediate physics-displacement frame).
-      let fpsMode: NesFpsMode = 30;
+      // Sparse profiles (e.g. Tetris) default to native 60 Hz; dense scrolling profiles default to 30 FPS.
+      // In 30 FPS mode, pacing is changed-frame aware (only throttles ticks immediately following an actual
+      // changed broadcast) so sparse updates & held-button DAS/soft-drop land on the exact 60 Hz tick,
+      // while controller input edges bypass throttling for 2 consecutive ticks.
+      let fpsMode: NesFpsMode = profile?.defaultFpsMode ?? 30;
       let inputDirtyTicks = 0;
+      let hasBroadcast = false;
+      let lastBroadcastTick = -100;
+      let lastBroadcastPalette: Palette | null = null;
+      const lastBroadcastPixels = new Uint8Array(width * height);
       let paused = false;
       let frameCount = 0;
       let disposed = false;
@@ -150,6 +155,22 @@ export function createNesRomProgram(
       let lastFrame: LedFrame = {
         palette: BLACK_PALETTE,
         pixels: new Uint8Array(width * height),
+      };
+
+      const frameDiffersFromLastBroadcast = (frame: LedFrame): boolean => {
+        if (!hasBroadcast || !lastBroadcastPalette) return true;
+        if (lastBroadcastPalette !== frame.palette) {
+          for (let i = 0; i < frame.palette.length; i++) {
+            const a = lastBroadcastPalette[i];
+            const b = frame.palette[i];
+            if (!a || !b || a[0] !== b[0] || a[1] !== b[1] || a[2] !== b[2]) return true;
+          }
+        }
+        const px = frame.pixels;
+        for (let i = 0; i < px.length; i++) {
+          if (px[i] !== lastBroadcastPixels[i]) return true;
+        }
+        return false;
       };
 
       const bytes = readNesRomBytes(rom.id);
@@ -194,6 +215,9 @@ export function createNesRomProgram(
           else if (cmd.action === 'reset' && romLoaded) {
             core.reset();
             displayLayer.reset();
+            hasBroadcast = false;
+            lastBroadcastTick = -100;
+            lastBroadcastPalette = null;
             frameCount = 0;
             paused = false;
           }
@@ -232,15 +256,24 @@ export function createNesRomProgram(
             return lastFrame;
           }
 
-          // In 30 FPS output mode, step NES at full 60 Hz and normally skip display broadcast on odd ticks,
-          // EXCEPT for 2 ticks after controller input changes so both the poll frame and physics move push immediately!
+          // In 30 FPS output mode, step NES at full 60 Hz and only skip ticks that follow within
+          // 1 tick (<33ms) of an actual changed broadcast. Sparse changes (menus, puzzle games,
+          // held-button DAS/soft-drop) always land on the exact 60 Hz tick; controller input edges
+          // also force 2 consecutive 60 Hz ticks even during dense scrolling.
           const forceForInput = inputDirtyTicks > 0;
           if (inputDirtyTicks > 0) inputDirtyTicks--;
-          if (!forceForInput && fpsMode === 30 && tick > 0 && (tick & 1) === 1) {
+          if (!forceForInput && fpsMode === 30 && hasBroadcast && tick - lastBroadcastTick < 2) {
             return { palette: lastFrame.palette, pixels: lastFrame.pixels, skipBroadcast: true };
           }
 
           lastFrame = displayLayer.convert(core.getFramebuffer(), readRam, displayMode, profile);
+          const changed = frameDiffersFromLastBroadcast(lastFrame);
+          if (changed || forceForInput) {
+            lastBroadcastPixels.set(lastFrame.pixels);
+            lastBroadcastPalette = lastFrame.palette;
+            hasBroadcast = true;
+            lastBroadcastTick = tick;
+          }
           return lastFrame;
         },
         setAudioEnabled(enabled: boolean): void {
