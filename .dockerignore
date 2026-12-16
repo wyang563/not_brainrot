@@ -3,6 +3,7 @@ dist
 .env*
 *.log
 data/dev.db*
+data/nes-roms
 *.db-wal
 *.db-shm
 coverage
