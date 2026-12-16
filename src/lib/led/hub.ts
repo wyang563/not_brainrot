@@ -77,7 +77,7 @@ const BROADCAST_JITTER_SLACK_MS = 4;
 // Lightweight RFC 6455 WebSocket ping for browser viewers (ESP32 runs its own 20 s client-side ping).
 const WS_PING_INTERVAL_MS = 20_000;
 const DROP_WARN_INTERVAL_MS = 5_000;
-const FRAME_POOL_SIZE = 16;
+const FRAME_POOL_SIZE = 4;
 const MAX_LOOP_FPS = 120;
 const POWER_OFF_CLOSE_CODE = 4000;
 
@@ -634,10 +634,6 @@ export class LedHub {
       }
     }
 
-    if (!forcePalette && frame.skipBroadcast) {
-      return;
-    }
-
     const offIndex = darkestPaletteIndex(frame.palette);
     let maskedPixels = frame.pixels;
     if (this.resolvedDisabledCoords.length > 0) {
@@ -694,8 +690,8 @@ export class LedHub {
     );
 
     if (!sendToClients) return;
-    if (this.nextBroadcastSlotMs === 0 || now > this.nextBroadcastSlotMs + BROADCAST_PERIOD_MS) {
-      // Idle snap: never accumulate burst credits across idle gaps.
+    if (this.nextBroadcastSlotMs === 0 || now > this.nextBroadcastSlotMs + BROADCAST_JITTER_SLACK_MS) {
+      // Snap forward on idle gaps or >4 ms stalls so two frames never burst <29 ms apart.
       this.nextBroadcastSlotMs = now + BROADCAST_PERIOD_MS;
     } else {
       this.nextBroadcastSlotMs += BROADCAST_PERIOD_MS;

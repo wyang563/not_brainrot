@@ -1,5 +1,5 @@
 import type { LedFrame, LedProgramDefinition, LedProgramInput, LedProgramInstance } from '../program';
-import { BLACK_PALETTE, type Palette } from '../protocol';
+import { BLACK_PALETTE } from '../protocol';
 import { NesDisplayLayer } from './display-layer';
 import { JsnesEngine } from './engine';
 import { getNesDisplayProfile, matchNesDisplayProfile } from './profiles';
@@ -138,15 +138,9 @@ export function createNesRomProgram(
           : (getNesDisplayProfile(rom.profileId) ?? matchNesDisplayProfile(rom));
 
       let displayMode: NesDisplayMode = 'auto';
-      // Always cap NES wire output at 30 FPS (while stepping the NES core at authentic 60 Hz for
-      // accurate speed, gravity, DAS, and audio) so Fly Proxy -> ESP32 Wi-Fi/TLS never backs up.
-      // Pacing is changed-frame aware: sparse updates land on the exact 60 Hz tick, while dense
-      // bursts are spaced to <= 30 FPS.
-      let fpsMode: NesFpsMode = 30;
-      let hasBroadcast = false;
-      let lastBroadcastTick = -100;
-      let lastBroadcastPalette: Palette | null = null;
-      const lastBroadcastPixels = new Uint8Array(width * height);
+      // NES core always steps at authentic 60 Hz (speed, gravity, DAS, audio); LedHub enforces
+      // identical-frame skipping and the hard 30 FPS max wire broadcast cap as a single source of truth.
+      const fpsMode: NesFpsMode = 30;
       let paused = false;
       let frameCount = 0;
       let disposed = false;
@@ -154,22 +148,6 @@ export function createNesRomProgram(
       let lastFrame: LedFrame = {
         palette: BLACK_PALETTE,
         pixels: new Uint8Array(width * height),
-      };
-
-      const frameDiffersFromLastBroadcast = (frame: LedFrame): boolean => {
-        if (!hasBroadcast || !lastBroadcastPalette) return true;
-        if (lastBroadcastPalette !== frame.palette) {
-          for (let i = 0; i < frame.palette.length; i++) {
-            const a = lastBroadcastPalette[i];
-            const b = frame.palette[i];
-            if (!a || !b || a[0] !== b[0] || a[1] !== b[1] || a[2] !== b[2]) return true;
-          }
-        }
-        const px = frame.pixels;
-        for (let i = 0; i < px.length; i++) {
-          if (px[i] !== lastBroadcastPixels[i]) return true;
-        }
-        return false;
       };
 
       const bytes = readNesRomBytes(rom.id);
@@ -207,17 +185,12 @@ export function createNesRomProgram(
         },
         applyControl(cmd: NesControlCommand): NesRuntimeState {
           if (cmd.displayMode) displayMode = cmd.displayMode;
-          // Max LED stream FPS is hard-capped at 30 FPS to prevent Fly Proxy -> ESP32 TCP backlog.
-          if (cmd.fpsMode) fpsMode = 30;
           if (cmd.action === 'pause') paused = true;
           else if (cmd.action === 'resume') paused = false;
           else if (cmd.action === 'toggle-pause') paused = !paused;
           else if (cmd.action === 'reset' && romLoaded) {
             core.reset();
             displayLayer.reset();
-            hasBroadcast = false;
-            lastBroadcastTick = -100;
-            lastBroadcastPalette = null;
             frameCount = 0;
             paused = false;
           }
@@ -241,7 +214,7 @@ export function createNesRomProgram(
 
       return {
         fps: NES_NATIVE_FPS,
-        render(tick: number): LedFrame {
+        render(): LedFrame {
           if (disposed || !romLoaded) return lastFrame;
           if (paused) return lastFrame;
 
@@ -255,20 +228,7 @@ export function createNesRomProgram(
             return lastFrame;
           }
 
-          // Step NES at authentic 60 Hz, and strictly cap wire broadcasts at <= 30 FPS (>= 2 ticks
-          // between changed broadcasts). Sparse changes (when >= 2 ticks have elapsed since the last
-          // changed frame) still broadcast immediately on the exact 60 Hz tick they occur.
-          if (hasBroadcast && tick - lastBroadcastTick < 2) {
-            return { palette: lastFrame.palette, pixels: lastFrame.pixels, skipBroadcast: true };
-          }
-
           lastFrame = displayLayer.convert(core.getFramebuffer(), readRam, displayMode, profile);
-          if (frameDiffersFromLastBroadcast(lastFrame)) {
-            lastBroadcastPixels.set(lastFrame.pixels);
-            lastBroadcastPalette = lastFrame.palette;
-            hasBroadcast = true;
-            lastBroadcastTick = tick;
-          }
           return lastFrame;
         },
         setAudioEnabled(enabled: boolean): void {

@@ -5,8 +5,6 @@ export type LedProgramKind = 'off' | 'animation' | 'music' | 'game' | 'nes' | 'i
 export interface LedFrame {
   palette: Palette;
   pixels: Uint8Array;
-  /** Optional hint to skip broadcasting duplicate frames (e.g., 30 FPS output while stepping NES at 60 Hz). */
-  skipBroadcast?: boolean;
 }
 
 export interface LedAudioChunk {

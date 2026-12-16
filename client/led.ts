@@ -342,7 +342,6 @@ export function syncLedPage(): void {
   const nesGamepadStatusEl = root.querySelector<HTMLElement>('[data-nes-gamepad-status]');
   const nesSoundBtn = root.querySelector<HTMLButtonElement>('[data-nes-sound-toggle]');
   const nesModeButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-nes-mode]'));
-  const nesFpsButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-nes-fps]'));
   const nesPauseBtn = root.querySelector<HTMLButtonElement>('[data-nes-action="toggle-pause"]');
   const nesResetBtn = root.querySelector<HTMLButtonElement>('[data-nes-action="reset"]');
   const nesDpadZoneEl = root.querySelector<HTMLElement>('[data-nes-dpad-zone]');
@@ -794,14 +793,6 @@ export function syncLedPage(): void {
       btn.classList.toggle('bg-neutral-900', !active);
       btn.classList.toggle('text-neutral-300', !active);
     }
-    for (const btn of nesFpsButtons) {
-      const active = Number(btn.dataset.nesFps) === nes.fpsMode;
-      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      btn.classList.toggle('bg-red-600', active);
-      btn.classList.toggle('text-white', active);
-      btn.classList.toggle('bg-neutral-900', !active);
-      btn.classList.toggle('text-neutral-300', !active);
-    }
     if (nesPauseBtn) {
       nesPauseBtn.textContent = nes.paused ? 'Resume' : 'Pause';
     }
@@ -1098,7 +1089,6 @@ export function syncLedPage(): void {
   async function sendNesControl(payload: {
     action?: 'reset' | 'pause' | 'resume' | 'toggle-pause';
     displayMode?: 'auto' | 'fit' | 'zoom';
-    fpsMode?: 60 | 30;
   }) {
     setError(null);
     if (payload.action === 'reset') {
@@ -1239,16 +1229,6 @@ export function syncLedPage(): void {
     };
     btn.addEventListener('click', handler);
     modeListeners.push([btn, handler]);
-  }
-
-  const fpsListeners: Array<[HTMLButtonElement, () => void]> = [];
-  for (const btn of nesFpsButtons) {
-    const handler = () => {
-      const fps = Number(btn.dataset.nesFps);
-      if (fps === 60 || fps === 30) void sendNesControl({ fpsMode: fps });
-    };
-    btn.addEventListener('click', handler);
-    fpsListeners.push([btn, handler]);
   }
 
   const onPauseClick = () => void sendNesControl({ action: 'toggle-pause' });
@@ -1920,7 +1900,6 @@ export function syncLedPage(): void {
     nesAbZoneEl?.removeEventListener('pointercancel', onAbUp);
     nesAbZoneEl?.removeEventListener('lostpointercapture', onAbUp);
     for (const [btn, handler] of modeListeners) btn.removeEventListener('click', handler);
-    for (const [btn, handler] of fpsListeners) btn.removeEventListener('click', handler);
     for (const [btn, evtName, handler] of touchListeners) btn.removeEventListener(evtName, handler);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
