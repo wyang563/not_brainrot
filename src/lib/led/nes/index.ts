@@ -138,12 +138,11 @@ export function createNesRomProgram(
           : (getNesDisplayProfile(rom.profileId) ?? matchNesDisplayProfile(rom));
 
       let displayMode: NesDisplayMode = 'auto';
-      // Sparse profiles (e.g. Tetris) default to native 60 Hz; dense scrolling profiles default to 30 FPS.
-      // In 30 FPS mode, pacing is changed-frame aware (only throttles ticks immediately following an actual
-      // changed broadcast) so sparse updates & held-button DAS/soft-drop land on the exact 60 Hz tick,
-      // while controller input edges bypass throttling for 2 consecutive ticks.
-      let fpsMode: NesFpsMode = profile?.defaultFpsMode ?? 30;
-      let inputDirtyTicks = 0;
+      // Always cap NES wire output at 30 FPS (while stepping the NES core at authentic 60 Hz for
+      // accurate speed, gravity, DAS, and audio) so Fly Proxy -> ESP32 Wi-Fi/TLS never backs up.
+      // Pacing is changed-frame aware: sparse updates land on the exact 60 Hz tick, while dense
+      // bursts are spaced to <= 30 FPS.
+      let fpsMode: NesFpsMode = 30;
       let hasBroadcast = false;
       let lastBroadcastTick = -100;
       let lastBroadcastPalette: Palette | null = null;
@@ -208,7 +207,8 @@ export function createNesRomProgram(
         },
         applyControl(cmd: NesControlCommand): NesRuntimeState {
           if (cmd.displayMode) displayMode = cmd.displayMode;
-          if (cmd.fpsMode) fpsMode = cmd.fpsMode;
+          // Max LED stream FPS is hard-capped at 30 FPS to prevent Fly Proxy -> ESP32 TCP backlog.
+          if (cmd.fpsMode) fpsMode = 30;
           if (cmd.action === 'pause') paused = true;
           else if (cmd.action === 'resume') paused = false;
           else if (cmd.action === 'toggle-pause') paused = !paused;
@@ -227,7 +227,6 @@ export function createNesRomProgram(
           if (!romLoaded) return;
           if (core.getControllerMask(player) !== (mask & 0xff)) {
             core.setControllerMask(player, mask);
-            inputDirtyTicks = 2;
           }
         },
         setAudioEnabled(enabled: boolean): void {
@@ -256,19 +255,15 @@ export function createNesRomProgram(
             return lastFrame;
           }
 
-          // In 30 FPS output mode, step NES at full 60 Hz and only skip ticks that follow within
-          // 1 tick (<33ms) of an actual changed broadcast. Sparse changes (menus, puzzle games,
-          // held-button DAS/soft-drop) always land on the exact 60 Hz tick; controller input edges
-          // also force 2 consecutive 60 Hz ticks even during dense scrolling.
-          const forceForInput = inputDirtyTicks > 0;
-          if (inputDirtyTicks > 0) inputDirtyTicks--;
-          if (!forceForInput && fpsMode === 30 && hasBroadcast && tick - lastBroadcastTick < 2) {
+          // Step NES at authentic 60 Hz, and strictly cap wire broadcasts at <= 30 FPS (>= 2 ticks
+          // between changed broadcasts). Sparse changes (when >= 2 ticks have elapsed since the last
+          // changed frame) still broadcast immediately on the exact 60 Hz tick they occur.
+          if (hasBroadcast && tick - lastBroadcastTick < 2) {
             return { palette: lastFrame.palette, pixels: lastFrame.pixels, skipBroadcast: true };
           }
 
           lastFrame = displayLayer.convert(core.getFramebuffer(), readRam, displayMode, profile);
-          const changed = frameDiffersFromLastBroadcast(lastFrame);
-          if (changed || forceForInput) {
+          if (frameDiffersFromLastBroadcast(lastFrame)) {
             lastBroadcastPixels.set(lastFrame.pixels);
             lastBroadcastPalette = lastFrame.palette;
             hasBroadcast = true;
@@ -293,7 +288,6 @@ export function createNesRomProgram(
             if (parsedMask) {
               if (core.getControllerMask(parsedMask.player) !== parsedMask.mask) {
                 core.setControllerMask(parsedMask.player, parsedMask.mask);
-                inputDirtyTicks = 2;
               }
               return;
             }
@@ -309,11 +303,7 @@ export function createNesRomProgram(
 
           const mapped = CODE_TO_BUTTON[input.code] ?? CODE_TO_BUTTON[input.code.toUpperCase()];
           if (mapped) {
-            const prevMask = core.getControllerMask(1);
             core.setButton(1, mapped, input.pressed);
-            if (core.getControllerMask(1) !== prevMask) {
-              inputDirtyTicks = 2;
-            }
           }
         },
         dispose(): void {

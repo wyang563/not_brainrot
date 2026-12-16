@@ -102,8 +102,6 @@ export interface NesControllerHints {
 export interface NesDisplayProfile {
   readonly id: string;
   readonly name: string;
-  /** Default stream FPS cap for this profile (defaults to 30; sparse games like Tetris use 60). */
-  readonly defaultFpsMode?: NesFpsMode;
   readonly controllerHints?: NesControllerHints;
   matches(rom: Pick<NesRomEntry, 'sha256' | 'name' | 'fileName'>): boolean;
   render(ctx: NesDisplayRenderContext): void;

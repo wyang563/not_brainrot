@@ -420,7 +420,7 @@ describe('NES REST API & LedHub integration', () => {
       paused: false,
     });
 
-    // 5. Runtime control (mode, FPS, pause, reset) & input endpoint
+    // 5. Runtime control (mode, FPS clamped to 30 max, pause, reset) & input endpoint
     const ctrlRes = await request('/api/led/nes/control', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -429,7 +429,7 @@ describe('NES REST API & LedHub integration', () => {
     expect(ctrlRes.status).toBe(200);
     expect(getNesRuntimeState()).toMatchObject({
       displayMode: 'zoom',
-      fpsMode: 60,
+      fpsMode: 30,
       paused: true,
     });
 

@@ -688,22 +688,9 @@ export function LedPage({
 
               <div class="flex items-center justify-between text-xs">
                 <span class="font-bold uppercase tracking-wider text-neutral-400">Stream FPS</span>
-                <div class="inline-flex rounded-md border border-neutral-700 overflow-hidden">
-                  {([60, 30] as const).map((fps) => (
-                    <button
-                      type="button"
-                      data-nes-fps={fps}
-                      aria-pressed={activeNes?.fpsMode === fps ? 'true' : 'false'}
-                      class={`h-7 px-2.5 font-mono text-xs font-semibold ${
-                        activeNes?.fpsMode === fps
-                          ? 'bg-red-600 text-white'
-                          : 'bg-neutral-900 text-neutral-300'
-                      }`}
-                    >
-                      {fps}fps
-                    </button>
-                  ))}
-                </div>
+                <span class="inline-flex items-center h-7 px-2.5 rounded-md border border-neutral-700 bg-neutral-900 font-mono text-xs font-semibold text-neutral-200">
+                  30fps max
+                </span>
               </div>
 
               <div class="flex items-center gap-2">

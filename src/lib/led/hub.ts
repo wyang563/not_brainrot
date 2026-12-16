@@ -68,7 +68,10 @@ interface DeviceConn {
 
 // Keep Node-side WS send queue tiny (~2 frames max) so stale frames never pile up ahead of the ESP32.
 const MAX_BUFFERED_BYTES = 6 * 1024;
-// Lightweight RFC 6455 WebSocket ping keeps Fly.io / NAT / Wi-Fi connections alive without 3 KB idle frames.
+// Hard global ceiling for LED wire broadcasts so Fly Proxy -> ESP32 Wi-Fi/TLS never backs up.
+export const MAX_BROADCAST_FPS = 30;
+const MIN_BROADCAST_INTERVAL_MS = 1000 / MAX_BROADCAST_FPS - 1; // 1 ms timer-jitter slack for native 30 FPS programs
+// Lightweight RFC 6455 WebSocket ping for browser viewers (ESP32 runs its own 20 s client-side ping).
 const WS_PING_INTERVAL_MS = 20_000;
 const DROP_WARN_INTERVAL_MS = 5_000;
 const FRAME_POOL_SIZE = 16;
@@ -124,6 +127,7 @@ export class LedHub {
   private lastFrameMsg: Uint8Array | null = null;
   private lastSentPixels: Uint8Array | null = null;
   private lastSentPixelsValid = false;
+  private lastFrameBroadcastAtMs = 0;
   private deviceFramesSent = 0;
   private deviceFramesDropped = 0;
   private framesSkippedIdentical = 0;
@@ -144,11 +148,14 @@ export class LedHub {
   getStatus(authRequired: boolean): LedStatus {
     const nes = this.power ? getNesRuntimeState() : null;
     const reportedFps = this.power
-      ? nes
-        ? nes.paused
-          ? 0
-          : nes.fpsMode
-        : (this.instance?.fps ?? 0)
+      ? Math.min(
+          MAX_BROADCAST_FPS,
+          nes
+            ? nes.paused
+              ? 0
+              : nes.fpsMode
+            : (this.instance?.fps ?? 0),
+        )
       : 0;
     return {
       authRequired,
@@ -446,6 +453,7 @@ export class LedHub {
     this.videoPausedViewers.clear();
     this.viewerControllerMasks.clear();
     this.lastSentPixelsValid = false;
+    this.lastFrameBroadcastAtMs = 0;
     this.deviceFramesSent = 0;
     this.deviceFramesDropped = 0;
     this.framesSkippedIdentical = 0;
@@ -481,6 +489,7 @@ export class LedHub {
       new Uint8Array(this.width * this.height),
     );
     this.lastSentPixelsValid = false;
+    this.lastFrameBroadcastAtMs = 0;
   }
 
   private startActiveProgram(): void {
@@ -494,6 +503,7 @@ export class LedHub {
     this.tick = 0;
     this.lastPalette = null;
     this.lastSentPixelsValid = false;
+    this.lastFrameBroadcastAtMs = 0;
     this.pushTick(true, true);
     this.updateLoop();
   }
@@ -550,13 +560,8 @@ export class LedHub {
         this.stopPingTimer();
         return;
       }
-      if (this.device && this.device.ws.readyState === WebSocket.OPEN) {
-        try {
-          this.device.ws.ping();
-        } catch {
-          // ignore
-        }
-      }
+      // Ping browser viewers only; ESP32 already runs its own 20 s client-side ping/pong loop
+      // so avoiding unsolicited server->ESP32 pings avoids synchronous PONG writes on Core 0.
       for (const viewer of this.viewers) {
         if (viewer.readyState === WebSocket.OPEN) {
           try {
@@ -654,6 +659,18 @@ export class LedHub {
       return;
     }
 
+    // Hard 30 FPS max wire broadcast cap (unless forcePalette, e.g. initial snapshot / program switch).
+    // Deferring before updating lastSentPixels ensures the next eligible tick still sees all pixel diffs.
+    const now = performance.now();
+    if (
+      !forcePalette &&
+      sendToClients &&
+      this.lastFrameBroadcastAtMs > 0 &&
+      now - this.lastFrameBroadcastAtMs < MIN_BROADCAST_INTERVAL_MS
+    ) {
+      return;
+    }
+
     if (!this.lastSentPixels || this.lastSentPixels.length !== maskedPixels.length) {
       this.lastSentPixels = new Uint8Array(maskedPixels.length);
     }
@@ -673,6 +690,7 @@ export class LedHub {
     );
 
     if (!sendToClients) return;
+    this.lastFrameBroadcastAtMs = now;
     if (paletteChanged && this.lastPaletteMsg) {
       this.broadcastBinary(this.lastPaletteMsg, true, false);
     }

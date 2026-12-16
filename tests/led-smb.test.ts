@@ -310,10 +310,10 @@ describe('Super Mario Bros. RAM reader, display profile & registry', () => {
     expect(tetrisPortraitProfile.controllerHints?.defaultAbBridge).toBe(false);
   });
 
-  it('uses changed-frame aware 30 FPS pacing with 2-tick input bypass and defaults Tetris to 60 FPS', () => {
+  it('enforces hard 30 FPS max pacing for dense frames while delivering sparse odd-tick updates immediately', () => {
     const saved = saveNesRom({ fileName: 'BypassTest.nes', bytes: buildMinimalNromRom(), name: 'Bypass Test' });
 
-    // 1. Dense changing frames in 30 FPS mode throttle to <=30 FPS while bypassing for 2 ticks on input changes
+    // 1. Dense changing frames strictly cap at <= 30 FPS even with controller input activity
     let frameSeq = 0;
     const fb = new Uint32Array(NES_WIDTH * NES_HEIGHT);
     const masks: Record<1 | 2, number> = { 1: 0, 2: 0 };
@@ -326,7 +326,8 @@ describe('Super Mario Bros. RAM reader, display profile & registry', () => {
         },
         stepFrame() {
           frameSeq++;
-          fb.fill(frameSeq & 1 ? 0x00ff0000 : 0x0000ff00);
+          const colors = [0x00ff0000, 0x0000ff00, 0x000000ff];
+          fb.fill(colors[frameSeq % colors.length]);
         },
         setControllerMask(p, m) {
           masks[p] = m;
@@ -354,26 +355,20 @@ describe('Super Mario Bros. RAM reader, display profile & registry', () => {
 
     // Tick 0: initial broadcast
     expect(inst.render(0).skipBroadcast).toBeFalsy();
-    // Tick 1 (<2 ticks after tick 0): skipped in 30 FPS mode
+    // Tick 1 (<2 ticks after tick 0): skipped to maintain <= 30 FPS
     expect(inst.render(1).skipBroadcast).toBe(true);
     // Tick 2 (>=2 ticks after tick 0): broadcast
     expect(inst.render(2).skipBroadcast).toBeFalsy();
 
-    // Input change -> forces 2 consecutive 60 Hz ticks (tick 3 AND tick 4)
+    // Even with controller input changes, wire rate never exceeds 30 FPS (>= 2 ticks between broadcasts)
     inst.onInput?.({ type: 'action', code: `mask:1:${NES_BUTTON_A}`, pressed: true });
-    expect(inst.render(3).skipBroadcast).toBeFalsy(); // tick 1 of 2 (bypass!)
-    expect(inst.render(4).skipBroadcast).toBeFalsy(); // tick 2 of 2
-    expect(inst.render(5).skipBroadcast).toBe(true); // 30 FPS spacing resumes (5 - 4 < 2)
-
-    // Input change right before tick 6 forces ticks 6 & 7, then spaces tick 8 (8 - 7 < 2) and resumes tick 9
-    inst.onInput?.({ type: 'action', code: `mask:1:${NES_BUTTON_A | NES_BUTTON_RIGHT}`, pressed: true });
-    expect(inst.render(6).skipBroadcast).toBeFalsy(); // poll frame
-    expect(inst.render(7).skipBroadcast).toBeFalsy(); // physics displacement frame
-    expect(inst.render(8).skipBroadcast).toBe(true); // spaced 1 tick after tick 7
-    expect(inst.render(9).skipBroadcast).toBeFalsy();
+    expect(inst.render(3).skipBroadcast).toBe(true);
+    expect(inst.render(4).skipBroadcast).toBeFalsy();
+    expect(inst.render(5).skipBroadcast).toBe(true);
+    expect(inst.render(6).skipBroadcast).toBeFalsy();
     inst.dispose?.();
 
-    // 2. Sparse updates in 30 FPS mode land immediately on odd ticks (zero odd-tick lag!)
+    // 2. Sparse updates land immediately on odd ticks (zero odd-tick lag when >= 2 ticks since last change)
     let sparseTick = 0;
     const sparseFb = new Uint32Array(NES_WIDTH * NES_HEIGHT);
     const sparseProg = createNesRomProgram(saved, {
@@ -416,13 +411,12 @@ describe('Super Mario Bros. RAM reader, display profile & registry', () => {
     expect(sparseInst.render(6).skipBroadcast).toBe(true); // now spaced after tick 5's real change
     sparseInst.dispose?.();
 
-    // 3. Tetris profile defaults to native 60 FPS out of the box
-    expect(tetrisPortraitProfile.defaultFpsMode).toBe(60);
+    // 3. Tetris also stays capped at 30 FPS max
     const tetrisSaved = saveNesRom({ fileName: 'TetrisTest.nes', bytes: buildMinimalNromRom(), name: 'Tetris Test' });
     const tetrisProg = createNesRomProgram(tetrisSaved, { profile: tetrisPortraitProfile });
     const tetrisInst = tetrisProg.create(64, 96);
     expect(tetrisInst.render(0).skipBroadcast).toBeFalsy();
-    expect(tetrisInst.render(1).skipBroadcast).toBeFalsy();
+    expect(tetrisInst.render(1).skipBroadcast).toBe(true);
     tetrisInst.dispose?.();
   });
 
