@@ -70,7 +70,10 @@ interface DeviceConn {
 const MAX_BUFFERED_BYTES = 6 * 1024;
 // Hard global ceiling for LED wire broadcasts so Fly Proxy -> ESP32 Wi-Fi/TLS never backs up.
 export const MAX_BROADCAST_FPS = 30;
-const MIN_BROADCAST_INTERVAL_MS = 1000 / MAX_BROADCAST_FPS - 1; // 1 ms timer-jitter slack for native 30 FPS programs
+const BROADCAST_PERIOD_MS = 1000 / MAX_BROADCAST_FPS;
+// Allow ±4 ms OS setTimeout jitter so native 30 FPS programs & 60 Hz NES never drop on-time frames,
+// while still preventing back-to-back 60 Hz (16.7 ms) frames and capping sustained rate at 30.0 FPS.
+const BROADCAST_JITTER_SLACK_MS = 4;
 // Lightweight RFC 6455 WebSocket ping for browser viewers (ESP32 runs its own 20 s client-side ping).
 const WS_PING_INTERVAL_MS = 20_000;
 const DROP_WARN_INTERVAL_MS = 5_000;
@@ -127,7 +130,7 @@ export class LedHub {
   private lastFrameMsg: Uint8Array | null = null;
   private lastSentPixels: Uint8Array | null = null;
   private lastSentPixelsValid = false;
-  private lastFrameBroadcastAtMs = 0;
+  private nextBroadcastSlotMs = 0;
   private deviceFramesSent = 0;
   private deviceFramesDropped = 0;
   private framesSkippedIdentical = 0;
@@ -453,7 +456,7 @@ export class LedHub {
     this.videoPausedViewers.clear();
     this.viewerControllerMasks.clear();
     this.lastSentPixelsValid = false;
-    this.lastFrameBroadcastAtMs = 0;
+    this.nextBroadcastSlotMs = 0;
     this.deviceFramesSent = 0;
     this.deviceFramesDropped = 0;
     this.framesSkippedIdentical = 0;
@@ -489,7 +492,7 @@ export class LedHub {
       new Uint8Array(this.width * this.height),
     );
     this.lastSentPixelsValid = false;
-    this.lastFrameBroadcastAtMs = 0;
+    this.nextBroadcastSlotMs = 0;
   }
 
   private startActiveProgram(): void {
@@ -503,7 +506,7 @@ export class LedHub {
     this.tick = 0;
     this.lastPalette = null;
     this.lastSentPixelsValid = false;
-    this.lastFrameBroadcastAtMs = 0;
+    this.nextBroadcastSlotMs = 0;
     this.pushTick(true, true);
     this.updateLoop();
   }
@@ -659,14 +662,15 @@ export class LedHub {
       return;
     }
 
-    // Hard 30 FPS max wire broadcast cap (unless forcePalette, e.g. initial snapshot / program switch).
-    // Deferring before updating lastSentPixels ensures the next eligible tick still sees all pixel diffs.
+    // Hard 30 FPS max wire broadcast pacer (unless forcePalette, e.g. initial snapshot / program switch).
+    // Uses a paced slot clock (rather than a strict `now - last < 32.3 ms` gap) so ±4 ms OS timer jitter
+    // never drops native 30 FPS frames, while sustained rate stays strictly <= 30.0 FPS with no 16.7 ms bursts.
     const now = performance.now();
     if (
       !forcePalette &&
       sendToClients &&
-      this.lastFrameBroadcastAtMs > 0 &&
-      now - this.lastFrameBroadcastAtMs < MIN_BROADCAST_INTERVAL_MS
+      this.nextBroadcastSlotMs > 0 &&
+      now < this.nextBroadcastSlotMs - BROADCAST_JITTER_SLACK_MS
     ) {
       return;
     }
@@ -690,7 +694,12 @@ export class LedHub {
     );
 
     if (!sendToClients) return;
-    this.lastFrameBroadcastAtMs = now;
+    if (this.nextBroadcastSlotMs === 0 || now > this.nextBroadcastSlotMs + BROADCAST_PERIOD_MS) {
+      // Idle snap: never accumulate burst credits across idle gaps.
+      this.nextBroadcastSlotMs = now + BROADCAST_PERIOD_MS;
+    } else {
+      this.nextBroadcastSlotMs += BROADCAST_PERIOD_MS;
+    }
     if (paletteChanged && this.lastPaletteMsg) {
       this.broadcastBinary(this.lastPaletteMsg, true, false);
     }
