@@ -9,7 +9,7 @@ function isYouTubeRssUrl(value: string): boolean {
   return new URL(value).pathname === '/feeds/videos.xml';
 }
 
-export const FeedUrlSchema = z
+const FeedUrlSchema = z
   .string()
   .trim()
   .min(1)
@@ -66,7 +66,11 @@ export const TopicSchema = z
   .min(1)
   .max(50)
   .regex(/^[A-Z0-9_]+$/, 'Topic slug must be uppercase letters, digits, or underscores');
-export const TopicLabelSchema = z.string().min(1).max(50);
+const TopicLabelSchema = z.string().min(1).max(50);
+
+export function isValidTopicFilter(topic: string | undefined): boolean {
+  return !topic || topic === 'ALL' || TopicSchema.safeParse(topic).success;
+}
 
 export const CreateTopicSchema = z.object({
   slug: TopicSchema,
@@ -141,13 +145,3 @@ export const UpdateSavedLinkSchema = z.object({
 export const RefreshBodySchema = z.object({
   feedId: z.string().optional(),
 });
-
-export const ArchiveQuerySchema = z.object({
-  url: z.string().url(),
-});
-
-export type CreateFeedInput = z.infer<typeof CreateFeedSchema>;
-export type UpdateFeedInput = z.infer<typeof UpdateFeedSchema>;
-export type CreateSavedLinkInput = z.infer<typeof CreateSavedLinkSchema>;
-export type UpdateSavedLinkInput = z.infer<typeof UpdateSavedLinkSchema>;
-export type CreateTopicInput = z.infer<typeof CreateTopicSchema>;

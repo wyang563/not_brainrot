@@ -1,3 +1,5 @@
+import { drawBitmapText } from '../../pixel-font';
+import { drawHLine, setPixel as setPx } from '../../pixels';
 import type { LedFrame } from '../../program';
 import type { Palette } from '../../protocol';
 import { TETROMINO_DIGIT_TILINGS, type TetrominoKind } from './tetrominoes';
@@ -45,48 +47,6 @@ const PIECE_COLOR: Record<TetrominoKind, number> = {
   L: 10,
 };
 
-const FONT_3X5: Record<string, readonly string[]> = {
-  '0': ['111', '101', '101', '101', '111'],
-  '1': ['010', '110', '010', '010', '111'],
-  '2': ['111', '001', '111', '100', '111'],
-  '3': ['111', '001', '111', '001', '111'],
-  '4': ['101', '101', '111', '001', '001'],
-  '5': ['111', '100', '111', '001', '111'],
-  '6': ['111', '100', '111', '101', '111'],
-  '7': ['111', '001', '010', '010', '010'],
-  '8': ['111', '101', '111', '101', '111'],
-  '9': ['111', '101', '111', '001', '111'],
-  A: ['010', '101', '111', '101', '101'],
-  B: ['110', '101', '110', '101', '110'],
-  C: ['011', '100', '100', '100', '011'],
-  D: ['110', '101', '101', '101', '110'],
-  E: ['111', '100', '110', '100', '111'],
-  F: ['111', '100', '110', '100', '100'],
-  G: ['011', '100', '101', '101', '011'],
-  H: ['101', '101', '111', '101', '101'],
-  I: ['111', '010', '010', '010', '111'],
-  J: ['001', '001', '001', '101', '010'],
-  K: ['101', '101', '110', '101', '101'],
-  L: ['100', '100', '100', '100', '111'],
-  M: ['101', '111', '111', '101', '101'],
-  N: ['1001', '1101', '1011', '1001', '1001'],
-  O: ['010', '101', '101', '101', '010'],
-  P: ['110', '101', '110', '100', '100'],
-  Q: ['010', '101', '101', '111', '011'],
-  R: ['110', '101', '110', '101', '101'],
-  S: ['011', '100', '010', '001', '110'],
-  T: ['111', '010', '010', '010', '010'],
-  U: ['101', '101', '101', '101', '111'],
-  V: ['101', '101', '101', '101', '010'],
-  W: ['10001', '10001', '10101', '11011', '10001'],
-  X: ['101', '101', '010', '101', '101'],
-  Y: ['101', '101', '010', '010', '010'],
-  Z: ['111', '001', '010', '100', '111'],
-  ':': ['0', '1', '0', '1', '0'],
-  '-': ['000', '000', '111', '000', '000'],
-  ' ': ['00', '00', '00', '00', '00'],
-};
-
 const ICON_TRIANGLE_UP_5X5 = ['.....', '..1..', '.111.', '11111', '.....'];
 const ICON_TRIANGLE_DOWN_5X5 = ['.....', '11111', '.111.', '..1..', '.....'];
 
@@ -97,23 +57,6 @@ const DIGIT_SLOTS: ReadonlyArray<readonly [number, number, number, number, numbe
   [2, 6, 48, 0.7, 4.4],
   [3, 34, 48, 1.05, 4.75],
 ];
-
-function setPx(buf: Uint8Array, w: number, h: number, x: number, y: number, color: number): void {
-  if (x >= 0 && x < w && y >= 0 && y < h) {
-    buf[y * w + x] = color & 0x0f;
-  }
-}
-
-function drawHLine(buf: Uint8Array, w: number, h: number, x0: number, x1: number, y: number, color: number): void {
-  if (y < 0 || y >= h) return;
-  const lo = Math.max(0, x0);
-  const hi = Math.min(w - 1, x1);
-  const rowOff = y * w;
-  const c = color & 0x0f;
-  for (let x = lo; x <= hi; x++) {
-    buf[rowOff + x] = c;
-  }
-}
 
 function fillRoundedRect(
   buf: Uint8Array,
@@ -135,23 +78,6 @@ function fillRoundedRect(
         setPx(buf, w, h, px, py, color);
       }
     }
-  }
-}
-
-function drawText(buf: Uint8Array, w: number, h: number, x: number, y: number, text: string, color: number): void {
-  let cx = x;
-  const upper = text.toUpperCase();
-  for (let i = 0; i < upper.length; i++) {
-    const glyph = FONT_3X5[upper[i]] ?? FONT_3X5[' '];
-    for (let gy = 0; gy < glyph.length; gy++) {
-      const row = glyph[gy];
-      for (let gx = 0; gx < row.length; gx++) {
-        if (row[gx] === '1') {
-          setPx(buf, w, h, cx + gx, y + gy, color);
-        }
-      }
-    }
-    cx += glyph[0].length + 1;
   }
 }
 
@@ -192,9 +118,9 @@ export function renderTetrisClockFrame(
   pixels.fill(1);
 
   // Top header: date (left) + AM/PM pill (right)
-  drawText(pixels, width, height, 5, 3, input.dateLabel, 12);
+  drawBitmapText(pixels, width, height, 5, 3, input.dateLabel, 12);
   fillRoundedRect(pixels, width, height, 47, 2, 12, 7, 1, 15);
-  drawText(pixels, width, height, 49, 3, input.ampm, 4);
+  drawBitmapText(pixels, width, height, 49, 3, input.ampm, 4);
 
   // Recessed rounded bays for HH (y=11..44) and MM (y=47..80)
   fillRoundedRect(pixels, width, height, 4, 11, 56, 34, 2, 2);
@@ -262,7 +188,7 @@ export function renderTetrisClockFrame(
       if (row[gx] === '1') setPx(pixels, width, height, 8 + gx, 88 + gy, 5);
     }
   }
-  drawText(pixels, width, height, 14, 88, input.sunriseLabel, 14);
+  drawBitmapText(pixels, width, height, 14, 88, input.sunriseLabel, 14);
 
   for (let gy = 0; gy < ICON_TRIANGLE_DOWN_5X5.length; gy++) {
     const row = ICON_TRIANGLE_DOWN_5X5[gy];
@@ -270,7 +196,7 @@ export function renderTetrisClockFrame(
       if (row[gx] === '1') setPx(pixels, width, height, 37 + gx, 88 + gy, 10);
     }
   }
-  drawText(pixels, width, height, 43, 88, input.sunsetLabel, 12);
+  drawBitmapText(pixels, width, height, 43, 88, input.sunsetLabel, 12);
 
   return { palette: TETRIS_CLOCK_PALETTE, pixels };
 }

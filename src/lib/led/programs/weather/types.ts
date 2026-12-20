@@ -1,10 +1,4 @@
-import {
-  DEFAULT_LED_LOCATION,
-  LED_LOCATION_PRESETS,
-  formatDetailedLocation,
-  type LedLocation,
-  type LedLocationSource,
-} from '../../location';
+import type { LedLocation } from '../../location';
 
 export type WeatherConditionKind =
   | 'sunny'
@@ -16,7 +10,6 @@ export type WeatherConditionKind =
   | 'snow'
   | 'clear_night';
 
-export type WeatherLocationSource = LedLocationSource;
 export type WeatherLocation = LedLocation;
 
 export interface WeatherHourlyPoint {
@@ -42,7 +35,3 @@ export interface WeatherSnapshot {
   hourly: WeatherHourlyPoint[];
   fetchedAt: number;
 }
-
-export const DEFAULT_WEATHER_LOCATION: LedLocation = DEFAULT_LED_LOCATION;
-export const WEATHER_LOCATION_PRESETS: readonly LedLocation[] = LED_LOCATION_PRESETS;
-export { formatDetailedLocation };

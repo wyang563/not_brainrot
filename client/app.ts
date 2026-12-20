@@ -4,6 +4,7 @@
 
 import { holdAutoplay, initYouTube, playerLive, scheduleAutoplay, stopPlayer, stopPlayerIn, tapVideo, toggleAutoplay, watchVideos } from './youtube';
 import { maybeBackgroundSyncLocation, syncLedPage } from './led';
+import { cleanUrl } from '../src/lib/archive';
 
 type Sort = 'recommended' | 'new' | 'random';
 type Kind = 'feed' | 'saved' | 'manage' | 'led';
@@ -310,13 +311,6 @@ async function api<T = unknown>(method: string, url: string, body?: unknown): Pr
 const errMsg = (err: unknown, fallback: string) => (err instanceof Error && err.message !== 'Failed' ? err.message : fallback);
 
 // ---------- card actions ----------
-
-function cleanUrl(input: string): string {
-  const u = new URL(input);
-  u.search = '';
-  u.hash = '';
-  return u.toString();
-}
 
 /** The item URL exactly as stored: the raw href of the card's first link (or data-href when it isn't http). */
 function linkOf(card: HTMLElement): string {

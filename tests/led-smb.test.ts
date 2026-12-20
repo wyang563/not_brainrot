@@ -1,7 +1,6 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ledHub } from '../src/lib/led/hub';
 import {
   JsnesEngine,
@@ -12,12 +11,10 @@ import {
   NES_HEIGHT,
   NES_WIDTH,
   NesDisplayLayer,
-  clearNesRomCache,
   createNesRomProgram,
   getNesRuntimeState,
   packBgr24,
   saveNesRom,
-  setGlobalNesAudioEnabled,
 } from '../src/lib/led/nes';
 import {
   NES_SMB_PROGRAM_ID,
@@ -32,53 +29,9 @@ import {
 } from '../src/lib/led/programs/nes-smb';
 import { tetrisPortraitProfile } from '../src/lib/led/programs/nes-tetris';
 import { getLedProgram, listLedPrograms } from '../src/lib/led/programs/registry';
-import { DEFAULT_DISABLED_PIXELS } from '../src/lib/led/protocol';
-import { resetDb } from './helpers';
+import { buildMinimalTestRom, useNesTestEnvironment } from './fixtures/nes';
 
-function buildMinimalNromRom(): Uint8Array {
-  const rom = new Uint8Array(16 + 16384 + 8192);
-  rom[0] = 0x4e;
-  rom[1] = 0x45;
-  rom[2] = 0x53;
-  rom[3] = 0x1a;
-  rom[4] = 1;
-  rom[5] = 1;
-  // Minimal infinite loop at $C000 (JMP $C000)
-  const prg = rom.subarray(16, 16 + 16384);
-  prg[0] = 0x4c;
-  prg[1] = 0x00;
-  prg[2] = 0xc0;
-  prg[0x3ffc] = 0x00;
-  prg[0x3ffd] = 0xc0;
-  return rom;
-}
-
-const ORIG_ROMS_DIR = process.env.NES_ROMS_DIR;
-let tempRomsDir = '';
-
-beforeEach(async () => {
-  resetDb();
-  tempRomsDir = mkdtempSync(path.join(tmpdir(), 'nr-smb-test-'));
-  process.env.NES_ROMS_DIR = tempRomsDir;
-  clearNesRomCache();
-  setGlobalNesAudioEnabled(false);
-  await ledHub.setPower(false);
-  ledHub.selectProgram('weather');
-  ledHub.setDisabledPixels(DEFAULT_DISABLED_PIXELS.map((p) => ({ ...p })));
-  smbPortraitProfile.reset?.();
-});
-
-afterEach(async () => {
-  await ledHub.setPower(false);
-  setGlobalNesAudioEnabled(false);
-  clearNesRomCache();
-  if (tempRomsDir) {
-    rmSync(tempRomsDir, { recursive: true, force: true });
-    tempRomsDir = '';
-  }
-  if (ORIG_ROMS_DIR === undefined) delete process.env.NES_ROMS_DIR;
-  else process.env.NES_ROMS_DIR = ORIG_ROMS_DIR;
-});
+useNesTestEnvironment('nr-smb-test-', smbPortraitProfile);
 
 describe('SmbCameraTracker asymmetric left-margin hysteresis', () => {
   it('locks to cropX=64 (100% forward lookahead) while running right and holds steady across the 20px deadzone', () => {
@@ -284,7 +237,7 @@ describe('Super Mario Bros. RAM reader, display profile & registry', () => {
   });
 
   it('registers nes-smb in registry without duplicating nes:smb and exposes per-game controllerHints', async () => {
-    saveNesRom({ fileName: 'Super Mario Bros. (Japan, USA).nes', bytes: buildMinimalNromRom(), name: 'Super Mario Bros' });
+    saveNesRom({ fileName: 'Super Mario Bros. (Japan, USA).nes', bytes: buildMinimalTestRom(), name: 'Super Mario Bros' });
 
     const programs = listLedPrograms();
     expect(programs.some((p) => p.id === NES_SMB_PROGRAM_ID && p.kind === 'nes')).toBe(true);
@@ -311,7 +264,7 @@ describe('Super Mario Bros. RAM reader, display profile & registry', () => {
   });
 
   it('bypasses 30 FPS odd-tick skip for 2 consecutive ticks on controller input changes', () => {
-    const saved = saveNesRom({ fileName: 'BypassTest.nes', bytes: buildMinimalNromRom(), name: 'Bypass Test' });
+    const saved = saveNesRom({ fileName: 'BypassTest.nes', bytes: buildMinimalTestRom(), name: 'Bypass Test' });
     const prog = createNesRomProgram(saved);
     const inst = prog.create(64, 96);
 

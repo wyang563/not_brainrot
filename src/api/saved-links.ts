@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { getDb, cuid } from '../db';
 import { fail, ok, parseJson } from '../lib/api';
-import { CreateSavedLinkSchema, TopicSchema, UpdateSavedLinkSchema } from '../lib/validations';
+import { CreateSavedLinkSchema, isValidTopicFilter, UpdateSavedLinkSchema } from '../lib/validations';
 import { topicExists } from '../lib/topics';
 import { getSavedLink, listSavedLinks } from '../lib/queries';
 
@@ -9,9 +9,7 @@ export const savedLinksApi = new Hono();
 
 savedLinksApi.get('/', (c) => {
   const topic = c.req.query('topic');
-  if (topic && topic !== 'ALL' && !TopicSchema.safeParse(topic).success) {
-    return fail(c, 'Invalid topic', 'VALIDATION_ERROR', 400);
-  }
+  if (!isValidTopicFilter(topic)) return fail(c, 'Invalid topic', 'VALIDATION_ERROR', 400);
   return ok(c, listSavedLinks(topic));
 });
 

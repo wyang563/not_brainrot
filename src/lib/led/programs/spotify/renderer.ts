@@ -1,3 +1,5 @@
+import { FONT_3X5, measureBitmapText, type PixelFont } from '../../pixel-font';
+import { fillRect, setPixel } from '../../pixels';
 import type { LedFrame } from '../../program';
 import type { Palette, Rgb } from '../../protocol';
 import { ALBUM_ART_SIZE, DEFAULT_BAR_SCALE, DEFAULT_SPOTIFY_PALETTE } from './art';
@@ -12,48 +14,10 @@ import { sampleWaveformEnvelope } from './waveform';
 
 export const SPOTIFY_FPS = 30;
 
-// Compact 3x5 Tidbyt-inspired pixel font matching weather/renderer.ts
-const FONT_3X5: Record<string, readonly string[]> = {
-  '0': ['111', '101', '101', '101', '111'],
-  '1': ['010', '110', '010', '010', '111'],
-  '2': ['111', '001', '111', '100', '111'],
-  '3': ['111', '001', '111', '001', '111'],
-  '4': ['101', '101', '111', '001', '001'],
-  '5': ['111', '100', '111', '001', '111'],
-  '6': ['111', '100', '111', '101', '111'],
-  '7': ['111', '001', '010', '010', '010'],
-  '8': ['111', '101', '111', '101', '111'],
-  '9': ['111', '101', '111', '001', '111'],
-  A: ['010', '101', '111', '101', '101'],
-  B: ['110', '101', '110', '101', '110'],
-  C: ['011', '100', '100', '100', '011'],
-  D: ['110', '101', '101', '101', '110'],
-  E: ['111', '100', '110', '100', '111'],
-  F: ['111', '100', '110', '100', '100'],
-  G: ['011', '100', '101', '101', '011'],
-  H: ['101', '101', '111', '101', '101'],
-  I: ['111', '010', '010', '010', '111'],
-  J: ['001', '001', '001', '101', '010'],
-  K: ['101', '101', '110', '101', '101'],
-  L: ['100', '100', '100', '100', '111'],
-  M: ['101', '111', '111', '101', '101'],
-  N: ['1001', '1101', '1011', '1001', '1001'],
-  O: ['010', '101', '101', '101', '010'],
-  P: ['110', '101', '110', '100', '100'],
-  Q: ['010', '101', '101', '111', '011'],
-  R: ['110', '101', '110', '101', '101'],
-  S: ['011', '100', '010', '001', '110'],
-  T: ['111', '010', '010', '010', '010'],
-  U: ['101', '101', '101', '101', '111'],
-  V: ['101', '101', '101', '101', '010'],
-  W: ['10001', '10001', '10101', '11011', '10001'],
-  X: ['101', '101', '010', '101', '101'],
-  Y: ['101', '101', '010', '010', '010'],
-  Z: ['111', '001', '010', '100', '111'],
-  ':': ['0', '1', '0', '1', '0'],
+const SPOTIFY_FONT_3X5: PixelFont = {
+  ...FONT_3X5,
   '.': ['0', '0', '0', '0', '1'],
   ',': ['0', '0', '0', '1', '1'],
-  '-': ['000', '000', '111', '000', '000'],
   '+': ['000', '010', '111', '010', '000'],
   '!': ['1', '1', '1', '0', '1'],
   '?': ['110', '001', '010', '000', '010'],
@@ -62,7 +26,6 @@ const FONT_3X5: Record<string, readonly string[]> = {
   '&': ['010', '101', '010', '101', '011'],
   '(': ['01', '10', '10', '10', '01'],
   ')': ['10', '01', '01', '01', '10'],
-  ' ': ['00', '00', '00', '00', '00'],
 };
 
 const THEME_OVERRIDES: Record<
@@ -131,14 +94,6 @@ function normalizeText(input: string): string {
     .replace(/[^A-Z0-9:.,\-+!?'/()& ]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function measureText(str: string): number {
-  let w = 0;
-  for (const ch of str) {
-    w += (FONT_3X5[ch] ?? FONT_3X5[' '])[0].length + 1;
-  }
-  return Math.max(0, w - 1);
 }
 
 function formatTime(ms: number): string {
@@ -322,19 +277,14 @@ export function renderSpotifyFrame(ctx: SpotifyRenderContext): LedFrame {
   const pixels = new Uint8Array(width * height);
   const { palette, barScale } = resolvePaletteAndScale(config.theme, albumArt);
 
-  const setPx = (x: number, y: number, c: number) => {
-    if (x >= 0 && x < width && y >= 0 && y < height) pixels[y * width + x] = c & 0x0f;
-  };
-  const rect = (x: number, y: number, w: number, h: number, c: number) => {
-    for (let dy = 0; dy < h; dy++) {
-      for (let dx = 0; dx < w; dx++) setPx(x + dx, y + dy, c);
-    }
-  };
+  const setPx = (x: number, y: number, c: number) => setPixel(pixels, width, height, x, y, c & 0x0f);
+  const rect = (x: number, y: number, w: number, h: number, c: number) =>
+    fillRect(pixels, width, height, x, y, w, h, c & 0x0f);
   const drawText = (raw: string, x: number, y: number, c: number, clipX0 = 0, clipX1 = width) => {
     const str = normalizeText(raw);
     let cx = x;
     for (const ch of str) {
-      const g = FONT_3X5[ch] ?? FONT_3X5[' '];
+      const g = SPOTIFY_FONT_3X5[ch] ?? SPOTIFY_FONT_3X5[' '];
       for (let r = 0; r < g.length; r++) {
         for (let col = 0; col < g[r].length; col++) {
           const px = cx + col;
@@ -346,7 +296,7 @@ export function renderSpotifyFrame(ctx: SpotifyRenderContext): LedFrame {
   };
   const drawScrollingText = (raw: string, y: number, c: number, clipX0 = 2, clipX1 = width - 2, animate = true) => {
     const str = normalizeText(raw);
-    const tw = measureText(str);
+    const tw = measureBitmapText(str, SPOTIFY_FONT_3X5);
     const avail = clipX1 - clipX0;
     if (tw <= avail || !animate) {
       const startX = tw <= avail ? clipX0 + Math.floor((avail - tw) / 2) : clipX0;
@@ -553,7 +503,7 @@ export function renderSpotifyFrame(ctx: SpotifyRenderContext): LedFrame {
       }
     }
     const bpmStr = String(Math.round(track.audioProfile.tempo));
-    drawText(bpmStr, cx - Math.floor(measureText(bpmStr) / 2), cy - 2, 11);
+    drawText(bpmStr, cx - Math.floor(measureBitmapText(bpmStr, SPOTIFY_FONT_3X5) / 2), cy - 2, 11);
 
     drawText(formatTime(liveProgressMs), 4, 83, 13);
     drawText(formatTime(track.durationMs), width - 19, 83, 13);

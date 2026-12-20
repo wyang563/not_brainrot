@@ -5,7 +5,6 @@ export type Topic = string;
 
 /** Which nav pill is active; derived from the path, never a URL param. */
 export type FilterType = 'FEED' | 'SAVED';
-export type FilterTopic = Topic | 'ALL';
 export type SortOrder = 'recommended' | 'new' | 'random';
 
 export interface TopicRecord {
@@ -96,12 +95,4 @@ export interface SavedLink {
   topic: Topic;
   notes: string | null;
   savedAt: string;
-}
-
-export interface ApiSuccess<T> {
-  data: T;
-}
-
-export interface ApiError {
-  error: { message: string; code: string };
 }

@@ -3,6 +3,10 @@
  * across NES display profiles (NES Tetris, Super Mario Bros., and future games).
  */
 
+import { setPixel } from '../pixels';
+
+export { setPixel };
+
 export const FONT_3X5: Readonly<Record<string, readonly number[]>> = {
   '0': [0b111, 0b101, 0b101, 0b101, 0b111],
   '1': [0b010, 0b110, 0b010, 0b010, 0b111],
@@ -55,12 +59,6 @@ export const FONT_3X5: Readonly<Record<string, readonly number[]>> = {
   '$': [0b010, 0b111, 0b010, 0b111, 0b010],
   ' ': [0, 0, 0, 0, 0],
 };
-
-export function setPixel(dst: Uint32Array, w: number, h: number, x: number, y: number, color: number): void {
-  if (x >= 0 && x < w && y >= 0 && y < h) {
-    dst[y * w + x] = color;
-  }
-}
 
 export function fillRect(
   dst: Uint32Array,

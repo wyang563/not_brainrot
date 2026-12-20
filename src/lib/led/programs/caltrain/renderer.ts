@@ -1,4 +1,6 @@
 import type { LedLocation } from '../../location';
+import { ALPHANUMERIC_3X5, type PixelFont } from '../../pixel-font';
+import { drawHLine as hline, fillRect, setPixel as setPx } from '../../pixels';
 import type { LedFrame } from '../../program';
 import type { Palette } from '../../protocol';
 import { resolveTrainTrackFrac, type CaltrainSnapshot } from './client';
@@ -117,52 +119,20 @@ const BRIDGES: readonly (readonly [number, number, number, number])[] = [
   [37.485, -122.155, 37.515, -122.088], // Dumbarton Bridge
 ];
 
-const FONT_3X5: Readonly<Record<string, readonly string[]>> = {
-  '0': ['111', '101', '101', '101', '111'],
-  '1': ['010', '110', '010', '010', '111'],
-  '2': ['111', '001', '111', '100', '111'],
-  '3': ['111', '001', '111', '001', '111'],
-  '4': ['101', '101', '111', '001', '001'],
-  '5': ['111', '100', '111', '001', '111'],
-  '6': ['111', '100', '111', '101', '111'],
+const CALTRAIN_FONT_3X5: PixelFont = {
+  ...ALPHANUMERIC_3X5,
   '7': ['111', '001', '001', '010', '010'],
-  '8': ['111', '101', '111', '101', '111'],
-  '9': ['111', '101', '111', '001', '111'],
-  A: ['010', '101', '111', '101', '101'],
-  B: ['110', '101', '110', '101', '110'],
-  C: ['011', '100', '100', '100', '011'],
-  D: ['110', '101', '101', '101', '110'],
-  E: ['111', '100', '110', '100', '111'],
-  F: ['111', '100', '110', '100', '100'],
-  G: ['011', '100', '101', '101', '011'],
-  H: ['101', '101', '111', '101', '101'],
-  I: ['111', '010', '010', '010', '111'],
-  J: ['001', '001', '001', '101', '010'],
-  K: ['101', '101', '110', '101', '101'],
-  L: ['100', '100', '100', '100', '111'],
-  M: ['101', '111', '111', '101', '101'],
   N: ['110', '101', '101', '101', '101'],
-  O: ['010', '101', '101', '101', '010'],
-  P: ['110', '101', '110', '100', '100'],
   Q: ['010', '101', '101', '011', '001'],
-  R: ['110', '101', '110', '101', '101'],
-  S: ['011', '100', '010', '001', '110'],
-  T: ['111', '010', '010', '010', '010'],
-  U: ['101', '101', '101', '101', '111'],
-  V: ['101', '101', '101', '101', '010'],
   W: ['101', '101', '111', '111', '101'],
-  X: ['101', '101', '010', '101', '101'],
-  Y: ['101', '101', '010', '010', '010'],
-  Z: ['111', '001', '010', '100', '111'],
   '-': ['00', '00', '11', '00', '00'],
   '+': ['000', '010', '111', '010', '000'],
   '.': ['0', '0', '0', '0', '1'],
-  ' ': ['00', '00', '00', '00', '00'],
 };
 
 // Proportional 3x5 overrides for Pane 2 full station names (narrower I and 1px space fit SAN FRANCISCO & MOUNTAIN VIEW cleanly).
-const PROP_FONT_3X5: Readonly<Record<string, readonly string[]>> = {
-  ...FONT_3X5,
+const PROP_FONT_3X5: PixelFont = {
+  ...CALTRAIN_FONT_3X5,
   I: ['1', '1', '1', '1', '1'],
   ' ': ['0', '0', '0', '0', '0'],
 };
@@ -270,39 +240,6 @@ function buildBaseBayMap(): Uint8Array {
 
 const BASE_BAY_MAP = buildBaseBayMap();
 
-function setPx(buf: Uint8Array, w: number, h: number, x: number, y: number, c: number): void {
-  if (x >= 0 && x < w && y >= 0 && y < h) {
-    buf[y * w + x] = c;
-  }
-}
-
-function fillRect(
-  buf: Uint8Array,
-  w: number,
-  h: number,
-  x0: number,
-  y0: number,
-  rw: number,
-  rh: number,
-  c: number,
-): void {
-  for (let y = y0; y < y0 + rh; y++) {
-    if (y < 0 || y >= h) continue;
-    const row = y * w;
-    for (let x = x0; x < x0 + rw; x++) {
-      if (x >= 0 && x < w) buf[row + x] = c;
-    }
-  }
-}
-
-function hline(buf: Uint8Array, w: number, h: number, x0: number, x1: number, y: number, c: number): void {
-  if (y < 0 || y >= h) return;
-  const row = y * w;
-  for (let x = Math.max(0, x0); x <= Math.min(w - 1, x1); x++) {
-    buf[row + x] = c;
-  }
-}
-
 function vline(buf: Uint8Array, w: number, h: number, x: number, y0: number, y1: number, c: number): void {
   if (x < 0 || x >= w) return;
   for (let y = Math.max(0, y0); y <= Math.min(h - 1, y1); y++) {
@@ -345,7 +282,7 @@ function measureText3x5(text: string, spacing = 1): number {
   let width = 0;
   const upper = text.toUpperCase();
   for (let i = 0; i < upper.length; i++) {
-    const g = FONT_3X5[upper[i]];
+    const g = CALTRAIN_FONT_3X5[upper[i]];
     width += g ? g[0].length : 2;
     if (i + 1 < upper.length) width += spacing;
   }
@@ -364,7 +301,7 @@ function drawText3x5(
 ): number {
   let x = x0;
   for (const ch of text.toUpperCase()) {
-    const g = FONT_3X5[ch];
+    const g = CALTRAIN_FONT_3X5[ch];
     if (!g) {
       x += 2;
       continue;

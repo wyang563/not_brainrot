@@ -23,7 +23,7 @@ package.json  tsconfig.json  vitest.config.ts  tailwind.config.js  build.mjs
 src/
   server.ts                 # entry: migrate, serve
   app.ts                    # createApp(): Hono — CSP, static, api, pages
-  db.ts                     # better-sqlite3 handle, migrations, cuid, tx helper
+  db.ts                     # better-sqlite3 handle, migrations, cuid
   lib/  constants.ts types.ts validations.ts api.ts utils.ts embed.ts archive.ts
         guid.ts recommendation.ts rss-fetcher.ts feed-refresh.ts topics.ts
         queries.ts            # read queries shared by API + pages
@@ -38,7 +38,7 @@ public/  manifest.json youtube_music_icon.png icons/{apple-touch-icon,icon-192,i
          favicon.ico icon.png fonts/rambla-{400,700,400i,700i}.woff2
 data/  rym_data.db rym_music_prefs.json        # copied unchanged
 tests/ *.test.ts setup.ts helpers.ts
-scripts/ seed-demo.ts bench/*                 # dev-only
+scripts/ bench/*                              # dev-only
 documentation/ framework_choice.md low_level_plan.md
 ```
 

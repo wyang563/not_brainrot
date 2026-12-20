@@ -101,37 +101,35 @@ export function getCoreTrackPoints(): readonly [number, number][] {
   return CORE_TRACK_PTS;
 }
 
+function trackSegmentAt(frac: number): { endIndex: number; progress: number } {
+  const clamped = Math.max(0, Math.min(1, frac));
+  const d = clamped * CORE_TRACK_TOTAL_PX;
+  const last = CORE_TRACK_CUM.length - 1;
+  for (let endIndex = 1; endIndex <= last; endIndex++) {
+    if (d <= CORE_TRACK_CUM[endIndex] || endIndex === last) {
+      const start = CORE_TRACK_CUM[endIndex - 1];
+      const length = Math.max(1e-6, CORE_TRACK_CUM[endIndex] - start);
+      return { endIndex, progress: (d - start) / length };
+    }
+  }
+  return { endIndex: last, progress: 1 };
+}
+
 /**
  * Convert a geographic track fraction [0..1] along SF -> SJ into a continuous station index
  * [0 .. CORE_STATIONS.length - 1] so trains align accurately between stations on Pane 2's evenly-spaced ladder.
  */
 export function trackFracToCoreStationIndex(frac: number): number {
-  const clamped = Math.max(0, Math.min(1, frac));
-  const d = clamped * CORE_TRACK_TOTAL_PX;
-  for (let i = 1; i < CORE_TRACK_CUM.length; i++) {
-    if (d <= CORE_TRACK_CUM[i] || i === CORE_TRACK_CUM.length - 1) {
-      const seg = Math.max(1e-6, CORE_TRACK_CUM[i] - CORE_TRACK_CUM[i - 1]);
-      const u = (d - CORE_TRACK_CUM[i - 1]) / seg;
-      return i - 1 + u;
-    }
-  }
-  return CORE_STATIONS.length - 1;
+  const { endIndex, progress } = trackSegmentAt(frac);
+  return endIndex - 1 + progress;
 }
 
 /** Interpolate (x, y) in 64x64 map coordinates along the SF (0.0) -> SJ (1.0) rail line. */
 export function trackFracToMapPx(frac: number): [number, number] {
-  const clamped = Math.max(0, Math.min(1, frac));
-  const d = clamped * CORE_TRACK_TOTAL_PX;
-  for (let i = 1; i < CORE_TRACK_CUM.length; i++) {
-    if (d <= CORE_TRACK_CUM[i] || i === CORE_TRACK_CUM.length - 1) {
-      const seg = Math.max(1e-6, CORE_TRACK_CUM[i] - CORE_TRACK_CUM[i - 1]);
-      const u = (d - CORE_TRACK_CUM[i - 1]) / seg;
-      const x = CORE_TRACK_PTS[i - 1][0] + u * (CORE_TRACK_PTS[i][0] - CORE_TRACK_PTS[i - 1][0]);
-      const y = CORE_TRACK_PTS[i - 1][1] + u * (CORE_TRACK_PTS[i][1] - CORE_TRACK_PTS[i - 1][1]);
-      return [x, y];
-    }
-  }
-  return CORE_TRACK_PTS[CORE_TRACK_PTS.length - 1];
+  const { endIndex, progress } = trackSegmentAt(frac);
+  const [x0, y0] = CORE_TRACK_PTS[Math.max(0, endIndex - 1)];
+  const [x1, y1] = CORE_TRACK_PTS[endIndex];
+  return [x0 + progress * (x1 - x0), y0 + progress * (y1 - y0)];
 }
 
 /** Project any real-time GPS coordinate onto the closest fraction [0..1] along the SF -> SJ rail polyline. */

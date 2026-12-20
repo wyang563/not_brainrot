@@ -14,8 +14,7 @@
     "lint": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "db:migrate": "node dist/server.mjs --migrate-only",
-    "seed:demo": "tsx scripts/seed-demo.ts"
+    "db:migrate": "node dist/server.mjs --migrate-only"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.4",
@@ -35,7 +34,6 @@
     "esbuild": "^0.28.2",
     "playwright-core": "^1.64.0",
     "tailwindcss": "3",
-    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "3"
   },

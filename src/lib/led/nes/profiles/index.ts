@@ -15,10 +15,6 @@ export function registerNesDisplayProfile(profile: NesDisplayProfile): void {
   byId.set(profile.id, profile);
 }
 
-export function listNesDisplayProfiles(): readonly NesDisplayProfile[] {
-  return profiles;
-}
-
 export function getNesDisplayProfile(id: string | null | undefined): NesDisplayProfile | null {
   if (!id) return null;
   return byId.get(id) ?? null;

@@ -1,57 +1,20 @@
+import { drawBitmapText, FONT_3X5, measureBitmapText, type PixelFont } from '../../pixel-font';
+import { drawHLine, fillRect, setPixel as setPx } from '../../pixels';
 import type { LedFrame } from '../../program';
 import type { Palette, Rgb } from '../../protocol';
 import type { WeatherConditionKind, WeatherLocation, WeatherSnapshot } from './types';
 
-// Compact 3x5 (4px for N, 5px for W) Tidbyt-inspired pixel font
-const FONT_3X5: Record<string, readonly string[]> = {
-  '0': ['111', '101', '101', '101', '111'],
-  '1': ['010', '110', '010', '010', '111'],
-  '2': ['111', '001', '111', '100', '111'],
-  '3': ['111', '001', '111', '001', '111'],
-  '4': ['101', '101', '111', '001', '001'],
-  '5': ['111', '100', '111', '001', '111'],
-  '6': ['111', '100', '111', '101', '111'],
-  '7': ['111', '001', '010', '010', '010'],
-  '8': ['111', '101', '111', '101', '111'],
-  '9': ['111', '101', '111', '001', '111'],
-  A: ['010', '101', '111', '101', '101'],
-  B: ['110', '101', '110', '101', '110'],
-  C: ['011', '100', '100', '100', '011'],
-  D: ['110', '101', '101', '101', '110'],
-  E: ['111', '100', '110', '100', '111'],
-  F: ['111', '100', '110', '100', '100'],
-  G: ['011', '100', '101', '101', '011'],
-  H: ['101', '101', '111', '101', '101'],
-  I: ['111', '010', '010', '010', '111'],
-  J: ['001', '001', '001', '101', '010'],
-  K: ['101', '101', '110', '101', '101'],
-  L: ['100', '100', '100', '100', '111'],
-  M: ['101', '111', '111', '101', '101'],
-  N: ['1001', '1101', '1011', '1001', '1001'],
-  O: ['010', '101', '101', '101', '010'],
-  P: ['110', '101', '110', '100', '100'],
-  Q: ['010', '101', '101', '111', '011'],
-  R: ['110', '101', '110', '101', '101'],
-  S: ['011', '100', '010', '001', '110'],
-  T: ['111', '010', '010', '010', '010'],
-  U: ['101', '101', '101', '101', '111'],
-  V: ['101', '101', '101', '101', '010'],
-  W: ['10001', '10001', '10101', '11011', '10001'],
-  X: ['101', '101', '010', '101', '101'],
-  Y: ['101', '101', '010', '010', '010'],
-  Z: ['111', '001', '010', '100', '111'],
-  ':': ['0', '1', '0', '1', '0'],
+const WEATHER_FONT_3X5: PixelFont = {
+  ...FONT_3X5,
   '.': ['0', '0', '0', '0', '1'],
   ',': ['0', '0', '0', '1', '1'],
-  '-': ['000', '000', '111', '000', '000'],
   '%': ['101', '001', '010', '100', '101'],
   '°': ['11', '11', '00', '00', '00'],
-  ' ': ['00', '00', '00', '00', '00'],
   '/': ['001', '001', '010', '100', '100'],
 };
 
 // Bold 7x11 digits for primary temperature display
-const FONT_BIG_DIGITS: Record<string, readonly string[]> = {
+const FONT_BIG_DIGITS: PixelFont = {
   '0': [
     '0111110',
     '1100011',
@@ -292,29 +255,6 @@ function buildSkyPalette(condition: WeatherConditionKind): Palette {
   ];
 }
 
-function setPx(buf: Uint8Array, w: number, h: number, x: number, y: number, c: number): void {
-  if (x >= 0 && x < w && y >= 0 && y < h) buf[y * w + x] = c;
-}
-
-function fillRect(
-  buf: Uint8Array,
-  w: number,
-  h: number,
-  x0: number,
-  y0: number,
-  rw: number,
-  rh: number,
-  c: number,
-): void {
-  for (let y = y0; y < y0 + rh; y++) {
-    if (y < 0 || y >= h) continue;
-    const row = y * w;
-    for (let x = x0; x < x0 + rw; x++) {
-      if (x >= 0 && x < w) buf[row + x] = c;
-    }
-  }
-}
-
 function fillRoundRect(
   buf: Uint8Array,
   w: number,
@@ -338,14 +278,6 @@ function fillCircle(buf: Uint8Array, w: number, h: number, cx: number, cy: numbe
   }
 }
 
-function drawHLine(buf: Uint8Array, w: number, h: number, x0: number, x1: number, y: number, c: number): void {
-  if (y < 0 || y >= h) return;
-  const start = Math.max(0, x0);
-  const end = Math.min(w - 1, x1);
-  const row = y * w;
-  for (let x = start; x <= end; x++) buf[row + x] = c;
-}
-
 function drawLine(
   buf: Uint8Array,
   w: number,
@@ -364,18 +296,6 @@ function drawLine(
   }
 }
 
-function measureText(text: string, font: Record<string, readonly string[]>, spacing = 1): number {
-  const upper = text.toUpperCase();
-  let total = 0;
-  for (let i = 0; i < upper.length; i++) {
-    const glyph = font[upper[i]] ?? font[' '];
-    if (!glyph) continue;
-    total += glyph[0].length;
-    if (i < upper.length - 1) total += spacing;
-  }
-  return total;
-}
-
 function drawText(
   buf: Uint8Array,
   w: number,
@@ -384,14 +304,13 @@ function drawText(
   y: number,
   text: string,
   color: number,
-  font: Record<string, readonly string[]> = FONT_3X5,
+  font: PixelFont = WEATHER_FONT_3X5,
   spacing = 1,
   outline?: number,
-): number {
-  const upper = text.toUpperCase();
-
+): void {
   // Pass 1: full 1px dark outline (halo) so bright text pops cleanly off illuminated sky LEDs
   if (outline !== undefined) {
+    const upper = text.toUpperCase();
     let ox = x;
     for (let i = 0; i < upper.length; i++) {
       const glyph = font[upper[i]] ?? font[' '];
@@ -415,23 +334,7 @@ function drawText(
     }
   }
 
-  // Pass 2: crisp foreground glyph pixels
-  let cx = x;
-  for (let i = 0; i < upper.length; i++) {
-    const glyph = font[upper[i]] ?? font[' '];
-    if (!glyph) continue;
-    const gw = glyph[0].length;
-    for (let gy = 0; gy < glyph.length; gy++) {
-      const row = glyph[gy];
-      for (let gx = 0; gx < gw; gx++) {
-        if (row[gx] === '1') {
-          setPx(buf, w, h, cx + gx, y + gy, color);
-        }
-      }
-    }
-    cx += gw + spacing;
-  }
-  return cx;
+  drawBitmapText(buf, w, h, x, y, text, color, font, spacing);
 }
 
 function drawTextCentered(
@@ -442,12 +345,9 @@ function drawTextCentered(
   y: number,
   text: string,
   color: number,
-  font: Record<string, readonly string[]> = FONT_3X5,
-  spacing = 1,
-  shadow?: number,
 ): void {
-  const tw = measureText(text, font, spacing);
-  drawText(buf, w, h, cx - Math.floor(tw / 2), y, text, color, font, spacing, shadow);
+  const tw = measureBitmapText(text, WEATHER_FONT_3X5);
+  drawBitmapText(buf, w, h, cx - Math.floor(tw / 2), y, text, color, WEATHER_FONT_3X5);
 }
 
 function drawCloud(buf: Uint8Array, w: number, h: number, x: number, y: number, cw: number, hi: number, lo: number): void {
@@ -580,7 +480,7 @@ function drawSkyBackdrop(
 
 function fitCityLabel(name: string, maxPx: number): string {
   const clean = name.trim().toUpperCase();
-  if (measureText(clean, FONT_3X5) <= maxPx) return clean;
+  if (measureBitmapText(clean, WEATHER_FONT_3X5) <= maxPx) return clean;
   // Common Bay Area / long city abbreviations that look crisp on LED panels
   const abbrevs: Record<string, string> = {
     'SAN FRANCISCO': 'SF BAY',
@@ -589,11 +489,11 @@ function fitCityLabel(name: string, maxPx: number): string {
     'HALF MOON BAY': 'HALF MOON',
     'SOUTH SAN FRANCISCO': 'SOUTH SF',
   };
-  if (abbrevs[clean] && measureText(abbrevs[clean], FONT_3X5) <= maxPx) {
+  if (abbrevs[clean] && measureBitmapText(abbrevs[clean], WEATHER_FONT_3X5) <= maxPx) {
     return abbrevs[clean];
   }
   let out = clean;
-  while (out.length > 1 && measureText(out, FONT_3X5) > maxPx) {
+  while (out.length > 1 && measureBitmapText(out, WEATHER_FONT_3X5) > maxPx) {
     out = out.slice(0, -1).trimEnd();
   }
   return out;
@@ -627,25 +527,25 @@ export function renderWeatherFrame(
   drawHLine(buf, width, height, 0, width - 1, skyHeight, 12);
 
   const cityLabel = fitCityLabel(snapshot?.location.name ?? location.name, width - 22);
-  drawText(buf, width, height, 4, 3, cityLabel, 7, FONT_3X5, 1, 0);
+  drawText(buf, width, height, 4, 3, cityLabel, 7, WEATHER_FONT_3X5, 1, 0);
 
   if (!snapshot) {
     // Loading or error state (still shows the live animated sky!)
     const dots = '.'.repeat((Math.floor(tick / 2) % 3) + 1);
     drawText(buf, width, height, 4, 13, '--°', 7, FONT_BIG_DIGITS, 1, 0);
     if (errorMessage) {
-      drawTextCentered(buf, width, height, Math.floor(width / 2), skyHeight + 14, 'NO WEATHER', 10, FONT_3X5);
-      drawTextCentered(buf, width, height, Math.floor(width / 2), skyHeight + 23, 'CHECK KEY', 13, FONT_3X5);
+      drawTextCentered(buf, width, height, Math.floor(width / 2), skyHeight + 14, 'NO WEATHER', 10);
+      drawTextCentered(buf, width, height, Math.floor(width / 2), skyHeight + 23, 'CHECK KEY', 13);
     } else {
-      drawTextCentered(buf, width, height, Math.floor(width / 2), skyHeight + 16, `LOADING${dots}`, 13, FONT_3X5);
+      drawTextCentered(buf, width, height, Math.floor(width / 2), skyHeight + 16, `LOADING${dots}`, 13);
     }
     return { palette, pixels: buf };
   }
 
   // 3. Hero temperature + H/L overlaid in upper sky with full black halo outline
   drawText(buf, width, height, 4, 11, `${snapshot.temp}°`, 7, FONT_BIG_DIGITS, 1, 0);
-  drawText(buf, width, height, 4, 25, `H${snapshot.high}`, 10, FONT_3X5, 1, 0);
-  drawText(buf, width, height, 21, 25, `L${snapshot.low}`, 11, FONT_3X5, 1, 0);
+  drawText(buf, width, height, 4, 25, `H${snapshot.high}`, 10, WEATHER_FONT_3X5, 1, 0);
+  drawText(buf, width, height, 21, 25, `L${snapshot.low}`, 11, WEATHER_FONT_3X5, 1, 0);
 
   // 4. Discreet sky-edge condition caption with contrast adapted to sky brightness (Design 2)
   const condLabel = fitCityLabel(snapshot.conditionLabel, width - 8);
@@ -654,10 +554,10 @@ export function renderWeatherFrame(
   const isLightSky = condition === 'fog' || condition === 'cloudy' || condition === 'snow' || skyLuminance >= 105;
   if (isLightSky) {
     // Dark ink text against light/misty sky with crisp bright halo
-    drawText(buf, width, height, 4, skyHeight - 8, condLabel, 0, FONT_3X5, 1, 6);
+    drawText(buf, width, height, 4, skyHeight - 8, condLabel, 0, WEATHER_FONT_3X5, 1, 6);
   } else {
     // Crisp bright white against dark/night/deep-blue sky with true-black halo
-    drawText(buf, width, height, 4, skyHeight - 8, condLabel, 7, FONT_3X5, 1, 0);
+    drawText(buf, width, height, 4, skyHeight - 8, condLabel, 7, WEATHER_FONT_3X5, 1, 0);
   }
 
   // 5. Pure spacious Day Temperature Curve Graph filling the dark lower tray
@@ -710,23 +610,23 @@ export function renderWeatherFrame(
       setPx(buf, width, height, pt.px, pt.py, 7);
 
       const tText = `${pt.temp}`;
-      const tw = measureText(tText, FONT_3X5);
+      const tw = measureBitmapText(tText, WEATHER_FONT_3X5);
       const tx = Math.max(1, Math.min(width - tw - 1, pt.px - Math.floor(tw / 2)));
       const ty = Math.max(labelTopLimit, pt.py - 8);
-      drawText(buf, width, height, tx, ty, tText, 7, FONT_3X5, 1, 4);
+      drawText(buf, width, height, tx, ty, tText, 7, WEATHER_FONT_3X5, 1, 4);
     }
 
     // Time axis labels (start, mid, end)
     const labelY = height - 7;
-    drawText(buf, width, height, 2, labelY, pts[0].label, 13, FONT_3X5);
+    drawText(buf, width, height, 2, labelY, pts[0].label, 13, WEATHER_FONT_3X5);
     if (pts.length >= 3) {
       const midIdx = Math.floor((pts.length - 1) / 2);
-      drawTextCentered(buf, width, height, Math.floor(width / 2), labelY, pts[midIdx].label, 13, FONT_3X5);
+      drawTextCentered(buf, width, height, Math.floor(width / 2), labelY, pts[midIdx].label, 13);
     }
     if (pts.length >= 2) {
       const lastLabel = pts[pts.length - 1].label;
-      const lw = measureText(lastLabel, FONT_3X5);
-      drawText(buf, width, height, width - lw - 2, labelY, lastLabel, 13, FONT_3X5);
+      const lw = measureBitmapText(lastLabel, WEATHER_FONT_3X5);
+      drawText(buf, width, height, width - lw - 2, labelY, lastLabel, 13, WEATHER_FONT_3X5);
     }
   }
 

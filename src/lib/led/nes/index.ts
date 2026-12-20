@@ -1,8 +1,11 @@
 import type { LedFrame, LedProgramDefinition, LedProgramInput, LedProgramInstance } from '../program';
+import type { Rgb } from '../protocol';
 import { BLACK_PALETTE } from '../protocol';
 import { NesDisplayLayer } from './display-layer';
 import { JsnesEngine } from './engine';
-import { getNesDisplayProfile, matchNesDisplayProfile } from './profiles';
+import { drawTextCentered3x5 } from './hud-primitives';
+import { LedPaletteMapper, packBgr24 } from './palette';
+import { getNesDisplayProfile, matchNesDisplayProfile, registerNesDisplayProfile } from './profiles';
 import { getNesRom, listNesRoms, parseNesProgramId, readNesRomBytes } from './roms';
 import {
   NES_NATIVE_FPS,
@@ -297,8 +300,57 @@ export function createNesRomProgram(
   };
 }
 
-export function listNesPrograms(): LedProgramDefinition[] {
-  return listNesRoms().map((rom) => createNesRomProgram(rom));
+interface BuiltInNesProgramOptions {
+  id: string;
+  name: string;
+  description: string;
+  profile: NesDisplayProfile;
+  romIds: readonly string[];
+  missingRom: {
+    title: string;
+    titleColor: Rgb;
+    titleY?: number;
+    warningColor: Rgb;
+    fileName: string;
+    fileNameColor?: Rgb;
+  };
+}
+
+interface BuiltInNesProgram extends LedProgramDefinition {
+  findRom(roms: readonly NesRomEntry[]): NesRomEntry | null;
+}
+
+export function createBuiltInNesProgram({
+  id, name, description, profile, romIds, missingRom,
+}: BuiltInNesProgramOptions): BuiltInNesProgram {
+  registerNesDisplayProfile(profile);
+
+  const findRom = (roms: readonly NesRomEntry[]) =>
+    roms.find((rom) => romIds.includes(rom.id)) ?? roms.find((rom) => profile.matches(rom)) ?? null;
+
+  return {
+    id,
+    name,
+    kind: 'nes',
+    description,
+    findRom,
+    create(width, height) {
+      const rom = findRom(listNesRoms());
+      if (rom) {
+        return createNesRomProgram({ ...rom, programId: id, name, profileId: profile.id }, { profile }).create(width, height);
+      }
+
+      const { title, titleColor, titleY = 18, warningColor, fileName, fileNameColor = [220, 224, 232] } = missingRom;
+      const rgb = new Uint32Array(width * height);
+      drawTextCentered3x5(rgb, width, height, title, titleY, packBgr24(...titleColor));
+      drawTextCentered3x5(rgb, width, height, 'NO ROM', 38, packBgr24(...warningColor));
+      drawTextCentered3x5(rgb, width, height, `PUT ${fileName}`, 52, packBgr24(...fileNameColor));
+      drawTextCentered3x5(rgb, width, height, 'IN /DATA/', 62, packBgr24(150, 165, 190));
+      drawTextCentered3x5(rgb, width, height, 'NES-ROMS', 70, packBgr24(150, 165, 190));
+      const frame = new LedPaletteMapper().map(rgb, new Uint8Array(rgb.length));
+      return { fps: 0, render: () => frame };
+    },
+  };
 }
 
 export function getNesProgram(programId: string): LedProgramDefinition | undefined {

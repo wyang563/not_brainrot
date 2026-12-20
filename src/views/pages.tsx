@@ -1,8 +1,7 @@
-import { raw } from 'hono/html';
 import type { Child } from 'hono/jsx';
 import type { FeedDTO, FeedItemDTO, FeedOption, SavedLinkDTO } from '../lib/queries';
 import type { FilterType, SortOrder, TopicRecord, YouTubeFeedInfo } from '../lib/types';
-import { assets } from '../assets';
+import { PageDocument } from './document';
 import {
   EmptyState,
   FeedCard,
@@ -21,57 +20,25 @@ const TYPE_OPTIONS: { value: FilterType; label: string }[] = [
 
 const SORT_LABELS = { recommended: 'Hot', new: 'New' } as const;
 
-/** URL for a (view, topic) pair: Saved → /saved, Feed → /; only `topic` goes in the query (spec §8.2). */
-export function viewHref(type: FilterType, topic: string): string {
+/** URL for a topic view, optionally narrowed to a single feed on the Feed page. */
+function viewHref(type: FilterType, topic: string, feedId?: string): string {
   const path = type === 'SAVED' ? '/saved' : '/';
-  const sp = new URLSearchParams();
-  if (topic !== 'ALL') sp.set('topic', topic);
-  const q = sp.toString();
-  return q ? `${path}?${q}` : path;
-}
-
-/** URL for a feed filtered to one topic and (optionally) one feed. */
-export function feedHref(topic: string, feedId?: string): string {
   const sp = new URLSearchParams();
   if (topic !== 'ALL') sp.set('topic', topic);
   if (feedId) sp.set('feedId', feedId);
   const q = sp.toString();
-  return q ? `/?${q}` : '/';
+  return q ? `${path}?${q}` : path;
 }
 
 export function Document({ children }: { children: Child }) {
-  const { css, js, build } = assets();
   return (
-    <>
-      {raw('<!doctype html>')}
-      <html lang="en" data-build={build}>
-        <head>
-          <meta charset="utf-8" />
-          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-          <meta name="theme-color" content="#0a0a0a" />
-          <title>not-brainrot</title>
-          <meta name="description" content="Personal RSS feed compiler" />
-          <link rel="manifest" href="/manifest.json" />
-          <meta name="mobile-web-app-capable" content="yes" />
-          <meta name="apple-mobile-web-app-capable" content="yes" />
-          <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-          <meta name="apple-mobile-web-app-title" content="not-brainrot" />
-          <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-          <link rel="icon" href="/favicon.ico" sizes="any" />
-          <link rel="preload" href="/fonts/rambla-400.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
-          <link rel="preload" href="/fonts/rambla-700.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
-          <style>{raw(css)}</style>
-          <script src={js} defer></script>
-        </head>
-        <body class="bg-background text-foreground min-h-screen font-rambla antialiased">
-          <div id="app" data-rendered={Date.now()}>
-            {children}
-          </div>
-          {/* Outside #app, so view swaps keep it (client/app.ts openViewer). */}
-          <RedlibViewer />
-        </body>
-      </html>
-    </>
+    <PageDocument includeAppScript>
+      <div id="app" data-rendered={Date.now()}>
+        {children}
+      </div>
+      {/* Outside #app, so view swaps keep it (client/app.ts openViewer). */}
+      <RedlibViewer />
+    </PageDocument>
   );
 }
 
@@ -263,7 +230,7 @@ export function FeedPage({
           </a>
           {feeds.map((f) => (
             <a
-              href={feedHref(topic, f.id)}
+              href={viewHref('FEED', topic, f.id)}
               data-nav
               data-testid={`feed-pill-${f.id}`}
               aria-current={selectedFeed?.id === f.id ? 'true' : undefined}

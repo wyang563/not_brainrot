@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
-import { getDb, cuid } from '../db';
+import { getDb, cuid, type DB } from '../db';
 import { fail, ok, parseJson } from '../lib/api';
-import { CreateFeedSchema, TopicSchema, UpdateFeedSchema } from '../lib/validations';
+import { CreateFeedSchema, isValidTopicFilter, UpdateFeedSchema } from '../lib/validations';
 import { refreshSingleFeed } from '../lib/feed-refresh';
 import { inferFeedSourceKind } from '../lib/local-feeds/registry';
 import { findUnknownTopics, unknownTopicsMessage } from '../lib/topics';
@@ -13,9 +13,7 @@ export const feedsApi = new Hono();
 
 feedsApi.get('/', (c) => {
   const topic = c.req.query('topic');
-  if (topic && topic !== 'ALL' && !TopicSchema.safeParse(topic).success) {
-    return fail(c, 'Invalid topic', 'VALIDATION_ERROR', 400);
-  }
+  if (!isValidTopicFilter(topic)) return fail(c, 'Invalid topic', 'VALIDATION_ERROR', 400);
   return ok(c, listFeeds({ topic }));
 });
 
@@ -35,6 +33,11 @@ const bit = (v: boolean | undefined) => (v === undefined ? null : v ? 1 : 0);
 
 const feedUrlTaken = (url: string, exceptId = '') =>
   !!getDb().prepare('SELECT 1 FROM "Feed" WHERE "url" = ? AND "id" != ?').get(url, exceptId);
+
+function addFeedTopics(db: DB, feedId: string, topics: readonly string[]): void {
+  const link = db.prepare('INSERT OR IGNORE INTO "FeedTopic" ("feedId", "topicSlug") VALUES (?, ?)');
+  for (const slug of topics) link.run(feedId, slug);
+}
 
 feedsApi.post('/', async (c) => {
   const parsed = await parseJson(c, CreateFeedSchema);
@@ -86,8 +89,7 @@ feedsApi.post('/', async (c) => {
       bit(options?.recent),
       bit(options?.archive),
     );
-    const link = db.prepare('INSERT OR IGNORE INTO "FeedTopic" ("feedId", "topicSlug") VALUES (?, ?)');
-    for (const slug of topics) link.run(id, slug);
+    addFeedTopics(db, id, topics);
   })();
 
   // Immediate first fetch (best-effort; failures are only logged). For a YouTube channel it also starts the archive fill.
@@ -188,8 +190,7 @@ feedsApi.patch('/:id', async (c) => {
     if (changed) db.prepare('DELETE FROM "FeedItem" WHERE "feedId" = ?').run(id);
     if (topics) {
       db.prepare('DELETE FROM "FeedTopic" WHERE "feedId" = ?').run(id);
-      const link = db.prepare('INSERT OR IGNORE INTO "FeedTopic" ("feedId", "topicSlug") VALUES (?, ?)');
-      for (const slug of topics) link.run(id, slug);
+      addFeedTopics(db, id, topics);
     }
   })();
 

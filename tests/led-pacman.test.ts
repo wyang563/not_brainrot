@@ -1,7 +1,6 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ledHub } from '../src/lib/led/hub';
 import {
   JsnesEngine,
@@ -9,11 +8,9 @@ import {
   NES_HEIGHT,
   NES_WIDTH,
   NesDisplayLayer,
-  clearNesRomCache,
   getNesRuntimeState,
   packBgr24,
   saveNesRom,
-  setGlobalNesAudioEnabled,
 } from '../src/lib/led/nes';
 import {
   NES_PACMAN_PROGRAM_ID,
@@ -29,25 +26,7 @@ import {
   symmetricSpan,
 } from '../src/lib/led/programs/nes-pacman';
 import { getLedProgram, listLedPrograms } from '../src/lib/led/programs/registry';
-import { DEFAULT_DISABLED_PIXELS } from '../src/lib/led/protocol';
-import { resetDb } from './helpers';
-
-function buildMinimalNromRom(): Uint8Array {
-  const rom = new Uint8Array(16 + 16384 + 8192);
-  rom[0] = 0x4e;
-  rom[1] = 0x45;
-  rom[2] = 0x53;
-  rom[3] = 0x1a;
-  rom[4] = 1;
-  rom[5] = 1;
-  const prg = rom.subarray(16, 16 + 16384);
-  prg[0] = 0x4c;
-  prg[1] = 0x00;
-  prg[2] = 0xc0;
-  prg[0x3ffc] = 0x00;
-  prg[0x3ffd] = 0xc0;
-  return rom;
-}
+import { buildMinimalTestRom, useNesTestEnvironment } from './fixtures/nes';
 
 const WALL_BLUE = packBgr24(32, 56, 236);
 const PELLET_PEACH = packBgr24(252, 184, 152);
@@ -108,32 +87,7 @@ function buildSyntheticPacManFrame(): { src: Uint32Array; pellets: Array<{ x: nu
   return { src, pellets };
 }
 
-const ORIG_ROMS_DIR = process.env.NES_ROMS_DIR;
-let tempRomsDir = '';
-
-beforeEach(async () => {
-  resetDb();
-  tempRomsDir = mkdtempSync(path.join(tmpdir(), 'nr-pacman-test-'));
-  process.env.NES_ROMS_DIR = tempRomsDir;
-  clearNesRomCache();
-  setGlobalNesAudioEnabled(false);
-  await ledHub.setPower(false);
-  ledHub.selectProgram('weather');
-  ledHub.setDisabledPixels(DEFAULT_DISABLED_PIXELS.map((p) => ({ ...p })));
-  pacManPortraitProfile.reset?.();
-});
-
-afterEach(async () => {
-  await ledHub.setPower(false);
-  setGlobalNesAudioEnabled(false);
-  clearNesRomCache();
-  if (tempRomsDir) {
-    rmSync(tempRomsDir, { recursive: true, force: true });
-    tempRomsDir = '';
-  }
-  if (ORIG_ROMS_DIR === undefined) delete process.env.NES_ROMS_DIR;
-  else process.env.NES_ROMS_DIR = ORIG_ROMS_DIR;
-});
+useNesTestEnvironment('nr-pacman-test-', pacManPortraitProfile);
 
 describe('Pac-Man Work RAM decoder', () => {
   it('decodes Title, Attract, Demo, Ready, Playing, Frightened, Eyes, Pause, Intermission, and Game Over states', () => {
@@ -396,7 +350,7 @@ describe('Pac-Man Option B1 display profile (symmetric 1px walls, 100% pellets, 
     expect(missingFrame.pixels.length).toBe(64 * 96);
 
     // With ROM installed, registry claims it without duplicating nes:pac-man
-    saveNesRom({ fileName: 'Pac-Man (USA) (Namco).nes', bytes: buildMinimalNromRom(), name: 'Pac-Man' });
+    saveNesRom({ fileName: 'Pac-Man (USA) (Namco).nes', bytes: buildMinimalTestRom(), name: 'Pac-Man' });
     const programs = listLedPrograms();
     expect(programs.some((p) => p.id === NES_PACMAN_PROGRAM_ID && p.kind === 'nes')).toBe(true);
     expect(programs.some((p) => p.id === 'nes:pac-man')).toBe(false);

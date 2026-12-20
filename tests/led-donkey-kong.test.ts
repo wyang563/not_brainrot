@@ -1,18 +1,15 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ledHub } from '../src/lib/led/hub';
 import {
   JsnesEngine,
   NES_HEIGHT,
   NES_WIDTH,
   NesDisplayLayer,
-  clearNesRomCache,
   getNesRuntimeState,
   packBgr24,
   saveNesRom,
-  setGlobalNesAudioEnabled,
 } from '../src/lib/led/nes';
 import {
   DK_RAM,
@@ -28,53 +25,9 @@ import {
   slimDkPinkGirders,
 } from '../src/lib/led/programs/nes-donkey-kong';
 import { getLedProgram, listLedPrograms } from '../src/lib/led/programs/registry';
-import { DEFAULT_DISABLED_PIXELS } from '../src/lib/led/protocol';
-import { resetDb } from './helpers';
+import { buildMinimalTestRom, useNesTestEnvironment } from './fixtures/nes';
 
-function buildMinimalCnromRom(): Uint8Array {
-  const rom = new Uint8Array(16 + 16384 + 8192);
-  rom[0] = 0x4e;
-  rom[1] = 0x45;
-  rom[2] = 0x53;
-  rom[3] = 0x1a;
-  rom[4] = 1; // 16KB PRG
-  rom[5] = 1; // 8KB CHR
-  rom[6] = 0x31; // Mapper 3 (CNROM), vertical mirroring
-  const prg = rom.subarray(16, 16 + 16384);
-  prg[0] = 0x4c;
-  prg[1] = 0x00;
-  prg[2] = 0xc0;
-  prg[0x3ffc] = 0x00;
-  prg[0x3ffd] = 0xc0;
-  return rom;
-}
-
-const ORIG_ROMS_DIR = process.env.NES_ROMS_DIR;
-let tempRomsDir = '';
-
-beforeEach(async () => {
-  resetDb();
-  tempRomsDir = mkdtempSync(path.join(tmpdir(), 'nr-dk-test-'));
-  process.env.NES_ROMS_DIR = tempRomsDir;
-  clearNesRomCache();
-  setGlobalNesAudioEnabled(false);
-  await ledHub.setPower(false);
-  ledHub.selectProgram('weather');
-  ledHub.setDisabledPixels(DEFAULT_DISABLED_PIXELS.map((p) => ({ ...p })));
-  donkeyKongPortraitProfile.reset?.();
-});
-
-afterEach(async () => {
-  await ledHub.setPower(false);
-  setGlobalNesAudioEnabled(false);
-  clearNesRomCache();
-  if (tempRomsDir) {
-    rmSync(tempRomsDir, { recursive: true, force: true });
-    tempRomsDir = '';
-  }
-  if (ORIG_ROMS_DIR === undefined) delete process.env.NES_ROMS_DIR;
-  else process.env.NES_ROMS_DIR = ORIG_ROMS_DIR;
-});
+useNesTestEnvironment('nr-dk-test-', donkeyKongPortraitProfile);
 
 describe('Donkey Kong Work RAM decoding & pose classification', () => {
   it('decodes Classics menu state, 3-byte BCD scores, bonus, lives, pause, Mario OAM, and rolling barrels', () => {
@@ -296,7 +249,7 @@ describe('donkeyKongPortraitProfile rendering & registry integration', () => {
     // Save a Donkey Kong ROM and ensure registry claims it without duplicate nes:* entry
     saveNesRom({
       fileName: 'Donkey Kong Classics (USA, Europe).nes',
-      bytes: buildMinimalCnromRom(),
+      bytes: buildMinimalTestRom(0x31), // CNROM with vertical mirroring.
     });
     const listed = listLedPrograms();
     expect(listed.some((p) => p.id === NES_DONKEY_KONG_PROGRAM_ID)).toBe(true);

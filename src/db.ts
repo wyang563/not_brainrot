@@ -268,11 +268,6 @@ function convertYouTubeRssFeeds(conn: DB): void {
   moveFeedsToUrls(conn, changes, 'YOUTUBE', false);
 }
 
-/** Run `fn` inside a transaction on the shared connection. */
-export function tx<T>(fn: () => T): T {
-  return getDb().transaction(fn)();
-}
-
 let counter = Math.floor(Math.random() * 1679616);
 
 /** Collision-resistant, roughly time-ordered id in the shape of a Prisma cuid (25 chars, starts with "c"). */

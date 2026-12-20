@@ -1,9 +1,6 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { createApp } from '../src/app';
 import { LedHub, ledHub } from '../src/lib/led/hub';
@@ -40,7 +37,6 @@ import {
 import { getLedProgram, listLedPrograms } from '../src/lib/led/programs/registry';
 import {
   AUDIO_MSG_TYPE,
-  DEFAULT_DISABLED_PIXELS,
   FRAME_MSG_TYPE,
   darkestPaletteIndex,
   decodeAudioPcm,
@@ -54,7 +50,8 @@ import {
   encodeVideoSubscribe,
 } from '../src/lib/led/protocol';
 import { attachLedWebSocket } from '../src/lib/led/ws-server';
-import { request, resetDb } from './helpers';
+import { request } from './helpers';
+import { useNesTestEnvironment } from './fixtures/nes';
 
 /**
  * Construct a tiny valid NROM-128 (Mapper 0) iNES ROM with real 6502 machine code:
@@ -140,31 +137,7 @@ function buildSyntheticNromTestRom(): Uint8Array {
   return rom;
 }
 
-const ORIG_ROMS_DIR = process.env.NES_ROMS_DIR;
-let tempRomsDir = '';
-
-beforeEach(async () => {
-  resetDb();
-  tempRomsDir = mkdtempSync(path.join(tmpdir(), 'nr-nes-test-'));
-  process.env.NES_ROMS_DIR = tempRomsDir;
-  clearNesRomCache();
-  setGlobalNesAudioEnabled(false);
-  await ledHub.setPower(false);
-  ledHub.selectProgram('weather');
-  ledHub.setDisabledPixels(DEFAULT_DISABLED_PIXELS.map((p) => ({ ...p })));
-});
-
-afterEach(async () => {
-  await ledHub.setPower(false);
-  setGlobalNesAudioEnabled(false);
-  clearNesRomCache();
-  if (tempRomsDir) {
-    rmSync(tempRomsDir, { recursive: true, force: true });
-    tempRomsDir = '';
-  }
-  if (ORIG_ROMS_DIR === undefined) delete process.env.NES_ROMS_DIR;
-  else process.env.NES_ROMS_DIR = ORIG_ROMS_DIR;
-});
+useNesTestEnvironment('nr-nes-test-');
 
 describe('iNES header parsing & ROM catalog', () => {
   it('parses valid iNES headers and rejects invalid or truncated data', () => {
