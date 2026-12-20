@@ -71,14 +71,17 @@ export function drawBitmapText(
   color: number,
   font: PixelFont = FONT_3X5,
   spacing = 1,
+  clipY?: readonly [number, number],
 ): void {
   const upper = text.toUpperCase();
   for (let i = 0; i < upper.length; i++) {
     const glyph = font[upper[i]] ?? font[' '];
     if (!glyph) continue;
     for (let row = 0; row < glyph.length; row++) {
+      const py = y + row;
+      if (clipY && (py < clipY[0] || py > clipY[1])) continue;
       for (let col = 0; col < glyph[row].length; col++) {
-        if (glyph[row][col] === '1') setPixel(pixels, width, height, x + col, y + row, color);
+        if (glyph[row][col] === '1') setPixel(pixels, width, height, x + col, py, color);
       }
     }
     x += glyph[0].length + spacing;

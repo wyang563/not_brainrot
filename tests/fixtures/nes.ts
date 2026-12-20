@@ -1,10 +1,9 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach } from 'vitest';
 import { ledHub } from '../../src/lib/led/hub';
-import { clearNesRomCache, setGlobalNesAudioEnabled, type NesDisplayProfile } from '../../src/lib/led/nes';
-import { DEFAULT_DISABLED_PIXELS } from '../../src/lib/led/protocol';
+import { clearNesRomCache, getNesRom, slugifyRomId, type NesDisplayProfile, type NesRomEntry } from '../../src/lib/led/nes';
 import { resetDb } from '../helpers';
 
 export function useNesTestEnvironment(prefix: string, profile?: NesDisplayProfile): void {
@@ -16,16 +15,13 @@ export function useNesTestEnvironment(prefix: string, profile?: NesDisplayProfil
     tempRomsDir = mkdtempSync(path.join(tmpdir(), prefix));
     process.env.NES_ROMS_DIR = tempRomsDir;
     clearNesRomCache();
-    setGlobalNesAudioEnabled(false);
     await ledHub.setPower(false);
     ledHub.selectProgram('weather');
-    ledHub.setDisabledPixels(DEFAULT_DISABLED_PIXELS.map((pixel) => ({ ...pixel })));
     profile?.reset?.();
   });
 
   afterEach(async () => {
     await ledHub.setPower(false);
-    setGlobalNesAudioEnabled(false);
     clearNesRomCache();
     if (tempRomsDir) {
       rmSync(tempRomsDir, { recursive: true, force: true });
@@ -44,4 +40,12 @@ export function buildMinimalTestRom(flags6 = 0): Uint8Array {
   prg.set([0x4c, 0x00, 0xc0]);
   prg.set([0x00, 0xc0], 0x3ffc);
   return rom;
+}
+
+export function writeTestRom(fileName: string, bytes: Uint8Array): NesRomEntry {
+  const dir = process.env.NES_ROMS_DIR!;
+  writeFileSync(path.join(dir, fileName), bytes);
+  const entry = getNesRom(slugifyRomId(fileName));
+  if (!entry) throw new Error(`Failed to load test ROM ${fileName}`);
+  return entry;
 }

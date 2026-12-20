@@ -14,21 +14,14 @@ export interface LedAudioChunk {
   samples: Int16Array;
 }
 
-/** Input event forwarded to interactive mini-programs (e.g., Pong or arcade games). */
-export interface LedProgramInput {
-  type: 'key' | 'button' | 'action';
-  code: string;
-  pressed: boolean;
-}
-
 /** Running instance of a mini-program bound to a specific display resolution. */
 export interface LedProgramInstance {
   /** Target FPS (0 = static / event-driven only, no periodic tick loop). */
   readonly fps: number;
   /** Produce the frame for the given tick (0 = initial frame). */
   render(tick: number): LedFrame;
-  /** Optional input hook for interactive games or controllers. */
-  onInput?(input: LedProgramInput): void;
+  /** Optional NES-style 8-bit controller mask hook (player 1 or 2). */
+  setControllerMask?(player: 1 | 2, mask: number): void;
   /** Optional audio toggle hook (enabled only when at least one browser viewer subscribes). */
   setAudioEnabled?(enabled: boolean): void;
   /** Optional mono PCM audio drain called after each render tick when viewers are subscribed. */

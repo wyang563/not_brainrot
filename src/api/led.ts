@@ -14,7 +14,6 @@ import {
   setLedLocation,
 } from '../lib/led/location';
 import { getWeatherRuntimeStatus } from '../lib/led/programs/weather';
-import { DEFAULT_PROGRAM_ID } from '../lib/led/programs/registry';
 import {
   buildSpotifyAuthorizeUrl,
   consumeSpotifyOAuthState,
@@ -27,17 +26,7 @@ import {
   resolveSpotifyRedirectUri,
   setSpotifyConfig,
 } from '../lib/led/programs/spotify';
-import {
-  MAX_NES_ROM_BYTES,
-  NesRomValidationError,
-  controlActiveNes,
-  deleteNesRom,
-  getNesRuntimeState,
-  isValidRomId,
-  listNesRoms,
-  programIdForRom,
-  saveNesRom,
-} from '../lib/led/nes';
+import { controlActiveNes } from '../lib/led/nes';
 
 const SetPowerSchema = z.object({
   power: z.boolean(),
@@ -45,25 +34,6 @@ const SetPowerSchema = z.object({
 
 const SelectProgramSchema = z.object({
   programId: z.string().min(1).max(64),
-});
-
-const ProgramInputSchema = z.object({
-  type: z.enum(['key', 'button', 'action']),
-  code: z.string().min(1).max(64),
-  pressed: z.boolean(),
-});
-
-const DisabledPixelsSchema = z.object({
-  disabledPixels: z
-    .array(
-      z.object({
-        board: z.number().int().min(1).max(8).optional(),
-        x: z.number().int().min(0).max(512),
-        y: z.number().int().min(0).max(512),
-        note: z.string().max(160).optional(),
-      }),
-    )
-    .max(256),
 });
 
 const LedLocationSchema = z.object({
@@ -77,10 +47,6 @@ const LedLocationSchema = z.object({
   timeZone: z.string().trim().min(1).max(64).optional(),
   source: z.enum(['auto', 'manual']).optional(),
   force: z.boolean().optional(),
-});
-
-const LocationAutoSchema = z.object({
-  auto: z.boolean(),
 });
 
 const NesControlSchema = z.object({
@@ -199,20 +165,6 @@ ledApi.post('/program', async (c) => {
   return ok(c, ledHub.getStatus(isLedAuthRequired()));
 });
 
-ledApi.post('/input', async (c) => {
-  const parsed = await parseJson(c, ProgramInputSchema);
-  if (!parsed.ok) return parsed.response;
-  const accepted = ledHub.sendInput(parsed.data);
-  return ok(c, { accepted });
-});
-
-ledApi.put('/disabled-pixels', async (c) => {
-  const parsed = await parseJson(c, DisabledPixelsSchema);
-  if (!parsed.ok) return parsed.response;
-  ledHub.setDisabledPixels(parsed.data.disabledPixels);
-  return ok(c, ledHub.getStatus(isLedAuthRequired()));
-});
-
 // Canonical shared LED location endpoints (used by Weather, Clock, and future location-aware mini-programs)
 ledApi.get('/location', (c) => {
   return ok(c, {
@@ -234,102 +186,10 @@ ledApi.get('/weather', (c) => {
   });
 });
 
-ledApi.put('/weather/auto', async (c) => {
-  const parsed = await parseJson(c, LocationAutoSchema);
-  if (!parsed.ok) return parsed.response;
-  setAutoLedLocation(parsed.data.auto);
-  return ok(c, {
-    ...getWeatherRuntimeStatus(),
-    presets: LED_LOCATION_PRESETS,
-  });
-});
-
 ledApi.put('/weather/location', handlePutLocation);
 ledApi.post('/weather/location', handlePostShortcutLocation);
-ledApi.get('/weather/search', handleSearchLocations);
 
-// Centralized NES emulator ROM catalog & runtime controls
-ledApi.get('/nes/roms', (c) => {
-  return ok(c, {
-    roms: listNesRoms(),
-    active: getNesRuntimeState(),
-  });
-});
-
-ledApi.post('/nes/roms', async (c) => {
-  const contentType = (c.req.header('content-type') ?? '').toLowerCase();
-  let fileName = (c.req.query('filename') ?? c.req.header('x-rom-filename') ?? '').trim();
-  let displayName = (c.req.query('name') ?? '').trim() || undefined;
-  let bytes: Uint8Array;
-
-  if (contentType.includes('multipart/form-data')) {
-    let form: FormData;
-    try {
-      form = await c.req.formData();
-    } catch {
-      return fail(c, 'Invalid multipart form data', 'VALIDATION_ERROR', 400);
-    }
-    const file = form.get('file');
-    if (!(file instanceof File)) {
-      return fail(c, 'Missing ROM file field "file"', 'VALIDATION_ERROR', 400);
-    }
-    if (file.size > MAX_NES_ROM_BYTES) {
-      return fail(c, `ROM file exceeds maximum size of ${MAX_NES_ROM_BYTES} bytes`, 'VALIDATION_ERROR', 413);
-    }
-    fileName = fileName || file.name || 'game.nes';
-    const formName = form.get('name');
-    if (typeof formName === 'string' && formName.trim()) {
-      displayName = formName.trim();
-    }
-    bytes = new Uint8Array(await file.arrayBuffer());
-  } else {
-    const rawLen = Number(c.req.header('content-length') ?? 0);
-    if (rawLen > MAX_NES_ROM_BYTES) {
-      return fail(c, `ROM file exceeds maximum size of ${MAX_NES_ROM_BYTES} bytes`, 'VALIDATION_ERROR', 413);
-    }
-    bytes = new Uint8Array(await c.req.arrayBuffer());
-    fileName = fileName || 'game.nes';
-  }
-
-  try {
-    const rom = saveNesRom({ fileName, bytes, name: displayName });
-    return ok(
-      c,
-      {
-        rom,
-        roms: listNesRoms(),
-        active: getNesRuntimeState(),
-      },
-      201,
-    );
-  } catch (err) {
-    if (err instanceof NesRomValidationError) {
-      const status = err.code === 'ROM_TOO_LARGE' ? 413 : 400;
-      return fail(c, err.message, 'VALIDATION_ERROR', status);
-    }
-    throw err;
-  }
-});
-
-ledApi.delete('/nes/roms/:id', (c) => {
-  const id = c.req.param('id');
-  if (!isValidRomId(id)) {
-    return fail(c, 'Invalid ROM id', 'VALIDATION_ERROR', 400);
-  }
-  const activeProgramId = ledHub.getStatus(isLedAuthRequired()).programId;
-  if (activeProgramId === programIdForRom(id)) {
-    ledHub.selectProgram(DEFAULT_PROGRAM_ID);
-  }
-  if (!deleteNesRom(id)) {
-    return fail(c, `Unknown NES ROM: ${id}`, 'NOT_FOUND', 404);
-  }
-  return ok(c, {
-    deleted: id,
-    roms: listNesRoms(),
-    active: getNesRuntimeState(),
-  });
-});
-
+// Centralized NES emulator runtime controls
 ledApi.post('/nes/control', async (c) => {
   const parsed = await parseJson(c, NesControlSchema);
   if (!parsed.ok) return parsed.response;
@@ -337,6 +197,7 @@ ledApi.post('/nes/control', async (c) => {
   if (!active) {
     return fail(c, 'No active NES program is running', 'CONSTRAINT', 409);
   }
+  ledHub.syncDevicePresentationPacing();
   return ok(c, { active });
 });
 

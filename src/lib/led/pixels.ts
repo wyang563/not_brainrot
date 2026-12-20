@@ -10,7 +10,7 @@ export function setPixel(
 }
 
 export function fillRect(
-  pixels: Uint8Array,
+  pixels: Uint8Array | Uint32Array,
   width: number,
   height: number,
   x0: number,
@@ -31,7 +31,7 @@ export function fillRect(
 }
 
 export function drawHLine(
-  pixels: Uint8Array,
+  pixels: Uint8Array | Uint32Array,
   width: number,
   height: number,
   x0: number,

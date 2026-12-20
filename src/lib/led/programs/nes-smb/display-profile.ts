@@ -1,6 +1,7 @@
 import { blitRegionModeSample, detectDominantBackground, renderFitMode } from '../../nes/display-layer';
 import {
   drawHLine,
+  drawPauseBox,
   drawRectBorder,
   drawText3x5,
   drawTextCentered3x5,
@@ -381,13 +382,11 @@ function renderSmbVictoryScreen(src: Uint32Array, dst: Uint32Array, w: number, h
 
 function drawPauseOverlay(dst: Uint32Array, w: number, h: number, s: SmbRamState): void {
   if (!s.isPaused) return;
-  const blinkOn = (s.frameCounter & 0x20) === 0;
-  fillRect(dst, w, h, 10, 36, 44, 22, 0);
-  drawRectBorder(dst, w, h, 10, 36, 44, 22, COL_GOLD);
-  drawTextCentered3x5(dst, w, h, 'PAUSED', 41, COL_GOLD);
-  if (blinkOn) {
-    drawTextCentered3x5(dst, w, h, 'START', 49, COL_WHITE);
-  }
+  drawPauseBox(dst, w, h, {
+    borderColor: COL_GOLD,
+    promptColor: COL_WHITE,
+    showPrompt: (s.frameCounter & 0x20) === 0,
+  });
 }
 
 const autoCamera = new SmbCameraTracker(SMB_AUTO_CAMERA_CONFIG);

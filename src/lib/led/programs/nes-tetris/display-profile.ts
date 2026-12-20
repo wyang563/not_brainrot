@@ -1,6 +1,8 @@
 import { blitRegionModeSample, detectDominantBackground, renderFitMode } from '../../nes/display-layer';
 import {
+  decodeBcdByte,
   drawHLine,
+  drawPauseBox,
   drawRectBorder,
   drawText3x5,
   drawTextCentered3x5,
@@ -197,13 +199,6 @@ function drawTetrisLogo(dst: Uint32Array, w: number, h: number, startX: number, 
       }
     }
   }
-}
-
-function decodeBcdByte(b: number): number {
-  const hi = (b >> 4) & 0x0f;
-  const lo = b & 0x0f;
-  if (hi > 9 || lo > 9) return 0;
-  return hi * 10 + lo;
 }
 
 export interface TetrisRamState {
@@ -709,12 +704,16 @@ export const tetrisPortraitProfile: NesDisplayProfile = {
     // 5. Crisp native PAUSED or GAME OVER overlays centered inside the well (Panel 2, clear of seams)
     const blinkOn = (hud.frameCounter & 0x20) === 0;
     if (hud.isPaused) {
-      fillRect(dst, width, height, 4, 36, 36, 24, 0);
-      drawRectBorder(dst, width, height, 4, 36, 36, 24, COLOR_GOLD);
-      drawTextCentered3x5(dst, width, height, 'PAUSED', 41, COLOR_GOLD, 4, 36);
-      if (blinkOn) {
-        drawTextCentered3x5(dst, width, height, 'START', 50, COLOR_CYAN, 4, 36);
-      }
+      drawPauseBox(dst, width, height, {
+        x: 4,
+        y: 36,
+        bw: 36,
+        bh: 24,
+        borderColor: COLOR_GOLD,
+        promptColor: COLOR_CYAN,
+        showPrompt: blinkOn,
+        promptOffsetY: 14,
+      });
     } else if (hud.isGameOver) {
       fillRect(dst, width, height, 4, 35, 36, 27, 0);
       drawRectBorder(dst, width, height, 4, 35, 36, 27, COLOR_RED);

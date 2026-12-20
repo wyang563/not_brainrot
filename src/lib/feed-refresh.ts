@@ -8,7 +8,6 @@ import {
   RYM_ITEMS_PER_REFRESH,
   STALE_SOURCE_RANK,
 } from './constants';
-import { normalizeLocalFeedItems } from './local-feeds/normalize';
 import {
   getLocalFeedProvider,
   parseLocalFeedUrl,
@@ -134,7 +133,20 @@ async function fetchNormalizedItems(feed: FeedRecord, options: RefreshOptions): 
       feed: { id: feed.id, name: feed.name, url: feed.url, sourceKind },
       now,
     });
-    return normalizeLocalFeedItems(items, now);
+    return items.map((item, index) => {
+      const publishedAt =
+        item.publishedAt == null ? now : item.publishedAt instanceof Date ? item.publishedAt : new Date(item.publishedAt);
+      if (Number.isNaN(publishedAt.getTime())) throw new Error('Local feed item has invalid publishedAt');
+      return {
+        guid: item.guid.trim(),
+        title: item.title.trim(),
+        link: item.link.trim(),
+        summary: item.summary?.trim() || null,
+        author: item.author?.trim() || null,
+        publishedAt,
+        sourceRank: item.sourceRank === undefined ? index : item.sourceRank,
+      };
+    });
   }
 
   // rss-parser (and xml2js) load lazily so they stay off the cold-start path.

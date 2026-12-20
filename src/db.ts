@@ -288,3 +288,31 @@ export function toDate(v: unknown): Date {
   if (typeof v === 'string') return new Date(/^\d+$/.test(v) ? Number(v) : v.replace(' ', 'T') + (v.includes('Z') ? '' : 'Z'));
   return new Date(NaN);
 }
+
+export function readLedSetting(key: string): string | null {
+  try {
+    const row = getDb().prepare('SELECT "value" FROM "LedSetting" WHERE "key" = ?').get(key) as
+      | { value: string }
+      | undefined;
+    return row?.value ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLedSetting(key: string, value: string): void {
+  getDb()
+    .prepare(
+      `INSERT INTO "LedSetting" ("key", "value", "updatedAt") VALUES (?, ?, ?)
+       ON CONFLICT("key") DO UPDATE SET "value" = excluded."value", "updatedAt" = excluded."updatedAt"`,
+    )
+    .run(key, value, Date.now());
+}
+
+export function deleteLedSetting(key: string): void {
+  try {
+    getDb().prepare('DELETE FROM "LedSetting" WHERE "key" = ?').run(key);
+  } catch {
+    // ignore
+  }
+}

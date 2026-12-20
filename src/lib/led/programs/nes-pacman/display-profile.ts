@@ -1,6 +1,7 @@
 import { blitRegionModeSample, detectDominantBackground, renderFitMode } from '../../nes/display-layer';
 import {
   drawHLine,
+  drawPauseBox,
   drawRectBorder,
   drawText3x5,
   drawTextCentered3x5,
@@ -923,13 +924,12 @@ function drawReadyOverlay(dst: Uint32Array, w: number, h: number): void {
 }
 
 function drawPauseOverlay(dst: Uint32Array, w: number, h: number, s: PacManRamState): void {
-  const blinkOn = (s.frameCounter & 0x20) === 0;
-  fillRect(dst, w, h, 10, 37, 44, 22, COL_BLACK);
-  drawRectBorder(dst, w, h, 10, 37, 44, 22, COL_PAC);
-  drawTextCentered3x5(dst, w, h, 'PAUSED', 42, COL_PAC);
-  if (blinkOn) {
-    drawTextCentered3x5(dst, w, h, 'START', 50, COL_WHITE);
-  }
+  drawPauseBox(dst, w, h, {
+    y: 37,
+    borderColor: COL_PAC,
+    promptColor: COL_WHITE,
+    showPrompt: (s.frameCounter & 0x20) === 0,
+  });
 }
 
 export function mapNesToLed(

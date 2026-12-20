@@ -51,15 +51,15 @@ import { renderWeatherFrame } from '../src/lib/led/programs/weather/renderer';
 import type { WeatherSnapshot } from '../src/lib/led/programs/weather/types';
 import { computeSunTimes } from '../src/lib/led/solar';
 import {
-  C64_PALETTE,
   DEFAULT_DISABLED_PIXELS,
-  applyPixelMask,
   decodeFrame,
   decodeHello,
   decodePalette,
   encodeFrame,
   encodeHello,
   encodePalette,
+  resolveDisabledPixels,
+  type Palette,
 } from '../src/lib/led/protocol';
 import { attachLedWebSocket } from '../src/lib/led/ws-server';
 import { request, resetDb } from './helpers';
@@ -75,7 +75,6 @@ beforeEach(async () => {
   delete process.env.LED_AUTH_TOKEN;
   await ledHub.setPower(false);
   ledHub.selectProgram('weather');
-  ledHub.setDisabledPixels(DEFAULT_DISABLED_PIXELS.map((p) => ({ ...p })));
 });
 
 afterEach(async () => {
@@ -86,10 +85,11 @@ afterEach(async () => {
 
 describe('LED wire protocol', () => {
   it('encodes and decodes 49-byte 0x01 palette messages', () => {
-    const buf = encodePalette(C64_PALETTE);
+    const samplePalette: Palette = Array.from({ length: 16 }, (_, i) => [i * 16, (15 - i) * 16, (i * 37) & 0xff] as const);
+    const buf = encodePalette(samplePalette);
     expect(buf.byteLength).toBe(49);
     expect(buf[0]).toBe(0x01);
-    expect(decodePalette(buf)).toEqual(C64_PALETTE);
+    expect(decodePalette(buf)).toEqual(samplePalette);
   });
 
   it('packs pixel indices 8 and 10 into 0x8A, spans row boundaries, and handles odd pixel counts', () => {
@@ -114,19 +114,15 @@ describe('LED wire protocol', () => {
     });
   });
 
-  it('encodes 64x96 frame as 3,077 bytes, decodes 0x03 hello, and masks Board 2 (63, 16)', () => {
+  it('encodes 64x96 frame as 3,077 bytes, decodes 0x03 hello, and resolves Board 2 (63, 16)', () => {
     const hello = encodeHello(64, 96);
     expect(Array.from(hello)).toEqual([0x03, 0x00, 0x40, 0x00, 0x60]);
     expect(decodeHello(hello)).toEqual({ width: 64, height: 96 });
 
+    expect(resolveDisabledPixels(DEFAULT_DISABLED_PIXELS, 64, 96)).toEqual([[63, 48]]);
     const pixels = new Uint8Array(64 * 96).fill(5);
-    const maskTarget = new Uint8Array(64 * 96);
-    const masked = applyPixelMask(pixels, 64, 96, DEFAULT_DISABLED_PIXELS, 0, maskTarget);
-    expect(masked).toBe(maskTarget);
-    expect(masked[48 * 64 + 63]).toBe(0);
-    expect(masked[48 * 64 + 62]).toBe(5);
     const frameTarget = new Uint8Array(3077);
-    const encoded = encodeFrame(1, 64, 96, masked, frameTarget);
+    const encoded = encodeFrame(1, 64, 96, pixels, frameTarget);
     expect(encoded).toBe(frameTarget);
     expect(encoded.byteLength).toBe(3077);
   });

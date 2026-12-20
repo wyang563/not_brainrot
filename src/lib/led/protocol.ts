@@ -7,6 +7,7 @@
  *   0x02 (5 + ceil(w*h/2)):   frame      — uint32be frameNumber + packed 4-bit color indices (server -> ESP32 & viewers)
  *   0x03 (5 bytes):           hello      — uint16be width + uint16be height (ESP32 -> server on connect)
  *   0x04 (3 + 2*N bytes):     audio      — uint16be sampleRate + Int16LE mono PCM (server -> subscribed viewers only)
+ *   0x05 (2 bytes):           pace       — uint8 enabled (0|1), limit presentation to 30 FPS (server -> ESP32 only)
  *   0x10 (3 bytes):           controller — uint8 player (1|2) + uint8 8-bit NES button mask (viewer -> server)
  *   0x11 (2 bytes):           audioSub   — uint8 enabled (0|1) (viewer -> server)
  *   0x12 (2 bytes):           videoSub   — uint8 enabled (0|1) (viewer -> server, default 1)
@@ -16,6 +17,7 @@ export const PALETTE_MSG_TYPE = 0x01;
 export const FRAME_MSG_TYPE = 0x02;
 export const HELLO_MSG_TYPE = 0x03;
 export const AUDIO_MSG_TYPE = 0x04;
+export const PRESENTATION_PACING_MSG_TYPE = 0x05;
 export const CONTROLLER_INPUT_MSG_TYPE = 0x10;
 export const AUDIO_SUBSCRIBE_MSG_TYPE = 0x11;
 export const VIDEO_SUBSCRIBE_MSG_TYPE = 0x12;
@@ -56,25 +58,6 @@ export const DEFAULT_DISABLED_PIXELS: readonly DisabledPixel[] = [
 ];
 
 export const BLACK_PALETTE: Palette = Array.from({ length: PALETTE_SIZE }, () => [0, 0, 0] as const);
-
-export const C64_PALETTE: Palette = [
-  [0x00, 0x00, 0x00], // 0: Black
-  [0xff, 0xff, 0xff], // 1: White
-  [0x81, 0x33, 0x38], // 2: Red
-  [0x75, 0xce, 0xc8], // 3: Cyan
-  [0x8e, 0x3c, 0x97], // 4: Purple
-  [0x56, 0xac, 0x4d], // 5: Green
-  [0x2e, 0x2c, 0x9b], // 6: Blue
-  [0xed, 0xf1, 0x71], // 7: Yellow
-  [0x8e, 0x50, 0x29], // 8: Orange
-  [0x55, 0x38, 0x00], // 9: Brown
-  [0xc4, 0x6c, 0x71], // 10: Light Red
-  [0x4a, 0x4a, 0x4a], // 11: Dark Grey
-  [0x7b, 0x7b, 0x7b], // 12: Medium Grey
-  [0xa9, 0xff, 0x9f], // 13: Light Green
-  [0x70, 0x6d, 0xeb], // 14: Light Blue
-  [0xb2, 0xb2, 0xb2], // 15: Light Grey
-];
 
 export function framePayloadBytes(width: number, height: number): number {
   if (width <= 0 || height <= 0 || !Number.isInteger(width) || !Number.isInteger(height)) {
@@ -235,25 +218,6 @@ export function resolveDisabledPixels(
   return out;
 }
 
-export function applyPixelMask(
-  pixels: Uint8Array,
-  width: number,
-  height: number,
-  disabled: readonly DisabledPixel[],
-  offIndex: number,
-  target?: Uint8Array,
-): Uint8Array {
-  const coords = resolveDisabledPixels(disabled, width, height);
-  if (coords.length === 0) return pixels;
-  const out = target && target.length === pixels.length ? target : new Uint8Array(pixels.length);
-  out.set(pixels);
-  const masked = offIndex & 0x0f;
-  for (const [x, y] of coords) {
-    out[y * width + x] = masked;
-  }
-  return out;
-}
-
 export function encodeAudioPcm(sampleRate: number, samples: Int16Array): Uint8Array {
   if (!Number.isInteger(sampleRate) || sampleRate < 1 || sampleRate > 0xffff) {
     throw new RangeError(`Audio sampleRate out of uint16 range: ${sampleRate}`);
@@ -319,6 +283,10 @@ export function decodeAudioSubscribe(data: Uint8Array): { enabled: boolean } {
 
 export function encodeVideoSubscribe(enabled: boolean): Uint8Array {
   return new Uint8Array([VIDEO_SUBSCRIBE_MSG_TYPE, enabled ? 1 : 0]);
+}
+
+export function encodePresentationPacing(enabled: boolean): Uint8Array {
+  return new Uint8Array([PRESENTATION_PACING_MSG_TYPE, enabled ? 1 : 0]);
 }
 
 export function decodeVideoSubscribe(data: Uint8Array): { enabled: boolean } {

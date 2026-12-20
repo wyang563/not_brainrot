@@ -1,4 +1,4 @@
-import type { LedFrame, LedProgramDefinition, LedProgramInput, LedProgramInstance } from '../program';
+import type { LedFrame, LedProgramDefinition, LedProgramInstance } from '../program';
 import type { Rgb } from '../protocol';
 import { BLACK_PALETTE } from '../protocol';
 import { NesDisplayLayer } from './display-layer';
@@ -9,7 +9,6 @@ import { getNesDisplayProfile, matchNesDisplayProfile, registerNesDisplayProfile
 import { getNesRom, listNesRoms, parseNesProgramId, readNesRomBytes } from './roms';
 import {
   NES_NATIVE_FPS,
-  type NesButtonName,
   type NesCore,
   type NesDisplayMode,
   type NesDisplayProfile,
@@ -26,36 +25,6 @@ export * from './palette';
 export * from './profiles';
 export * from './roms';
 export * from './types';
-
-const CODE_TO_BUTTON: Readonly<Record<string, NesButtonName>> = {
-  // Canonical NES names
-  A: 'A',
-  B: 'B',
-  SELECT: 'SELECT',
-  START: 'START',
-  UP: 'UP',
-  DOWN: 'DOWN',
-  LEFT: 'LEFT',
-  RIGHT: 'RIGHT',
-  // Common browser KeyboardEvent.code mappings
-  KeyX: 'A',
-  KeyJ: 'A',
-  Space: 'A',
-  KeyZ: 'B',
-  KeyK: 'B',
-  ShiftLeft: 'SELECT',
-  ShiftRight: 'SELECT',
-  Backspace: 'SELECT',
-  Enter: 'START',
-  ArrowUp: 'UP',
-  KeyW: 'UP',
-  ArrowDown: 'DOWN',
-  KeyS: 'DOWN',
-  ArrowLeft: 'LEFT',
-  KeyA: 'LEFT',
-  ArrowRight: 'RIGHT',
-  KeyD: 'RIGHT',
-};
 
 export interface NesControlCommand {
   action?: 'reset' | 'pause' | 'resume' | 'toggle-pause';
@@ -74,7 +43,6 @@ export interface ActiveNesSession {
 }
 
 let activeSession: ActiveNesSession | null = null;
-let desiredAudioEnabled = false;
 
 export function getActiveNesSession(): ActiveNesSession | null {
   return activeSession;
@@ -89,33 +57,10 @@ export function controlActiveNes(cmd: NesControlCommand): NesRuntimeState | null
   return activeSession.applyControl(cmd);
 }
 
-export function setGlobalNesAudioEnabled(enabled: boolean): void {
-  desiredAudioEnabled = enabled;
-  activeSession?.setAudioEnabled(enabled);
-}
-
-export function drainActiveNesAudio(): { sampleRate: number; samples: Int16Array } | null {
-  if (!activeSession) return null;
-  const samples = activeSession.drainAudioSamples();
-  if (!samples || samples.length === 0) return null;
-  return { sampleRate: activeSession.core.audioSampleRate, samples };
-}
-
 export interface CreateNesProgramOptions {
   createCore?: () => NesCore;
   /** Optional game-specific display profile supplied directly by an NES game mini-program. */
   profile?: NesDisplayProfile | null;
-}
-
-function parseMaskAction(code: string): { player: NesPlayerId; mask: number } | null {
-  // Format: "mask:<1|2>:<0..255>"
-  if (!code.startsWith('mask:')) return null;
-  const parts = code.split(':');
-  if (parts.length !== 3) return null;
-  const player = Number(parts[1]);
-  const mask = Number(parts[2]);
-  if ((player !== 1 && player !== 2) || !Number.isInteger(mask) || mask < 0 || mask > 255) return null;
-  return { player, mask };
 }
 
 /**
@@ -133,7 +78,7 @@ export function createNesRomProgram(
     kind: 'nes',
     description: `NES ROM (Mapper ${rom.mapper}, ${Math.round(rom.sizeBytes / 1024)} KB${profileDesc}).`,
     create(width: number, height: number): LedProgramInstance {
-      const core: NesCore = opts.createCore ? opts.createCore() : new JsnesEngine({ emulateSound: desiredAudioEnabled });
+      const core: NesCore = opts.createCore ? opts.createCore() : new JsnesEngine({ emulateSound: false });
       const displayLayer = new NesDisplayLayer(width, height);
       const profile: NesDisplayProfile | null =
         opts.profile !== undefined
@@ -159,7 +104,6 @@ export function createNesRomProgram(
       if (bytes) {
         try {
           core.loadRom(bytes);
-          core.setAudioEnabled(desiredAudioEnabled);
           romLoaded = true;
         } catch (err) {
           console.error(`[led:nes] Failed to load ROM ${rom.id}:`, err instanceof Error ? err.message : err);
@@ -256,35 +200,9 @@ export function createNesRomProgram(
           if (!samples || samples.length === 0) return null;
           return { sampleRate: core.audioSampleRate, samples };
         },
-        onInput(input: LedProgramInput): void {
-          if (disposed || !romLoaded) return;
-          if (input.type === 'action') {
-            const parsedMask = parseMaskAction(input.code);
-            if (parsedMask) {
-              if (core.getControllerMask(parsedMask.player) !== parsedMask.mask) {
-                core.setControllerMask(parsedMask.player, parsedMask.mask);
-                inputDirtyTicks = 2;
-              }
-              return;
-            }
-            if (input.code === 'reset' && input.pressed) {
-              session.applyControl({ action: 'reset' });
-              return;
-            }
-            if (input.code === 'pause' && input.pressed) {
-              session.applyControl({ action: 'toggle-pause' });
-              return;
-            }
-          }
-
-          const mapped = CODE_TO_BUTTON[input.code] ?? CODE_TO_BUTTON[input.code.toUpperCase()];
-          if (mapped) {
-            const prevMask = core.getControllerMask(1);
-            core.setButton(1, mapped, input.pressed);
-            if (core.getControllerMask(1) !== prevMask) {
-              inputDirtyTicks = 2;
-            }
-          }
+        setControllerMask(player: NesPlayerId, mask: number): void {
+          if (disposed) return;
+          session.setControllerMask(player, mask);
         },
         dispose(): void {
           disposed = true;

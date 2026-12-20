@@ -7,6 +7,5 @@ data/nes-roms
 *.db-wal
 *.db-shm
 coverage
-scripts/bench/results
 .git
 worker

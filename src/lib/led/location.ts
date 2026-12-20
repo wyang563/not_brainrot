@@ -1,4 +1,4 @@
-import { getDb } from '../../db';
+import { readLedSetting, writeLedSetting } from '../../db';
 
 export type LedLocationSource = 'auto' | 'manual' | 'shortcut';
 
@@ -102,21 +102,7 @@ function isValidLocation(val: unknown): val is LedLocation {
 }
 
 function readSettingRow(primaryKey: string, legacyKey: string): string | null {
-  const db = getDb();
-  const stmt = db.prepare('SELECT "value" FROM "LedSetting" WHERE "key" = ?');
-  const primary = stmt.get(primaryKey) as { value: string } | undefined;
-  if (primary) return primary.value;
-  const legacy = stmt.get(legacyKey) as { value: string } | undefined;
-  return legacy?.value ?? null;
-}
-
-function writeSettingRow(key: string, value: string): void {
-  getDb()
-    .prepare(
-      `INSERT INTO "LedSetting" ("key", "value", "updatedAt") VALUES (?, ?, ?)
-       ON CONFLICT("key") DO UPDATE SET "value" = excluded."value", "updatedAt" = excluded."updatedAt"`,
-    )
-    .run(key, value, Date.now());
+  return readLedSetting(primaryKey) ?? readLedSetting(legacyKey);
 }
 
 export function getLedLocation(): LedLocation {
@@ -182,7 +168,7 @@ export function setLedLocation(loc: LedLocation): LedLocation {
   };
   cachedLocation = normalized;
   try {
-    writeSettingRow(LOCATION_KEY, JSON.stringify(normalized));
+    writeLedSetting(LOCATION_KEY, JSON.stringify(normalized));
   } catch {
     // Keep in-memory update even if DB write fails in isolated unit tests
   }
@@ -204,7 +190,7 @@ export function patchLedLocationTimeZone(target: Pick<LedLocation, 'lat' | 'lon'
   const updated: LedLocation = { ...current, timeZone: cleanTz };
   cachedLocation = updated;
   try {
-    writeSettingRow(LOCATION_KEY, JSON.stringify(updated));
+    writeLedSetting(LOCATION_KEY, JSON.stringify(updated));
   } catch {
     // ignore in isolated tests
   }
@@ -229,7 +215,7 @@ export function getAutoLedLocation(): boolean {
 export function setAutoLedLocation(enabled: boolean): boolean {
   cachedAutoLocation = enabled;
   try {
-    writeSettingRow(AUTO_KEY, enabled ? '1' : '0');
+    writeLedSetting(AUTO_KEY, enabled ? '1' : '0');
   } catch {
     // ignore in isolated tests
   }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { refreshSingleFeed } from '../src/lib/feed-refresh';
 import { rymMusicRecsProvider } from '../src/lib/local-feeds/rym-music-recs';
-import type { LocalFeedRecord } from '../src/lib/local-feeds/types';
+import type { LocalFeedRecord } from '../src/lib/local-feeds/registry';
 import { createFeed, itemsOf, resetDb } from './helpers';
 
 let tmpDir: string;

@@ -1,3 +1,4 @@
+import { setPixel as setPx } from '../../pixels';
 import type { LedFrame } from '../../program';
 import type { Palette } from '../../protocol';
 
@@ -305,12 +306,6 @@ const TAIL_DY = [0, 0, 1, 1, 0, 0] as const;
 
 function posMod(n: number, m: number): number {
   return ((n % m) + m) % m;
-}
-
-function setPx(buf: Uint8Array, w: number, h: number, x: number, y: number, c: number): void {
-  if (x >= 0 && x < w && y >= 0 && y < h) {
-    buf[y * w + x] = c;
-  }
 }
 
 function drawSprite(

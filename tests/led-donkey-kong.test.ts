@@ -9,7 +9,6 @@ import {
   NesDisplayLayer,
   getNesRuntimeState,
   packBgr24,
-  saveNesRom,
 } from '../src/lib/led/nes';
 import {
   DK_RAM,
@@ -25,7 +24,7 @@ import {
   slimDkPinkGirders,
 } from '../src/lib/led/programs/nes-donkey-kong';
 import { getLedProgram, listLedPrograms } from '../src/lib/led/programs/registry';
-import { buildMinimalTestRom, useNesTestEnvironment } from './fixtures/nes';
+import { buildMinimalTestRom, useNesTestEnvironment, writeTestRom } from './fixtures/nes';
 
 useNesTestEnvironment('nr-dk-test-', donkeyKongPortraitProfile);
 
@@ -247,10 +246,7 @@ describe('donkeyKongPortraitProfile rendering & registry integration', () => {
     expect(missingInst.render(0).pixels).toHaveLength(64 * 96);
 
     // Save a Donkey Kong ROM and ensure registry claims it without duplicate nes:* entry
-    saveNesRom({
-      fileName: 'Donkey Kong Classics (USA, Europe).nes',
-      bytes: buildMinimalTestRom(0x31), // CNROM with vertical mirroring.
-    });
+    writeTestRom('Donkey Kong Classics (USA, Europe).nes', buildMinimalTestRom(0x31));
     const listed = listLedPrograms();
     expect(listed.some((p) => p.id === NES_DONKEY_KONG_PROGRAM_ID)).toBe(true);
     expect(listed.some((p) => p.id.startsWith('nes:donkey-kong'))).toBe(false);

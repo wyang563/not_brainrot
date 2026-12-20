@@ -1,5 +1,7 @@
 import { blitRegionModeSample, detectDominantBackground, renderFitMode } from '../../nes/display-layer';
 import {
+  decodeBcdByte,
+  drawPauseBox,
   drawRectBorder,
   drawText3x5,
   drawTextCentered3x5,
@@ -246,13 +248,6 @@ export interface DkLadderSegment {
   y1: number;
   attachedTop: boolean;
   attachedBottom: boolean;
-}
-
-function decodeBcdByte(b: number): number {
-  const hi = (b >> 4) & 0x0f;
-  const lo = b & 0x0f;
-  if (hi > 9 || lo > 9) return 0;
-  return hi * 10 + lo;
 }
 
 function readBcdScore6(readRam: (addr: number) => number, hiAddr: number): string {
@@ -763,11 +758,7 @@ function drawTopHudWithBonusBar(dst: Uint32Array, w: number, h: number, s: DkRam
 }
 
 function drawPauseModal(dst: Uint32Array, w: number, h: number): void {
-  // Centered strictly inside Panel 2 (y=36..57), clear of seams at y=32 & y=64 and dead pixel (63,48)
-  fillRect(dst, w, h, 10, 36, 44, 22, 0);
-  drawRectBorder(dst, w, h, 10, 36, 44, 22, COL_GOLD);
-  drawTextCentered3x5(dst, w, h, 'PAUSED', 41, COL_GOLD);
-  drawTextCentered3x5(dst, w, h, 'START', 49, COL_CYAN);
+  drawPauseBox(dst, w, h, { borderColor: COL_GOLD, promptColor: COL_CYAN });
 }
 
 const zoomCamera = new DkCameraTracker();

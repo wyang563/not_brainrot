@@ -1,6 +1,8 @@
+import { unlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { describe, expect, it } from 'vitest';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { createApp } from '../src/app';
 import { LedHub, ledHub } from '../src/lib/led/hub';
@@ -14,15 +16,11 @@ import {
   NesRomValidationError,
   clearNesRomCache,
   controlActiveNes,
-  deleteNesRom,
-  drainActiveNesAudio,
   getActiveNesSession,
   getNesRuntimeState,
   listNesRoms,
   packBgr24,
   parseInesHeader,
-  saveNesRom,
-  setGlobalNesAudioEnabled,
   unpackBgr24,
 } from '../src/lib/led/nes';
 import {
@@ -38,6 +36,7 @@ import { getLedProgram, listLedPrograms } from '../src/lib/led/programs/registry
 import {
   AUDIO_MSG_TYPE,
   FRAME_MSG_TYPE,
+  PRESENTATION_PACING_MSG_TYPE,
   darkestPaletteIndex,
   decodeAudioPcm,
   decodeAudioSubscribe,
@@ -51,7 +50,7 @@ import {
 } from '../src/lib/led/protocol';
 import { attachLedWebSocket } from '../src/lib/led/ws-server';
 import { request } from './helpers';
-import { useNesTestEnvironment } from './fixtures/nes';
+import { useNesTestEnvironment, writeTestRom } from './fixtures/nes';
 
 /**
  * Construct a tiny valid NROM-128 (Mapper 0) iNES ROM with real 6502 machine code:
@@ -168,13 +167,13 @@ describe('iNES header parsing & ROM catalog', () => {
     expect(() => parseInesHeader(rom.subarray(0, 100))).toThrow(/Truncated/i);
   });
 
-  it('persists, discovers, and deletes ROMs in NES_ROMS_DIR', () => {
+  it('discovers ROMs in NES_ROMS_DIR and claims built-in games without duplicating nes:* entries', () => {
     expect(listNesRoms()).toEqual([]);
 
     const romBytes = buildSyntheticNromTestRom();
-    const saved = saveNesRom({ fileName: 'Tetris (USA).nes', bytes: romBytes, name: 'NES Tetris' });
-    expect(saved.id).toBe('nes-tetris');
-    expect(saved.programId).toBe('nes:nes-tetris');
+    const saved = writeTestRom('Tetris (USA).nes', romBytes);
+    expect(saved.id).toBe('tetris-usa');
+    expect(saved.programId).toBe('nes:tetris-usa');
     expect(saved.mapper).toBe(0);
     expect(saved.sha256).toHaveLength(64);
 
@@ -182,23 +181,23 @@ describe('iNES header parsing & ROM catalog', () => {
     clearNesRomCache();
     const discovered = listNesRoms();
     expect(discovered).toHaveLength(1);
-    expect(discovered[0].id).toBe('nes-tetris');
+    expect(discovered[0].id).toBe('tetris-usa');
     expect(discovered[0].sha256).toBe(saved.sha256);
 
     // Tetris ROM is claimed by the dedicated `nes-tetris` mini-program with specific `nes` kind tag
     const listed = listLedPrograms();
     expect(listed.some((p) => p.id === 'nes-tetris' && p.kind === 'nes')).toBe(true);
-    expect(listed.some((p) => p.id === 'nes:nes-tetris')).toBe(false);
+    expect(listed.some((p) => p.id === 'nes:tetris-usa')).toBe(false);
 
     // Any additional non-Tetris ROM appears as its own separate `nes` mini-program
-    saveNesRom({ fileName: 'DemoGame.nes', bytes: romBytes, name: 'Demo Game' });
-    expect(listLedPrograms().some((p) => p.id === 'nes:demo-game' && p.kind === 'nes')).toBe(true);
-    expect(getLedProgram('nes:demo-game')).toBeDefined();
+    writeTestRom('DemoGame.nes', romBytes);
+    expect(listLedPrograms().some((p) => p.id === 'nes:demogame' && p.kind === 'nes')).toBe(true);
+    expect(getLedProgram('nes:demogame')).toBeDefined();
 
-    expect(deleteNesRom('nes-tetris')).toBe(true);
-    expect(deleteNesRom('demo-game')).toBe(true);
+    unlinkSync(path.join(process.env.NES_ROMS_DIR!, 'Tetris (USA).nes'));
+    unlinkSync(path.join(process.env.NES_ROMS_DIR!, 'DemoGame.nes'));
     expect(listNesRoms()).toEqual([]);
-    expect(getLedProgram('nes:demo-game')).toBeUndefined();
+    expect(getLedProgram('nes:demogame')).toBeUndefined();
   });
 });
 
@@ -346,31 +345,12 @@ describe('JsnesEngine headless execution, controller input & on-demand audio', (
 });
 
 describe('NES REST API & LedHub integration', () => {
-  it('uploads a ROM via raw binary and multipart, runs it on LedHub, accepts controls/input, and deletes cleanly', async () => {
-    const romBytes = buildSyntheticNromTestRom();
+  it('loads a ROM from NES_ROMS_DIR, runs it on LedHub, and accepts runtime controls', async () => {
+    const rom = writeTestRom('test-cart.nes', buildSyntheticNromTestRom());
+    expect(rom.id).toBe('test-cart');
+    expect(rom.programId).toBe('nes:test-cart');
 
-    // 1. Reject invalid ROM upload
-    const badRes = await request('/api/led/nes/roms', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream', 'X-Rom-Filename': 'bad.nes' },
-      body: new Uint8Array([0, 1, 2, 3, 4, 5]),
-    });
-    expect(badRes.status).toBe(400);
-
-    // 2. Upload valid ROM via multipart/form-data
-    const form = new FormData();
-    form.append('file', new Blob([Buffer.from(romBytes)], { type: 'application/octet-stream' }), 'TestCart.nes');
-    form.append('name', 'Test Cart');
-    const uploadRes = await request('/api/led/nes/roms', { method: 'POST', body: form });
-    expect(uploadRes.status).toBe(201);
-    const uploadJson = (await uploadRes.json()) as {
-      data: { rom: { id: string; programId: string; name: string }; roms: unknown[] };
-    };
-    expect(uploadJson.data.rom.id).toBe('test-cart');
-    expect(uploadJson.data.rom.programId).toBe('nes:test-cart');
-    expect(uploadJson.data.roms).toHaveLength(1);
-
-    // 3. Control returns 409 before any NES program is active
+    // 1. Control returns 409 before any NES program is active
     const idleCtrl = await request('/api/led/nes/control', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -378,7 +358,7 @@ describe('NES REST API & LedHub integration', () => {
     });
     expect(idleCtrl.status).toBe(409);
 
-    // 4. Power on LED hub & select the plugged-in NES ROM
+    // 2. Power on LED hub & select the plugged-in NES ROM
     await ledHub.setPower(true);
     const selRes = await request('/api/led/program', {
       method: 'POST',
@@ -393,7 +373,7 @@ describe('NES REST API & LedHub integration', () => {
       paused: false,
     });
 
-    // 5. Runtime control (mode, FPS, pause, reset) & input endpoint
+    // 3. Runtime control (mode, FPS, pause, resume) & audio toggle
     const ctrlRes = await request('/api/led/nes/control', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -407,23 +387,9 @@ describe('NES REST API & LedHub integration', () => {
     });
 
     expect(controlActiveNes({ action: 'resume' })?.paused).toBe(false);
-    setGlobalNesAudioEnabled(true);
+    getActiveNesSession()?.setAudioEnabled(true);
     expect(getNesRuntimeState()?.audioEnabled).toBe(true);
-    expect(drainActiveNesAudio()).toBeNull(); // no frame stepped yet after enabling audio
-
-    const inputRes = await request('/api/led/input', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'key', code: 'KeyX', pressed: true }),
-    });
-    expect(inputRes.status).toBe(200);
-    expect(((await inputRes.json()) as { data: { accepted: boolean } }).data.accepted).toBe(true);
-
-    // 6. Deleting the active ROM cleanly switches LedHub back to default program & clears session
-    const delRes = await request('/api/led/nes/roms/test-cart', { method: 'DELETE' });
-    expect(delRes.status).toBe(200);
-    expect(getNesRuntimeState()).toBeNull();
-    expect(ledHub.getStatus(false).programId).toBe('weather');
+    expect(getActiveNesSession()?.drainAudioSamples()).toBeNull(); // no frame stepped yet after enabling audio
   });
 
   it('serves /led with NES Tetris in Mini-Programs (no NES Games upload box) and serves /nes-audio-worklet.js', async () => {
@@ -433,7 +399,7 @@ describe('NES REST API & LedHub integration', () => {
     expect(getNesRuntimeState()).toBeNull();
 
     // Once tetris.nes exists in NES_ROMS_DIR, selecting nes-tetris boots it with tetris-portrait profile
-    saveNesRom({ fileName: 'tetris.nes', bytes: buildSyntheticNromTestRom(), name: 'Tetris' });
+    writeTestRom('tetris.nes', buildSyntheticNromTestRom());
     expect(ledHub.selectProgram('nes-tetris')).toBe(true);
     expect(getNesRuntimeState()).toMatchObject({
       programId: 'nes-tetris',
@@ -465,7 +431,7 @@ describe('NES REST API & LedHub integration', () => {
 
 describe('NES Tetris Portrait display profile', () => {
   it('auto-matches Tetris ROMs, switches menus <-> seam-aligned portrait playfield, and decodes BCD HUD', () => {
-    const saved = saveNesRom({ fileName: 'Tetris (USA).nes', bytes: buildSyntheticNromTestRom(), name: 'Tetris' });
+    const saved = writeTestRom('Tetris (USA).nes', buildSyntheticNromTestRom());
     expect(saved.profileId).toBe('tetris-portrait');
 
     const ram = new Uint8Array(0x800);
@@ -676,7 +642,7 @@ describe('Phase 2 binary WS protocol (controller 0x10 & audio 0x11/0x04)', () =>
   });
 
   it('routes 0x10 controller input and streams 0x04 audio only to subscribed viewers (never ESP32), releasing on disconnect', async () => {
-    saveNesRom({ fileName: 'Synth.nes', bytes: buildSyntheticNromTestRom(), name: 'Synth' });
+    writeTestRom('Synth.nes', buildSyntheticNromTestRom());
 
     const hub = new LedHub();
     const server = createServer();
@@ -691,6 +657,8 @@ describe('Phase 2 binary WS protocol (controller 0x10 & audio 0x11/0x04)', () =>
     const viewer = new WebSocket(`ws://127.0.0.1:${port}/ws/led?role=viewer`);
 
     const espMsgTypes = new Set<number>();
+    const espPacingSettings: number[] = [];
+    const viewerPacingSettings: number[] = [];
     let espFrameCount = 0;
     let viewerFrameCount = 0;
     const viewerAudioChunks: Int16Array[] = [];
@@ -701,6 +669,7 @@ describe('Phase 2 binary WS protocol (controller 0x10 & audio 0x11/0x04)', () =>
       if (buf.length > 0) {
         espMsgTypes.add(buf[0]);
         if (buf[0] === FRAME_MSG_TYPE) espFrameCount++;
+        if (buf[0] === PRESENTATION_PACING_MSG_TYPE) espPacingSettings.push(buf[1]);
       }
     });
     viewer.on('message', (data, isBinary) => {
@@ -709,6 +678,7 @@ describe('Phase 2 binary WS protocol (controller 0x10 & audio 0x11/0x04)', () =>
       if (buf.length > 0 && buf[0] === FRAME_MSG_TYPE) {
         viewerFrameCount++;
       }
+      if (buf[0] === PRESENTATION_PACING_MSG_TYPE) viewerPacingSettings.push(buf[1]);
       if (buf.length > 0 && buf[0] === AUDIO_MSG_TYPE) {
         const decoded = decodeAudioPcm(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
         viewerAudioChunks.push(decoded.samples);
@@ -719,6 +689,14 @@ describe('Phase 2 binary WS protocol (controller 0x10 & audio 0x11/0x04)', () =>
       new Promise<void>((resolve) => esp.once('open', () => { esp.send(encodeHello(64, 96)); resolve(); })),
       new Promise<void>((resolve) => viewer.once('open', () => resolve())),
     ]);
+
+    await vi.waitFor(() => expect(espPacingSettings).toEqual([1]));
+    controlActiveNes({ fpsMode: 60 });
+    hub.syncDevicePresentationPacing();
+    await vi.waitFor(() => expect(espPacingSettings).toEqual([1, 0]));
+    controlActiveNes({ fpsMode: 30 });
+    hub.syncDevicePresentationPacing();
+    await vi.waitFor(() => expect(espPacingSettings).toEqual([1, 0, 1]));
 
     // Pause video preview on the controller viewer (simulating full-screen phone controller overlay)
     viewer.send(encodeVideoSubscribe(false));
@@ -767,6 +745,7 @@ describe('Phase 2 binary WS protocol (controller 0x10 & audio 0x11/0x04)', () =>
     expect(hub.getStatus(false).audioSubscriberCount).toBe(0);
     expect(getActiveNesSession()?.core.getControllerMask(1)).toBe(0);
     expect(getActiveNesSession()?.core.isAudioEnabled()).toBe(false);
+    expect(viewerPacingSettings).toEqual([]);
 
     esp.close();
     await hub.shutdown();

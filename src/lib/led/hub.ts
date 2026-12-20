@@ -1,7 +1,7 @@
 import { WebSocket, type RawData } from 'ws';
 import { defaultDoorbellClient, type DoorbellClient } from './doorbell';
 import { getNesRuntimeState, type NesRuntimeState } from './nes';
-import type { LedProgramInput, LedProgramInstance, LedProgramSummary } from './program';
+import type { LedProgramInstance, LedProgramSummary } from './program';
 import { DEFAULT_PROGRAM_ID, getLedProgram, listLedPrograms } from './programs/registry';
 import { getSpotifyRuntimeStatus, type SpotifyRuntimeStatus } from './programs/spotify';
 import {
@@ -21,6 +21,7 @@ import {
   encodeAudioPcm,
   encodeFrame,
   encodePalette,
+  encodePresentationPacing,
   framePayloadBytes,
   resolveDisabledPixels,
   type DisabledPixel,
@@ -57,6 +58,7 @@ interface DeviceConn {
   height: number;
   connectedAt: number;
   remoteIp: string;
+  presentationPaced: boolean;
 }
 
 // Keep Node-side WS send queue tiny (~2 frames max) so stale frames never pile up ahead of the ESP32.
@@ -181,6 +183,7 @@ export class LedHub {
     }
 
     this.prepareBlankSnapshot();
+    this.syncDevicePresentationPacing();
     if (this.lastPaletteMsg) this.broadcastBinary(this.lastPaletteMsg, true);
     if (this.lastFrameMsg) this.broadcastBinary(this.lastFrameMsg, true);
 
@@ -206,21 +209,13 @@ export class LedHub {
     return true;
   }
 
-  sendInput(input: LedProgramInput): boolean {
-    if (!this.power || !this.instance?.onInput) return false;
-    this.instance.onInput(input);
-    if (this.instance.fps === 0) {
-      this.pushTick(false);
-    }
-    return true;
-  }
-
-  setDisabledPixels(list: DisabledPixel[]): void {
-    this.disabledPixels = list.map((p) => ({ ...p }));
-    this.resolvedDisabledCoords = resolveDisabledPixels(this.disabledPixels, this.width, this.height);
-    if (this.power) {
-      this.pushTick(true);
-    }
+  syncDevicePresentationPacing(): void {
+    const device = this.device;
+    if (!device || device.ws.readyState !== WebSocket.OPEN) return;
+    const enabled = this.power && getNesRuntimeState()?.fpsMode === 30;
+    if (enabled === device.presentationPaced) return;
+    device.ws.send(encodePresentationPacing(enabled));
+    device.presentationPaced = enabled;
   }
 
   attachDevice(ws: WebSocket, remoteIp: string): void {
@@ -286,7 +281,7 @@ export class LedHub {
       if (dimsChanged) {
         this.rebuildBuffersForDimensions();
       }
-      this.device = { ws, width: dims.width, height: dims.height, connectedAt: Date.now(), remoteIp };
+      this.device = { ws, width: dims.width, height: dims.height, connectedAt: Date.now(), remoteIp, presentationPaced: false };
       console.log(`[led] ESP32 connected from ${remoteIp} (${dims.width}x${dims.height})`);
 
       ws.on('close', () => {
@@ -306,6 +301,7 @@ export class LedHub {
       if (dimsChanged || !this.instance) {
         this.startActiveProgram();
       } else {
+        this.syncDevicePresentationPacing();
         this.sendCurrentSnapshotTo(ws);
         this.updateLoop();
       }
@@ -401,6 +397,7 @@ export class LedHub {
 
     if (this.device && this.device.ws.readyState === WebSocket.OPEN) {
       try {
+        this.syncDevicePresentationPacing();
         this.device.ws.send(blankPal);
         this.device.ws.send(blankFrame);
         await new Promise((r) => setTimeout(r, 150));
@@ -469,6 +466,7 @@ export class LedHub {
     this.lastPalette = null;
     this.lastSentPixelsValid = false;
     this.lastBroadcastAtMs = 0;
+    this.syncDevicePresentationPacing();
     this.pushTick(true, true);
     this.updateLoop();
   }
@@ -478,15 +476,15 @@ export class LedHub {
   }
 
   private flushCombinedControllerMask(player: 1 | 2): void {
+    if (!this.power || !this.instance?.setControllerMask) return;
     let combined = 0;
     for (const masks of this.viewerControllerMasks.values()) {
       combined |= masks[player];
     }
-    this.sendInput({
-      type: 'action',
-      code: `mask:${player}:${combined}`,
-      pressed: combined !== 0,
-    });
+    this.instance.setControllerMask(player, combined);
+    if (this.instance.fps === 0) {
+      this.pushTick(false);
+    }
   }
 
   private rebuildBuffersForDimensions(): void {

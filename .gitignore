@@ -13,7 +13,6 @@ dist/
 !data/rym_data.db
 data/nes-roms/
 coverage/
-scripts/bench/results/*.tmp
 .DS_Store
 .vscode/
 .idea/

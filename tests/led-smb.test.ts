@@ -14,7 +14,6 @@ import {
   createNesRomProgram,
   getNesRuntimeState,
   packBgr24,
-  saveNesRom,
 } from '../src/lib/led/nes';
 import {
   NES_SMB_PROGRAM_ID,
@@ -29,7 +28,7 @@ import {
 } from '../src/lib/led/programs/nes-smb';
 import { tetrisPortraitProfile } from '../src/lib/led/programs/nes-tetris';
 import { getLedProgram, listLedPrograms } from '../src/lib/led/programs/registry';
-import { buildMinimalTestRom, useNesTestEnvironment } from './fixtures/nes';
+import { buildMinimalTestRom, useNesTestEnvironment, writeTestRom } from './fixtures/nes';
 
 useNesTestEnvironment('nr-smb-test-', smbPortraitProfile);
 
@@ -237,7 +236,7 @@ describe('Super Mario Bros. RAM reader, display profile & registry', () => {
   });
 
   it('registers nes-smb in registry without duplicating nes:smb and exposes per-game controllerHints', async () => {
-    saveNesRom({ fileName: 'Super Mario Bros. (Japan, USA).nes', bytes: buildMinimalTestRom(), name: 'Super Mario Bros' });
+    writeTestRom('Super Mario Bros. (Japan, USA).nes', buildMinimalTestRom());
 
     const programs = listLedPrograms();
     expect(programs.some((p) => p.id === NES_SMB_PROGRAM_ID && p.kind === 'nes')).toBe(true);
@@ -264,7 +263,7 @@ describe('Super Mario Bros. RAM reader, display profile & registry', () => {
   });
 
   it('bypasses 30 FPS odd-tick skip for 2 consecutive ticks on controller input changes', () => {
-    const saved = saveNesRom({ fileName: 'BypassTest.nes', bytes: buildMinimalTestRom(), name: 'Bypass Test' });
+    const saved = writeTestRom('BypassTest.nes', buildMinimalTestRom());
     const prog = createNesRomProgram(saved);
     const inst = prog.create(64, 96);
 
@@ -276,13 +275,13 @@ describe('Super Mario Bros. RAM reader, display profile & registry', () => {
     expect(inst.render(2).skipBroadcast).toBeFalsy();
 
     // Input change -> forces 2 consecutive frames (tick 3 odd AND tick 4 even, or tick 4 even AND tick 5 odd!)
-    inst.onInput?.({ type: 'action', code: `mask:1:${NES_BUTTON_A}`, pressed: true });
+    inst.setControllerMask?.(1, NES_BUTTON_A);
     expect(inst.render(3).skipBroadcast).toBeFalsy(); // tick 1 of 2 (odd tick bypassed!)
     expect(inst.render(4).skipBroadcast).toBeFalsy(); // tick 2 of 2
     expect(inst.render(5).skipBroadcast).toBe(true); // odd skip resumes
 
     // Input change right before an even tick also guarantees the following odd physics tick broadcasts!
-    inst.onInput?.({ type: 'action', code: `mask:1:${NES_BUTTON_A | NES_BUTTON_RIGHT}`, pressed: true });
+    inst.setControllerMask?.(1, NES_BUTTON_A | NES_BUTTON_RIGHT);
     expect(inst.render(6).skipBroadcast).toBeFalsy(); // poll frame (even)
     expect(inst.render(7).skipBroadcast).toBeFalsy(); // physics displacement frame (odd tick bypassed!)
     expect(inst.render(8).skipBroadcast).toBeFalsy();

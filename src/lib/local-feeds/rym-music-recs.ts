@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getDb } from '../../db';
-import type { LocalFeedItemInput, LocalFeedContext } from './types';
+import type { LocalFeedItemInput, LocalFeedContext } from './registry';
 
 const defaultDbPath = () => path.resolve(process.cwd(), 'data/rym_data.db');
 const defaultPrefsPath = () => path.resolve(process.cwd(), 'data/rym_music_prefs.json');

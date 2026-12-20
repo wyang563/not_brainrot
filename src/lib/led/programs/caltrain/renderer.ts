@@ -1,5 +1,5 @@
 import type { LedLocation } from '../../location';
-import { ALPHANUMERIC_3X5, type PixelFont } from '../../pixel-font';
+import { ALPHANUMERIC_3X5, drawBitmapText, measureBitmapText, type PixelFont } from '../../pixel-font';
 import { drawHLine as hline, fillRect, setPixel as setPx } from '../../pixels';
 import type { LedFrame } from '../../program';
 import type { Palette } from '../../protocol';
@@ -257,36 +257,12 @@ function drawTextPropClipped(
   c: number,
   clipY0: number,
   clipY1: number,
-): number {
-  let x = x0;
-  for (const ch of text.toUpperCase()) {
-    const g = PROP_FONT_3X5[ch];
-    if (!g) {
-      x += 2;
-      continue;
-    }
-    for (let dy = 0; dy < g.length; dy++) {
-      const py = y0 + dy;
-      if (py < clipY0 || py > clipY1) continue;
-      const row = g[dy];
-      for (let dx = 0; dx < row.length; dx++) {
-        if (row[dx] === '1') setPx(buf, w, h, x + dx, py, c);
-      }
-    }
-    x += g[0].length + 1;
-  }
-  return x;
+): void {
+  drawBitmapText(buf, w, h, x0, y0, text, c, PROP_FONT_3X5, 1, [clipY0, clipY1]);
 }
 
 function measureText3x5(text: string, spacing = 1): number {
-  let width = 0;
-  const upper = text.toUpperCase();
-  for (let i = 0; i < upper.length; i++) {
-    const g = CALTRAIN_FONT_3X5[upper[i]];
-    width += g ? g[0].length : 2;
-    if (i + 1 < upper.length) width += spacing;
-  }
-  return width;
+  return measureBitmapText(text, CALTRAIN_FONT_3X5, spacing);
 }
 
 function drawText3x5(
@@ -298,23 +274,8 @@ function drawText3x5(
   y0: number,
   c: number,
   spacing = 1,
-): number {
-  let x = x0;
-  for (const ch of text.toUpperCase()) {
-    const g = CALTRAIN_FONT_3X5[ch];
-    if (!g) {
-      x += 2;
-      continue;
-    }
-    for (let dy = 0; dy < g.length; dy++) {
-      const row = g[dy];
-      for (let dx = 0; dx < row.length; dx++) {
-        if (row[dx] === '1') setPx(buf, w, h, x + dx, y0 + dy, c);
-      }
-    }
-    x += g[0].length + spacing;
-  }
-  return x;
+): void {
+  drawBitmapText(buf, w, h, x0, y0, text, c, CALTRAIN_FONT_3X5, spacing);
 }
 
 function drawTinyUp(buf: Uint8Array, w: number, h: number, cx: number, cy: number, c: number): void {

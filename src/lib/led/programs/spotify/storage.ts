@@ -1,4 +1,4 @@
-import { getDb } from '../../../../db';
+import { deleteLedSetting, readLedSetting, writeLedSetting } from '../../../../db';
 import {
   DEFAULT_SPOTIFY_CONFIG,
   SPOTIFY_COLOR_THEMES,
@@ -43,35 +43,6 @@ export function isValidSpotifyTheme(v: unknown): v is SpotifyColorTheme {
   return typeof v === 'string' && (SPOTIFY_COLOR_THEMES as readonly string[]).includes(v);
 }
 
-function readSetting(key: string): string | null {
-  try {
-    const db = getDb();
-    const row = db.prepare(`SELECT "value" FROM "LedSetting" WHERE "key" = ?`).get(key) as
-      | { value: string }
-      | undefined;
-    return row?.value ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function writeSetting(key: string, value: string): void {
-  const db = getDb();
-  db.prepare(
-    `INSERT INTO "LedSetting" ("key", "value", "updatedAt") VALUES (?, ?, ?)
-     ON CONFLICT("key") DO UPDATE SET "value" = excluded."value", "updatedAt" = excluded."updatedAt"`,
-  ).run(key, value, Date.now());
-}
-
-function deleteSetting(key: string): void {
-  try {
-    const db = getDb();
-    db.prepare(`DELETE FROM "LedSetting" WHERE "key" = ?`).run(key);
-  } catch {
-    // ignore
-  }
-}
-
 function isValidTokens(val: unknown): val is SpotifyTokens {
   if (!val || typeof val !== 'object') return false;
   const o = val as Record<string, unknown>;
@@ -87,7 +58,7 @@ function isValidTokens(val: unknown): val is SpotifyTokens {
 
 export function getSpotifyTokens(): SpotifyTokens | null {
   if (cachedTokens !== undefined) return cachedTokens ? { ...cachedTokens } : null;
-  const raw = readSetting(TOKENS_KEY);
+  const raw = readLedSetting(TOKENS_KEY);
   if (!raw) {
     cachedTokens = null;
     return null;
@@ -120,18 +91,18 @@ export function setSpotifyTokens(tokens: SpotifyTokens): SpotifyTokens {
     updatedAtMs: tokens.updatedAtMs ?? Date.now(),
   };
   cachedTokens = saved;
-  writeSetting(TOKENS_KEY, JSON.stringify(saved));
+  writeLedSetting(TOKENS_KEY, JSON.stringify(saved));
   return { ...saved };
 }
 
 export function clearSpotifyTokens(): void {
   cachedTokens = null;
-  deleteSetting(TOKENS_KEY);
+  deleteLedSetting(TOKENS_KEY);
 }
 
 export function getSpotifyConfig(): SpotifyConfig {
   if (cachedConfig) return { ...cachedConfig };
-  const raw = readSetting(CONFIG_KEY);
+  const raw = readLedSetting(CONFIG_KEY);
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
@@ -154,7 +125,7 @@ export function setSpotifyConfig(patch: Partial<SpotifyConfig>): SpotifyConfig {
     theme: isValidSpotifyTheme(patch.theme) ? patch.theme : prev.theme,
   };
   cachedConfig = next;
-  writeSetting(CONFIG_KEY, JSON.stringify(next));
+  writeLedSetting(CONFIG_KEY, JSON.stringify(next));
   for (const listener of configListeners) {
     try {
       listener({ ...next });

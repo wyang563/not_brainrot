@@ -1,13 +1,38 @@
 import { LOCAL_FEED_PREFIX } from '../constants';
 import { parseSubredditFeedUrl } from '../reddit-feeds';
-import { parseYouTubeFeedUrl } from '../youtube-api';
 import type { FeedSourceKind } from '../types';
+import { parseYouTubeFeedUrl } from '../youtube-api';
 import { rymMusicRecsProvider } from './rym-music-recs';
-import type { LocalFeedProvider } from './types';
 
-const LOCAL_FEED_PROVIDER_ID_RE = /^[a-z0-9_]+$/;
+export interface LocalFeedRecord {
+  id: string;
+  name: string;
+  url: string;
+  sourceKind: FeedSourceKind;
+}
+
+export interface LocalFeedContext {
+  feed: LocalFeedRecord;
+  now: Date;
+}
+
+export interface LocalFeedItemInput {
+  guid: string;
+  title: string;
+  link: string;
+  summary?: string | null;
+  author?: string | null;
+  publishedAt?: Date | string | null;
+  sourceRank?: number | null;
+}
+
+export type LocalFeedProvider = (
+  context: LocalFeedContext,
+) => Promise<LocalFeedItemInput[]> | LocalFeedItemInput[];
 
 export type LocalFeedProviderRegistry = Record<string, LocalFeedProvider>;
+
+const LOCAL_FEED_PROVIDER_ID_RE = /^[a-z0-9_]+$/;
 
 export const LOCAL_FEED_PROVIDERS: LocalFeedProviderRegistry = {
   rym_music_recs: rymMusicRecsProvider,
@@ -16,8 +41,7 @@ export const LOCAL_FEED_PROVIDERS: LocalFeedProviderRegistry = {
 export function parseLocalFeedUrl(url: string): string | null {
   if (!url.startsWith(LOCAL_FEED_PREFIX)) return null;
   const providerId = url.slice(LOCAL_FEED_PREFIX.length);
-  if (!LOCAL_FEED_PROVIDER_ID_RE.test(providerId)) return null;
-  return providerId;
+  return LOCAL_FEED_PROVIDER_ID_RE.test(providerId) ? providerId : null;
 }
 
 export function inferFeedSourceKind(url: string): FeedSourceKind {

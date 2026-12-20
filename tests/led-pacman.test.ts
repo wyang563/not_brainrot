@@ -10,7 +10,6 @@ import {
   NesDisplayLayer,
   getNesRuntimeState,
   packBgr24,
-  saveNesRom,
 } from '../src/lib/led/nes';
 import {
   NES_PACMAN_PROGRAM_ID,
@@ -26,7 +25,7 @@ import {
   symmetricSpan,
 } from '../src/lib/led/programs/nes-pacman';
 import { getLedProgram, listLedPrograms } from '../src/lib/led/programs/registry';
-import { buildMinimalTestRom, useNesTestEnvironment } from './fixtures/nes';
+import { buildMinimalTestRom, useNesTestEnvironment, writeTestRom } from './fixtures/nes';
 
 const WALL_BLUE = packBgr24(32, 56, 236);
 const PELLET_PEACH = packBgr24(252, 184, 152);
@@ -350,7 +349,7 @@ describe('Pac-Man Option B1 display profile (symmetric 1px walls, 100% pellets, 
     expect(missingFrame.pixels.length).toBe(64 * 96);
 
     // With ROM installed, registry claims it without duplicating nes:pac-man
-    saveNesRom({ fileName: 'Pac-Man (USA) (Namco).nes', bytes: buildMinimalTestRom(), name: 'Pac-Man' });
+    writeTestRom('Pac-Man (USA) (Namco).nes', buildMinimalTestRom());
     const programs = listLedPrograms();
     expect(programs.some((p) => p.id === NES_PACMAN_PROGRAM_ID && p.kind === 'nes')).toBe(true);
     expect(programs.some((p) => p.id === 'nes:pac-man')).toBe(false);

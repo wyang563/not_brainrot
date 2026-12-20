@@ -3,9 +3,9 @@
  * across NES display profiles (NES Tetris, Super Mario Bros., and future games).
  */
 
-import { setPixel } from '../pixels';
+import { drawHLine as drawHLineSpan, fillRect, setPixel } from '../pixels';
 
-export { setPixel };
+export { fillRect, setPixel };
 
 export const FONT_3X5: Readonly<Record<string, readonly number[]>> = {
   '0': [0b111, 0b101, 0b101, 0b101, 0b111],
@@ -60,28 +60,6 @@ export const FONT_3X5: Readonly<Record<string, readonly number[]>> = {
   ' ': [0, 0, 0, 0, 0],
 };
 
-export function fillRect(
-  dst: Uint32Array,
-  w: number,
-  h: number,
-  x: number,
-  y: number,
-  rw: number,
-  rh: number,
-  color: number,
-): void {
-  const x0 = Math.max(0, x);
-  const y0 = Math.max(0, y);
-  const x1 = Math.min(w, x + rw);
-  const y1 = Math.min(h, y + rh);
-  for (let py = y0; py < y1; py++) {
-    const row = py * w;
-    for (let px = x0; px < x1; px++) {
-      dst[row + px] = color;
-    }
-  }
-}
-
 export function drawRectBorder(
   dst: Uint32Array,
   w: number,
@@ -111,8 +89,40 @@ export function drawHLine(
   len: number,
   color: number,
 ): void {
-  for (let dx = 0; dx < len; dx++) {
-    setPixel(dst, w, h, x + dx, y, color);
+  if (len > 0) drawHLineSpan(dst, w, h, x, x + len - 1, y, color);
+}
+
+export function decodeBcdByte(b: number): number {
+  const hi = (b >> 4) & 0x0f;
+  const lo = b & 0x0f;
+  if (hi > 9 || lo > 9) return 0;
+  return hi * 10 + lo;
+}
+
+export function drawPauseBox(
+  dst: Uint32Array,
+  w: number,
+  h: number,
+  opts: {
+    x?: number;
+    y?: number;
+    bw?: number;
+    bh?: number;
+    borderColor: number;
+    promptColor: number;
+    showPrompt?: boolean;
+    promptOffsetY?: number;
+  },
+): void {
+  const x = opts.x ?? 10;
+  const y = opts.y ?? 36;
+  const bw = opts.bw ?? 44;
+  const bh = opts.bh ?? 22;
+  fillRect(dst, w, h, x, y, bw, bh, 0);
+  drawRectBorder(dst, w, h, x, y, bw, bh, opts.borderColor);
+  drawTextCentered3x5(dst, w, h, 'PAUSED', y + 5, opts.borderColor, x, bw);
+  if (opts.showPrompt ?? true) {
+    drawTextCentered3x5(dst, w, h, 'START', y + (opts.promptOffsetY ?? 13), opts.promptColor, x, bw);
   }
 }
 

@@ -1,13 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
   existsSync,
-  mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   statSync,
-  unlinkSync,
-  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -231,64 +227,4 @@ export function readNesRomBytes(id: string): Uint8Array | null {
   } catch {
     return null;
   }
-}
-
-export interface SaveNesRomInput {
-  fileName: string;
-  bytes: Uint8Array;
-  name?: string;
-}
-
-/** Validate an uploaded `.nes` ROM and persist it atomically into `resolveNesRomsDir()`. */
-export function saveNesRom(input: SaveNesRomInput): NesRomEntry {
-  const header = parseInesHeader(input.bytes);
-  const rawName = (input.name ?? '').trim() || input.fileName;
-  const id = slugifyRomId(rawName);
-  const targetFileName = `${id}.nes`;
-  const dir = resolveNesRomsDir();
-  mkdirSync(dir, { recursive: true });
-
-  const finalPath = path.join(dir, targetFileName);
-  const tmpPath = path.join(dir, `.${targetFileName}.${process.pid}.${Date.now()}.tmp`);
-  writeFileSync(tmpPath, input.bytes);
-  renameSync(tmpPath, finalPath);
-
-  const stat = statSync(finalPath);
-  const sha256 = createHash('sha256').update(input.bytes).digest('hex');
-  const displayName = (input.name ?? '').trim().slice(0, 64) || humanizeRomName(input.fileName);
-  const profile = matchNesDisplayProfile({ sha256, name: displayName, fileName: targetFileName });
-
-  const entry: NesRomEntry = {
-    id,
-    programId: programIdForRom(id),
-    name: displayName,
-    fileName: targetFileName,
-    sha256,
-    sizeBytes: input.bytes.byteLength,
-    mapper: header.mapper,
-    prgRomBytes: header.prgRomBytes,
-    chrRomBytes: header.chrRomBytes,
-    profileId: profile?.id ?? null,
-    addedAt: Math.round(stat.mtimeMs),
-  };
-
-  if (cachedDir !== dir) {
-    romCache.clear();
-    cachedDir = dir;
-  }
-  romCache.set(targetFileName, { mtimeMs: stat.mtimeMs, size: stat.size, entry });
-  return entry;
-}
-
-export function deleteNesRom(id: string): boolean {
-  const entry = getNesRom(id);
-  if (!entry) return false;
-  const fullPath = path.join(resolveNesRomsDir(), entry.fileName);
-  try {
-    unlinkSync(fullPath);
-  } catch {
-    return false;
-  }
-  romCache.delete(entry.fileName);
-  return true;
 }
