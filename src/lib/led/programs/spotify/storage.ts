@@ -12,11 +12,8 @@ import {
 const TOKENS_KEY = 'spotify.tokens';
 const CONFIG_KEY = 'spotify.config';
 
-type ConfigListener = (config: SpotifyConfig) => void;
-
-const configListeners = new Set<ConfigListener>();
 let cachedTokens: SpotifyTokens | null | undefined = undefined;
-let cachedConfig: SpotifyConfig | null = null;
+let cachedConfig: Readonly<SpotifyConfig> | null = null;
 
 export interface SpotifyCredentials {
   clientId: string;
@@ -100,22 +97,22 @@ export function clearSpotifyTokens(): void {
   deleteLedSetting(TOKENS_KEY);
 }
 
-export function getSpotifyConfig(): SpotifyConfig {
-  if (cachedConfig) return { ...cachedConfig };
+export function getSpotifyConfig(): Readonly<SpotifyConfig> {
+  if (cachedConfig) return cachedConfig;
   const raw = readLedSetting(CONFIG_KEY);
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       const layout = isValidSpotifyLayout(parsed.layout) ? parsed.layout : DEFAULT_SPOTIFY_CONFIG.layout;
       const theme = isValidSpotifyTheme(parsed.theme) ? parsed.theme : DEFAULT_SPOTIFY_CONFIG.theme;
-      cachedConfig = { layout, theme };
-      return { ...cachedConfig };
+      cachedConfig = Object.freeze({ layout, theme });
+      return cachedConfig;
     } catch {
       // ignore corrupted row
     }
   }
-  cachedConfig = { ...DEFAULT_SPOTIFY_CONFIG };
-  return { ...cachedConfig };
+  cachedConfig = Object.freeze({ ...DEFAULT_SPOTIFY_CONFIG });
+  return cachedConfig;
 }
 
 export function setSpotifyConfig(patch: Partial<SpotifyConfig>): SpotifyConfig {
@@ -124,23 +121,9 @@ export function setSpotifyConfig(patch: Partial<SpotifyConfig>): SpotifyConfig {
     layout: isValidSpotifyLayout(patch.layout) ? patch.layout : prev.layout,
     theme: isValidSpotifyTheme(patch.theme) ? patch.theme : prev.theme,
   };
-  cachedConfig = next;
   writeLedSetting(CONFIG_KEY, JSON.stringify(next));
-  for (const listener of configListeners) {
-    try {
-      listener({ ...next });
-    } catch {
-      // ignore listener errors
-    }
-  }
+  cachedConfig = Object.freeze(next);
   return { ...next };
-}
-
-export function subscribeSpotifyConfig(listener: ConfigListener): () => void {
-  configListeners.add(listener);
-  return () => {
-    configListeners.delete(listener);
-  };
 }
 
 export function resetSpotifyStorageCache(): void {

@@ -177,6 +177,17 @@ describe('refreshSingleFeed', () => {
     expect(updated?.fetchErrorCount).toBe(0);
   });
 
+  it('counts each new GUID once and stores the last duplicate payload', async () => {
+    const { id } = createFeed();
+    const old = { guid: 'old', title: 'Existing', link: 'https://x/old' };
+    const fresh = { guid: 'new', title: 'First', link: 'https://x/new' };
+    await refreshSingleFeed(id, { fetcher: fakeFetcher([old]) });
+    const fetcher = fakeFetcher([old, fresh, { ...fresh, title: 'Last' }, old]);
+    expect(await refreshSingleFeed(id, { fetcher })).toEqual({ ok: true, newItems: 1 });
+    expect(itemByGuid(id, 'new')).toMatchObject({ title: 'Last', sourceRank: 2 });
+    expect(await refreshSingleFeed(id, { fetcher })).toEqual({ ok: true, newItems: 0 });
+  });
+
   it('is idempotent: re-running with same items inserts none', async () => {
     const feed = createFeed();
     const items = [{ guid: 'a', title: 'A', link: 'L', isoDate: '2026-04-14T10:00:00Z' }];

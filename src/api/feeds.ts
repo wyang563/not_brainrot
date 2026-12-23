@@ -8,6 +8,7 @@ import { parseSubredditFeedUrl } from '../lib/reddit-feeds';
 import { inferFeedSourceKind } from '../lib/local-feeds/registry';
 import { findUnknownTopics, unknownTopicsMessage } from '../lib/topics';
 import { getFeed, listFeeds } from '../lib/queries';
+import type { FeedRow } from '../lib/types';
 import { canonicalYouTubeFeedUrl, YouTubeLookupError } from '../lib/youtube-api';
 import { youTubeOptionsFromRow, youTubeOptionsFromSettings, youTubeSettingsFromOptions } from '../lib/youtube-feeds';
 
@@ -111,16 +112,6 @@ feedsApi.post('/', async (c) => {
   if (sourceKind === 'REDDIT') await scanFollowedSubreddit(id);
   return ok(c, getFeed(id), 201);
 });
-
-interface FeedRow {
-  url: string;
-  sourceKind: string;
-  publishedAfter: number | null;
-  publishedBefore: number | null;
-  includeShorts: number | null;
-  showRecent: number | null;
-  showArchive: number | null;
-}
 
 feedsApi.patch('/:id', async (c) => {
   const id = c.req.param('id');

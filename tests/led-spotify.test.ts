@@ -15,6 +15,8 @@ import {
   fetchSpotifyCurrentlyPlaying,
   getSpotifyConfig,
   getSpotifyTokens,
+  getSpotifyRuntimeStatus,
+  refreshSpotifyPlaybackNow,
   normalizeWaveformSamples,
   pickBestSoundCloudTrack,
   quantizeAlbumArtRgb,
@@ -214,6 +216,31 @@ describe('Spotify playback & ReccoBeats client', () => {
 });
 
 describe('Spotify 64x96 renderer & album art quantizer', () => {
+  it('updates the running visualizer on partial config changes and falls back on a missing waveform', async () => {
+    const program = spotifyProgram.create(64, 96);
+    try {
+      setSpotifyTokens({ accessToken: 'test', refreshToken: 'test', expiresAtMs: Date.now() + 300_000, updatedAtMs: Date.now(), scope: '' });
+      let lookups = 0;
+      const fetcher: typeof fetch = async (url) => {
+        if (String(url).includes('currently-playing')) return mockResponse({ is_playing: true, item: { name: 'Local song' } });
+        lookups++;
+        return mockResponse(null, 503);
+      };
+      await refreshSpotifyPlaybackNow({ fetcher });
+      expect(getSpotifyRuntimeStatus().track?.waveformSource).toBe('synth');
+      const before = program.render(0);
+      setSpotifyConfig({ theme: 'fire' });
+      expect(program.render(0).palette).not.toEqual(before.palette);
+      setSpotifyConfig({ layout: 'wave' });
+      expect(program.render(0).pixels[50 * 64]).toBe(15);
+      expect(getSpotifyConfig()).toEqual({ theme: 'fire', layout: 'wave' });
+      await refreshSpotifyPlaybackNow({ fetcher });
+      expect(lookups).toBe(1);
+    } finally {
+      program.dispose?.();
+    }
+  });
+
   it('quantizes raw RGB album art to 16-color palette with valid 0..15 indices', () => {
     const rgb = new Uint8Array(ALBUM_ART_SIZE * ALBUM_ART_SIZE * 3);
     for (let y = 0; y < ALBUM_ART_SIZE; y++) {

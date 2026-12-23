@@ -48,12 +48,7 @@ export interface NormalizedItem {
 }
 
 export const parser = new Parser({
-  customFields: {
-    item: [
-      ['media:content', 'mediaContent'],
-      ['media:group', 'mediaGroup'],
-    ],
-  },
+  customFields: { item: [['media:group', 'mediaGroup']] },
 }) as Parser<unknown, RawRssItem>;
 
 const FETCH_HEADERS = {
@@ -65,21 +60,13 @@ const FETCH_TIMEOUT_MS = 10_000;
 export type FeedFetcher = (url: string) => Promise<ParsedFeed>;
 
 export const defaultFetcher: FeedFetcher = async (url) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  let body: string;
-  try {
-    const res = await fetch(url, {
-      headers: FETCH_HEADERS,
-      redirect: 'follow',
-      signal: controller.signal,
-    });
-    if (!res.ok) throw new HttpStatusError(res.status);
-    body = await res.text();
-  } finally {
-    clearTimeout(timer);
-  }
-  const result = await parser.parseString(body);
+  const res = await fetch(url, {
+    headers: FETCH_HEADERS,
+    redirect: 'follow',
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new HttpStatusError(res.status);
+  const result = await parser.parseString(await res.text());
   return { title: result.title, items: result.items as RawRssItem[] };
 };
 

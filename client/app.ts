@@ -1,10 +1,11 @@
-// The only browser JS, with client/youtube.ts (the YouTube player) bundled in. Pages are server-rendered; this file
+// Main browser bundle, including the YouTube player. Pages are server-rendered; this file
 // swaps views in place (with a small cache standing in for React Query), runs card actions, infinite scroll and the
 // forms.
 
 import { holdAutoplay, initYouTube, playerLive, scheduleAutoplay, stopPlayer, stopPlayerIn, tapVideo, toggleAutoplay, watchVideos } from './youtube';
-import { maybeBackgroundSyncLocation, syncLedPage } from './led';
+import { maybeBackgroundSyncLocation } from './led-location';
 import { cleanUrl } from '../src/lib/archive';
+import { parseYouTubeChannelUrl } from '../src/lib/youtube-api';
 import { TRIAL_GROUP_SIZE } from '../src/lib/constants';
 import type { DiscoverySettings } from '../src/lib/validations';
 
@@ -259,6 +260,31 @@ function emptyState(message: string) {
 
 // ---------- after every render ----------
 
+declare const __LED_JS__: string;
+let led: typeof import('./led') | undefined;
+
+async function syncLedPage() {
+  if (led) return led.syncLedPage(); // Also disposes the previous controller when leaving /led.
+  const root = $('[data-page="led"]', app);
+  if (!root) return;
+  try {
+    const module: typeof import('./led') = await import(__LED_JS__);
+    if (!root.isConnected) return;
+    led = module;
+  } catch {
+    if (!root.isConnected) return;
+    const status = await fetch('/api/led/status').catch(() => null);
+    if (!root.isConnected || (status && reloadIfStale(status))) return;
+    const message = $('[data-led-stream-status]', root)!;
+    const retry = document.createElement('button');
+    retry.textContent = 'Controls unavailable. Reload';
+    retry.onclick = () => location.reload();
+    message.replaceChildren(retry);
+    return;
+  }
+  led.syncLedPage();
+}
+
 let observer: IntersectionObserver | null = null;
 
 function hydrate() {
@@ -499,17 +525,6 @@ function showError(el: Element | null, message: string | null) {
   if (!(el instanceof HTMLElement)) return;
   el.textContent = message ?? '';
   el.hidden = !message;
-}
-
-/** A youtube.com URL (the server decides whether it is a channel). Shows the date and Shorts fields. */
-function isYouTubeUrl(value: string): boolean {
-  try {
-    return ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(
-      new URL(value.trim()).hostname.toLowerCase(),
-    );
-  } catch {
-    return false;
-  }
 }
 
 /** Show or hide a modal's YouTube fieldset; a hidden one is disabled, so its fields leave the form data. */
@@ -1002,7 +1017,7 @@ document.addEventListener('input', (e) => {
   }
   if (input.name !== 'url') return;
   const modal = input.closest<HTMLElement>('[data-modal="add-feed"]');
-  if (modal) setYouTubeFields(modal, isYouTubeUrl(input.value));
+  if (modal) setYouTubeFields(modal, parseYouTubeChannelUrl(input.value.trim()) !== null);
 });
 
 document.addEventListener('change', (e) => {
@@ -1089,6 +1104,10 @@ if ('serviceWorker' in navigator) {
 // Warm the sibling view once the page is idle, so switching Feed/Saved is instant.
 const idle = (window as { requestIdleCallback?: (cb: () => void) => void }).requestIdleCallback ?? ((cb) => setTimeout(cb, 300));
 window.addEventListener('load', () => {
-  setTimeout(() => idle(() => $$<HTMLAnchorElement>('[data-testid^="type-pill-"]:not([aria-current])').forEach((a) => prefetch(a.href))), 500);
+  setTimeout(() => idle(() => {
+    for (const a of $$<HTMLAnchorElement>('.type-pill:not([aria-current])')) {
+      if (a.pathname === '/' || a.pathname === '/saved') prefetch(a.href);
+    }
+  }), 500);
   setTimeout(() => void maybeBackgroundSyncLocation(), 1200);
 });

@@ -11,6 +11,7 @@ import {
   resolveLocationTimeZone,
   reverseGeocodeLocation,
   setLedLocation,
+  subscribeLedLocation,
 } from '../src/lib/led/location';
 import {
   CALTRAIN_CYCLE_TICKS,
@@ -31,7 +32,7 @@ import {
   renderCaltrainMapPane,
   renderCaltrainStationsPane,
 } from '../src/lib/led/programs/caltrain';
-import type { CaltrainGtfsData } from '../src/lib/led/programs/caltrain/gtfs';
+import { getActiveServiceIds, type CaltrainGtfsData } from '../src/lib/led/programs/caltrain/gtfs';
 import { CLOCK_FPS, formatZonedWallClock } from '../src/lib/led/programs/clock';
 import { renderTetrisClockFrame } from '../src/lib/led/programs/clock/renderer';
 import { TETROMINO_DIGIT_TILINGS } from '../src/lib/led/programs/clock/tetrominoes';
@@ -62,7 +63,8 @@ import {
   type Palette,
 } from '../src/lib/led/protocol';
 import { attachLedWebSocket } from '../src/lib/led/ws-server';
-import { request, resetDb } from './helpers';
+import { getDb } from '../src/db';
+import { json, request, resetDb } from './helpers';
 
 const ORIG_TOKEN = process.env.LED_AUTH_TOKEN;
 
@@ -334,6 +336,29 @@ describe('LED REST API & /led page', () => {
     expect(getLedLocation().timeZone).toBe('America/New_York');
   });
 
+  it('rolls back the location and auto flag together without notifying listeners on failure', async () => {
+    const url = '/api/led/location';
+    const read = async () => (await (await request(url)).json()).data;
+    const before = await read();
+    const changes: string[] = [];
+    const unsubscribe = subscribeLedLocation((loc) => changes.push(loc.name));
+    const db = getDb();
+    db.exec(`CREATE TEMP TRIGGER reject_auto BEFORE INSERT ON LedSetting WHEN NEW.key='led.autoLocation'
+      BEGIN SELECT RAISE(ABORT, 'write failed'); END`);
+    try {
+      const res = await json('PUT', url, { name: 'Oakland', lat: 37.8, lon: -122.27, source: before.autoLocation ? 'manual' : 'auto', force: true });
+      expect(res.status).toBe(500);
+      expect((await res.json()).error.code).toBe('STORAGE_ERROR');
+      expect(changes).toEqual([]);
+      expect(await read()).toEqual(before);
+      resetLedLocationCache();
+      expect(await read()).toEqual(before);
+    } finally {
+      db.exec('DROP TRIGGER reject_auto');
+      unsubscribe();
+    }
+  });
+
   it('computes accurate NOAA sunrise and sunset times across timezones', () => {
     // San Mateo on Dec 10 (PST): sunrise ~7:14, sunset ~4:51
     const sfDec = computeSunTimes(37.563, -122.3255, new Date('2026-12-10T20:00:00Z'), 'America/Los_Angeles');
@@ -534,6 +559,31 @@ describe('Weather mini-program', () => {
 });
 
 describe('LED WebSocket server (/ws/led)', () => {
+  it('orders overlapping wake and clear requests and does not wake after shutdown', async () => {
+    const events: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const hub = new LedHub({ doorbell: {
+      enabled: () => true,
+      ring: async () => { await gate; events.push('wake'); },
+      clear: async () => { events.push('clear'); },
+    } });
+    hub.selectProgram('clock');
+    const on = hub.setPower(true);
+    await Promise.resolve();
+    const off = hub.setPower(false);
+    release();
+    await Promise.all([on, off]);
+    expect(events).toEqual(['wake', 'clear']);
+    expect(hub.getStatus(false).power).toBe(false);
+    await Promise.all([hub.setPower(true), hub.setPower(false), hub.setPower(true)]);
+    expect(events.slice(2)).toEqual(['wake', 'clear', 'wake']);
+    expect(hub.getStatus(false).power).toBe(true);
+    await Promise.all([hub.shutdown(), hub.setPower(true)]);
+    expect(events.at(-1)).toBe('clear');
+    expect(hub.getStatus(false).power).toBe(false);
+  });
+
   it('enforces Bearer auth for ESP32, stays ON after viewer closes, and blanks + disconnects on Power OFF', async () => {
     process.env.LED_AUTH_TOKEN = 'ws-test-token-123';
     const events: string[] = [];
@@ -677,6 +727,23 @@ describe('Nyan Cat mini-program', () => {
 });
 
 describe('Caltrain mini-program (Design 1A)', () => {
+  it('honors holiday exceptions and only falls back after the published calendar ends', () => {
+    const gtfs: CaltrainGtfsData = {
+      fetchedAt: 0, stopToStation: new Map(), trips: [],
+      calendars: [{ serviceId: 'weekday', days: [false, true, true, true, true, true, false], startDate: '20260101', endDate: '20261231' }],
+      exceptions: [
+        { serviceId: 'weekday', date: '20261225', exceptionType: 2 },
+        { serviceId: 'weekday', date: '20270101', exceptionType: 2 },
+        { serviceId: 'special', date: '20270104', exceptionType: 1 },
+      ],
+    };
+    expect([...getActiveServiceIds(gtfs, '20261225', 5)]).toEqual([]);
+    expect([...getActiveServiceIds(gtfs, '20251231', 3)]).toEqual([]);
+    expect([...getActiveServiceIds(gtfs, '20270101', 5)]).toEqual([]);
+    expect([...getActiveServiceIds(gtfs, '20270104', 1)]).toEqual(['special']);
+    expect([...getActiveServiceIds(gtfs, '20270105', 2)]).toEqual(['weekday']);
+  });
+
   it('picks Hillsdale as closest station for Hillsdale coords and groups Express + Limited together', () => {
     const hld = findClosestCaltrainStation(37.5416, -122.3041);
     expect(hld.station.id).toBe('hillsdale');
@@ -798,6 +865,10 @@ describe('Caltrain mini-program (Design 1A)', () => {
       lat: 37.5416,
       lon: -122.3041,
     };
+
+    const scheduled = await fetchCaltrainSnapshot(hillsdaleLoc, { now, gtfsData: fakeGtfs, apiKey: null });
+    expect(scheduled.nextLocal).toEqual({ nbMs: nowMs + 12 * 60_000, sbMs: null });
+    expect(scheduled.nextExpress).toEqual({ nbMs: null, sbMs: nowMs + 14 * 60_000 });
 
     const snap = await fetchCaltrainSnapshot(hillsdaleLoc, {
       now,

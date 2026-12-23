@@ -10,8 +10,8 @@ import {
   getLedLocation,
   reverseGeocodeLocation,
   searchLocations,
-  setAutoLedLocation,
   setLedLocation,
+  type LedLocation,
 } from '../lib/led/location';
 import { getWeatherRuntimeStatus } from '../lib/led/programs/weather';
 import {
@@ -80,31 +80,14 @@ async function handlePutLocation(c: Context) {
   const { name, neighborhood, region, postalCode, country, lat, lon, timeZone, source, force } = parsed.data;
   const isAutoPush = source === 'auto';
 
-  // Background phone auto-sync respects manual pins unless explicitly forced
-  if (isAutoPush && !force && !getAutoLedLocation()) {
-    return ok(c, {
-      ...getWeatherRuntimeStatus(),
-      skipped: true,
-      presets: LED_LOCATION_PRESETS,
-    });
-  }
-
+  const pinned = () => isAutoPush && !force && !getAutoLedLocation();
+  const skipped = () => ok(c, { ...getWeatherRuntimeStatus(), skipped: true, presets: LED_LOCATION_PRESETS });
+  if (pinned()) return skipped();
   const resolved = name
     ? { name, neighborhood, region, postalCode, country, lat, lon, timeZone }
     : { ...(await reverseGeocodeLocation(lat, lon)), timeZone };
-
-  setAutoLedLocation(isAutoPush);
-
-  const saved = setLedLocation({
-    ...resolved,
-    source: isAutoPush ? 'auto' : 'manual',
-    updatedAt: Date.now(),
-  });
-  return ok(c, {
-    ...getWeatherRuntimeStatus(),
-    location: saved,
-    presets: LED_LOCATION_PRESETS,
-  });
+  if (pinned()) return skipped(); // The user may have pinned a city during reverse geocoding.
+  return saveLocation(c, { ...resolved, source: isAutoPush ? 'auto' : 'manual' });
 }
 
 async function handlePostShortcutLocation(c: Context) {
@@ -119,15 +102,18 @@ async function handlePostShortcutLocation(c: Context) {
     ? { name: parsed.data.name, lat, lon, timeZone: parsed.data.timeZone }
     : { ...(await reverseGeocodeLocation(lat, lon)), timeZone: parsed.data.timeZone };
 
-  setAutoLedLocation(true);
-  const saved = setLedLocation({
-    ...resolved,
-    source: 'shortcut',
-    updatedAt: Date.now(),
-  });
+  return saveLocation(c, { ...resolved, source: 'shortcut' });
+}
+
+function saveLocation(c: Context, location: LedLocation) {
+  try {
+    setLedLocation(location, location.source !== 'manual');
+  } catch {
+    return fail(c, 'Could not save location', 'STORAGE_ERROR', 500);
+  }
   return ok(c, {
     ...getWeatherRuntimeStatus(),
-    location: saved,
+    ...(location.source !== 'shortcut' && { presets: LED_LOCATION_PRESETS }),
   });
 }
 

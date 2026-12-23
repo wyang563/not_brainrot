@@ -303,6 +303,25 @@ describe('GET /api/feed-items', () => {
     expect(body2.data.items.every((i: { id: string }) => !ids1.has(i.id))).toBe(true);
   });
 
+  it('pages through tied publication times without dropping posts or changing ISO cursors', async () => {
+    const feed = createFeed();
+    seedItems(feed.id, 60);
+    const date = new Date('2026-04-14T00:00:00Z');
+    getDb().prepare('UPDATE FeedItem SET publishedAt = ?').run(date.getTime());
+    const first = (await (await GET('?sort=new')).json()).data;
+    expect(first.nextCursor).toBe(date.toISOString());
+    expect(first.nextCursorId).toBe(first.items[49].id);
+    const next = `?sort=new&cursor=${first.nextCursor}`;
+    const last = (await (await GET(`${next}&cursorId=${first.nextCursorId}`)).json()).data;
+    expect(last.items).toHaveLength(10);
+    expect(new Set([...first.items, ...last.items].map((item) => item.id)).size).toBe(60);
+    expect(last.nextCursor).toBeNull();
+    expect(last).not.toHaveProperty('nextCursorId');
+    expect((await (await GET(next)).json()).data.items).toEqual([]);
+    expect((await GET('?sort=new&cursorId=abc')).status).toBe(400);
+    expect((await GET(`${next}&cursorId=`)).status).toBe(400);
+  });
+
   it('returns nextCursor=null when exhausted', async () => {
     const feed = createFeed();
     seedItems(feed.id, 3);

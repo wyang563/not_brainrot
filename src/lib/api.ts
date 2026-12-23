@@ -10,7 +10,8 @@ export type ErrorCode =
   | 'CONSTRAINT'
   | 'YOUTUBE_UNAVAILABLE'
   | 'UNAUTHORIZED'
-  | 'UPSTREAM_ERROR';
+  | 'UPSTREAM_ERROR'
+  | 'STORAGE_ERROR';
 
 type Parsed<T> = { ok: true; data: T } | { ok: false; response: Response };
 

@@ -569,128 +569,26 @@ export const tetrisPortraitProfile: NesDisplayProfile = {
     const bgColor = detectDominantBackground(src);
 
     if (isTengenGameplay) {
-      // Tengen Tetris 1P seam-aligned portrait layout: 40x80 well + 16x12 NEXT + compact top header
       drawText3x5(dst, width, height, 'TETRIS', 20, 3, COLOR_LABEL);
-      drawRectBorder(
-        dst,
-        width,
-        height,
-        TETRIS_DST_WELL.x - 1,
-        TETRIS_DST_WELL.y - 1,
-        TETRIS_DST_WELL.w + 2,
-        TETRIS_DST_WELL.h + 2,
-        COLOR_BORDER,
-      );
-      blitRegionModeSample(
-        src,
-        TENGEN_SRC_WELL.x,
-        TENGEN_SRC_WELL.y,
-        TENGEN_SRC_WELL.w,
-        TENGEN_SRC_WELL.h,
-        dst,
-        width,
-        height,
-        TETRIS_DST_WELL.x,
-        TETRIS_DST_WELL.y,
-        TETRIS_DST_WELL.w,
-        TETRIS_DST_WELL.h,
-        bgColor,
-      );
-
-      drawText3x5(dst, width, height, 'NEXT', 46, 13, COLOR_LABEL);
-      drawRectBorder(
-        dst,
-        width,
-        height,
-        TETRIS_DST_NEXT.x - 1,
-        TETRIS_DST_NEXT.y - 1,
-        TETRIS_DST_NEXT.w + 2,
-        TETRIS_DST_NEXT.h + 2,
-        COLOR_BORDER,
-      );
-      blitRegionModeSample(
-        src,
-        TENGEN_SRC_NEXT.x,
-        TENGEN_SRC_NEXT.y,
-        TENGEN_SRC_NEXT.w,
-        TENGEN_SRC_NEXT.h,
-        dst,
-        width,
-        height,
-        TETRIS_DST_NEXT.x,
-        TETRIS_DST_NEXT.y,
-        TETRIS_DST_NEXT.w,
-        TETRIS_DST_NEXT.h,
-        bgColor,
-      );
-      return;
+    } else {
+      drawText3x5(dst, width, height, 'SCORE', 2, 3, COLOR_LABEL);
+      drawText3x5(dst, width, height, String(hud.score).padStart(6, '0').slice(-6), 38, 3, COLOR_VALUE);
     }
 
-    // Nintendo Tetris 1P seam-aligned portrait layout:
-    // 1. Top bar: SCORE label + 6-digit score
-    drawText3x5(dst, width, height, 'SCORE', 2, 3, COLOR_LABEL);
-    drawText3x5(dst, width, height, String(hud.score).padStart(6, '0').slice(-6), 38, 3, COLOR_VALUE);
-
-    // 2. Playfield well: 80x160 NES -> 40x80 LED (4x4 per mino), bordered at (1, 11, 42, 82)
-    drawRectBorder(
-      dst,
-      width,
-      height,
-      TETRIS_DST_WELL.x - 1,
-      TETRIS_DST_WELL.y - 1,
-      TETRIS_DST_WELL.w + 2,
-      TETRIS_DST_WELL.h + 2,
-      COLOR_BORDER,
-    );
-    if (!hud.isPaused) {
-      blitRegionModeSample(
-        src,
-        TETRIS_SRC_WELL.x,
-        TETRIS_SRC_WELL.y,
-        TETRIS_SRC_WELL.w,
-        TETRIS_SRC_WELL.h,
-        dst,
-        width,
-        height,
-        TETRIS_DST_WELL.x,
-        TETRIS_DST_WELL.y,
-        TETRIS_DST_WELL.w,
-        TETRIS_DST_WELL.h,
-        bgColor,
-      );
+    type Rect = { x: number; y: number; w: number; h: number };
+    function drawBox(box: Rect, crop: Rect | null) {
+      drawRectBorder(dst, width, height, box.x - 1, box.y - 1, box.w + 2, box.h + 2, COLOR_BORDER);
+      if (crop) {
+        blitRegionModeSample(src, crop.x, crop.y, crop.w, crop.h, dst, width, height,
+          box.x, box.y, box.w, box.h, bgColor);
+      }
     }
-
-    // 3. Right sidebar: NEXT piece box (16x12 interior, bottom border aligns with seam 1 @ y=32)
+    drawBox(TETRIS_DST_WELL, isTengenGameplay ? TENGEN_SRC_WELL : hud.isPaused ? null : TETRIS_SRC_WELL);
     drawText3x5(dst, width, height, 'NEXT', 46, 13, COLOR_LABEL);
-    drawRectBorder(
-      dst,
-      width,
-      height,
-      TETRIS_DST_NEXT.x - 1,
-      TETRIS_DST_NEXT.y - 1,
-      TETRIS_DST_NEXT.w + 2,
-      TETRIS_DST_NEXT.h + 2,
-      COLOR_BORDER,
-    );
-    if (hud.showNext && !hud.isPaused) {
-      blitRegionModeSample(
-        src,
-        TETRIS_SRC_NEXT.x,
-        TETRIS_SRC_NEXT.y,
-        TETRIS_SRC_NEXT.w,
-        TETRIS_SRC_NEXT.h,
-        dst,
-        width,
-        height,
-        TETRIS_DST_NEXT.x,
-        TETRIS_DST_NEXT.y,
-        TETRIS_DST_NEXT.w,
-        TETRIS_DST_NEXT.h,
-        bgColor,
-      );
-    }
+    drawBox(TETRIS_DST_NEXT, isTengenGameplay ? TENGEN_SRC_NEXT : hud.showNext && !hud.isPaused ? TETRIS_SRC_NEXT : null);
+    if (isTengenGameplay) return;
 
-    // 4. Right sidebar: LVL (panel 2, away from dead pixel at x=63, y=48) & LNS (panel 3, below y=64 seam)
+    // Right sidebar: LVL (panel 2, away from dead pixel at x=63, y=48) & LNS (panel 3, below y=64 seam)
     drawText3x5(dst, width, height, 'LVL', 48, 40, COLOR_LABEL);
     drawText3x5(dst, width, height, String(hud.level).padStart(2, '0'), 50, 47, COLOR_VALUE);
 
@@ -701,7 +599,7 @@ export const tetrisPortraitProfile: NesDisplayProfile = {
       drawText3x5(dst, width, height, 'DEMO', 46, 85, COLOR_GOLD);
     }
 
-    // 5. Crisp native PAUSED or GAME OVER overlays centered inside the well (Panel 2, clear of seams)
+    // Crisp native PAUSED or GAME OVER overlays centered inside the well (Panel 2, clear of seams)
     const blinkOn = (hud.frameCounter & 0x20) === 0;
     if (hud.isPaused) {
       drawPauseBox(dst, width, height, {

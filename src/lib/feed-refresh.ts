@@ -20,7 +20,7 @@ import {
   type LocalFeedProviderRegistry,
 } from './local-feeds/registry';
 import { defaultPageFetcher, fetchRedlibRss, fetchSubredditItems, parseSubredditFeedUrl, type PageFetcher, type SubredditFeed } from './reddit-feeds';
-import type { FeedSourceKind } from './types';
+import type { FeedRow, FeedSourceKind } from './types';
 import { HttpStatusError } from './utils';
 import { DiscoveryConflict, drawCandidates, freeTrialSlots, listCandidates, readDiscoverySettings, reconcileTrials, startTrial } from './discovery';
 import { SidebarUnavailable } from './reddit-sidebar';
@@ -51,25 +51,6 @@ export interface RefreshOptions {
   youTubeFetcher?: JsonFetcher;
 }
 
-interface FeedRecord {
-  id: string;
-  name: string;
-  url: string;
-  sourceKind: string;
-  isActive: number;
-  fetchErrorCount: number;
-  lastFetched: number | null;
-  discovery: number;
-  subscribers: number | null;
-  emptyStreak: number;
-  lastSoloAttempt: number | null;
-  publishedAfter: number | null;
-  publishedBefore: number | null;
-  includeShorts: number | null;
-  showRecent: number | null;
-  showArchive: number | null;
-}
-
 /** Upsert on (feedId, guid), mark unseen items stale, return the number of new rows. */
 function upsertItems(feedId: string, items: NormalizedItem[]): number {
   if (items.length === 0) return 0;
@@ -83,15 +64,10 @@ function upsertItems(feedId: string, items: NormalizedItem[]): number {
       "media" = excluded."media", "uploadedAt" = excluded."uploadedAt"`);
   const guids = Array.from(new Set(items.map((i) => i.guid)));
   const placeholders = guids.map(() => '?').join(',');
-  const existing = new Set(
-    (db.prepare(`SELECT "guid" FROM "FeedItem" WHERE "feedId" = ? AND "guid" IN (${placeholders})`).all(feedId, ...guids) as {
-      guid: string;
-    }[]).map((r) => r.guid),
-  );
-  let inserted = 0;
+  const existing = db.prepare(`SELECT COUNT(*) FROM FeedItem WHERE feedId = ? AND guid IN (${placeholders})`)
+    .pluck().get(feedId, ...guids) as number;
   const now = Date.now();
   for (const it of items) {
-    if (!existing.has(it.guid)) inserted += 1;
     upsert.run({
       id: cuid(),
       feedId,
@@ -110,7 +86,7 @@ function upsertItems(feedId: string, items: NormalizedItem[]): number {
   db.prepare(
     `UPDATE "FeedItem" SET "sourceRank" = ? WHERE "feedId" = ? AND "guid" NOT IN (${placeholders})`,
   ).run(STALE_SOURCE_RANK, feedId, ...guids);
-  return inserted;
+  return guids.length - existing;
 }
 
 /** Keep the top `keep` items by (sourceRank asc, publishedAt desc); delete the rest. */
@@ -123,7 +99,7 @@ function pruneFeed(feedId: string, keep: number): void {
     .run(feedId, feedId, keep);
 }
 
-function pruneLimitForFeed(feed: FeedRecord): number {
+function pruneLimitForFeed(feed: FeedRow): number {
   if (feed.discovery) return TRIAL_ITEMS;
   return feed.url === RYM_FEED_URL ? RYM_ITEMS_PER_REFRESH : MAX_ITEMS_PER_FEED;
 }
@@ -133,7 +109,7 @@ function resolveFeedSourceKind(sourceKind: string): FeedSourceKind {
   throw new Error(`Unsupported feed source kind: ${sourceKind}`);
 }
 
-async function fetchNormalizedItems(feed: FeedRecord, options: RefreshOptions): Promise<NormalizedItem[]> {
+async function fetchNormalizedItems(feed: FeedRow, options: RefreshOptions): Promise<NormalizedItem[]> {
   const sourceKind = resolveFeedSourceKind(feed.sourceKind);
   const now = new Date();
 
@@ -193,12 +169,12 @@ async function fetchNormalizedItems(feed: FeedRecord, options: RefreshOptions): 
   return normalizeAll(parsed.items, now);
 }
 
-function loadFeed(feedId: string): FeedRecord | undefined {
-  return getDb().prepare('SELECT * FROM "Feed" WHERE "id" = ?').get(feedId) as FeedRecord | undefined;
+function loadFeed(feedId: string): FeedRow | undefined {
+  return getDb().prepare('SELECT * FROM "Feed" WHERE "id" = ?').get(feedId) as FeedRow | undefined;
 }
 
 /** A YOUTUBE feed's URL and settings, to tell whether an Edit changed them while a fetch ran. */
-function youTubeSettingsKey(row: FeedRecord): string {
+function youTubeSettingsKey(row: FeedRow): string {
   return JSON.stringify([row.url, row.publishedAfter, row.publishedBefore, row.includeShorts, row.showRecent, row.showArchive]);
 }
 
@@ -207,7 +183,7 @@ function youTubeSettingsKey(row: FeedRecord): string {
  * when a YOUTUBE feed's URL or settings changed while it was being fetched (the Edit's own refetch stores those).
  * A YOUTUBE batch replaces the previous one (like RYM), and its videos are marked shown here, once stored.
  */
-function storeItems(feed: FeedRecord, items: NormalizedItem[], combined = false): number {
+function storeItems(feed: FeedRow, items: NormalizedItem[], combined = false): number {
   const db = getDb();
   return db.transaction(() => {
     if (feed.sourceKind === 'REDDIT') {
@@ -242,7 +218,7 @@ function storeItems(feed: FeedRecord, items: NormalizedItem[], combined = false)
 }
 
 /** Count the failure. A failing feed stays active: only the user pauses feeds. */
-function recordFailure(feed: FeedRecord, err: unknown): FeedRefreshResult {
+function recordFailure(feed: FeedRow, err: unknown): FeedRefreshResult {
   getDb()
     .prepare('UPDATE "Feed" SET "fetchErrorCount" = "fetchErrorCount" + 1, "updatedAt" = ? WHERE "id" = ?')
     .run(Date.now(), feed.id);
@@ -250,7 +226,7 @@ function recordFailure(feed: FeedRecord, err: unknown): FeedRefreshResult {
   return { newItems: 0, ok: false };
 }
 
-async function refreshLoadedFeed(feed: FeedRecord, options: RefreshOptions): Promise<FeedRefreshResult> {
+async function refreshLoadedFeed(feed: FeedRow, options: RefreshOptions): Promise<FeedRefreshResult> {
   try {
     const items = await fetchNormalizedItems(feed, options);
     return { newItems: storeItems(feed, items), ok: true };
@@ -265,7 +241,7 @@ export async function refreshSingleFeed(feedId: string, options: RefreshOptions 
   return refreshLoadedFeed(feed, options);
 }
 
-type RedditFeed = FeedRecord & SubredditFeed;
+type RedditFeed = FeedRow & SubredditFeed;
 
 /** Unknown sizes stay together until the owner runs a separate backfill. */
 function redditGroups(feeds: RedditFeed[]): RedditFeed[][] {
@@ -322,7 +298,7 @@ async function fetchGroup(group: RedditFeed[], options: RefreshOptions): Promise
   return split;
 }
 
-async function refreshReddit(feeds: FeedRecord[], options: RefreshOptions): Promise<FeedRefreshResult[]> {
+async function refreshReddit(feeds: FeedRow[], options: RefreshOptions): Promise<FeedRefreshResult[]> {
   const results: FeedRefreshResult[] = [];
   const valid: RedditFeed[] = [];
   for (const feed of feeds) {
@@ -388,7 +364,7 @@ async function refreshReddit(feeds: FeedRecord[], options: RefreshOptions): Prom
         }
       }
     }
-    const trials = getDb().prepare('SELECT * FROM Feed WHERE discovery=1 AND isActive=1 ORDER BY url').all() as FeedRecord[];
+    const trials = getDb().prepare('SELECT * FROM Feed WHERE discovery=1 AND isActive=1 ORDER BY url').all() as FeedRow[];
     const pending = trials.map((feed) => ({ ...feed, ...parseSubredditFeedUrl(feed.url)! }));
     for (let i = 0; i < pending.length; i += TRIAL_GROUP_SIZE) await refreshGroup(pending.slice(i, i + TRIAL_GROUP_SIZE));
   }
@@ -400,7 +376,7 @@ let redditRun: Promise<FeedRefreshResult[]> | undefined;
 
 export async function refreshAllFeeds(options: RefreshOptions = {}): Promise<RefreshResult> {
   const limit = pLimit(options.concurrency ?? FETCH_CONCURRENCY);
-  const feeds = getDb().prepare('SELECT * FROM "Feed" WHERE "isActive" = 1 AND discovery=0 ORDER BY url').all() as FeedRecord[];
+  const feeds = getDb().prepare('SELECT * FROM "Feed" WHERE "isActive" = 1 AND discovery=0 ORDER BY url').all() as FeedRow[];
   const reddit = feeds.filter((feed) => feed.sourceKind === 'REDDIT');
   redditRun ??= refreshReddit(reddit, options).finally(() => { redditRun = undefined; });
   const others = feeds.filter((feed) => feed.sourceKind !== 'REDDIT').map((feed) => limit(() => refreshLoadedFeed(feed, options)));

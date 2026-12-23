@@ -23,7 +23,7 @@ Do **not** assume that you must keep the current stack (§2.2). Before you write
 **Runtime limits** (they apply to every framework, and they change which option wins):
 - Fly.io: 1 shared CPU, 512MB RAM, `auto_stop_machines` and `min_machines_running = 0`. **Cold start is part of the user's latency.** Measure the time from process start to the first byte.
 - SQLite is a file on the `/data` volume. There is one machine and no edge replicas, so "edge" frameworks don't help with data latency.
-- The main use is an iPhone home-screen PWA on a mobile network. A small JS payload and fast first paint matter more than desktop throughput.
+- The main use is an iPhone home-screen PWA on a mobile network. A small JS payload and fast first paint matter more than desktop throughput. Load the hashed LED controls only on `/led`. Cache them on first use. Background location sync stays in the main bundle.
 - You must keep: the YouTube lite embed, the Redlib Reddit cards and sheet (§7.1), the CSP (§9.3), the PWA manifest and the Apple meta tags (§9.2).
 
 **Candidates to evaluate (at minimum):**
@@ -260,9 +260,9 @@ Build shared helpers `ok(data, status)`, `fail(message, code, status)`, `parseJs
   4. Slice to `limit`. `nextCursor` is always `null`.
 - **`random` (shown as "Shuffle"):** the followed pool and recommender from `recommended`, without trial substitutions. Its `seed` is a new random 32-bit integer on every request and `noiseScale` is `SHUFFLE_NOISE_SCALE` (0.15). Each tap is a fresh Hot order: about 7 of two taps' top 30 match, while strong and recent posts still lean toward the top. `nextCursor` is always `null`.
 - **`new`:**
-  - If `cursor` is given (ISO datetime; invalid gives 400 `"Invalid cursor"`), add `publishedAt < cursor`.
-  - Fetch `limit+1` items ordered by `publishedAt desc`.
-  - If there are more than `limit` items, `nextCursor` is the last returned item's `publishedAt` as an ISO string.
+  - Order by `publishedAt desc, id desc` and fetch `limit+1` items. A date-only `cursor` still means `publishedAt < cursor`.
+  - If another page exists, `nextCursor` is the last returned item's ISO timestamp. If the next item has the same timestamp, also return `nextCursorId`.
+  - Send that ID as `cursorId` alongside `cursor` to continue after the pair `(publishedAt, id)`. Reject invalid dates and IDs without a New cursor with HTTP 400.
 - **Item shape:** `{ id, feedId, guid, title, link, summary, author, publishedAt (ISO), feedName, feedUrl, feedTopics: string[], media, uploadedAt (ISO, YouTube videos only, else null) }`.
 
 **`POST /api/feed-items/refresh`** `{feedId?}`
@@ -301,7 +301,7 @@ Make the fetcher, the local provider registry and the concurrency injectable thr
    - **RSS:** call `fetcher(url)` and normalize all items (§5.4). `sourceRank` is the item's index in the feed.
    - Any other `sourceKind` throws.
 3. **Upsert** (a YOUTUBE feed whose URL or settings changed in the DB while it was fetched stores nothing and returns `{newItems:0, ok:true}`; the edit's own refetch stores the new batch):
-   - For each item, upsert on `(feedId, guid)`. On create, set all fields. On update, overwrite title, link, summary, author, publishedAt and sourceRank. Count only the rows that are actually new.
+   - For each item, upsert on `(feedId, guid)`. On create, set all fields. On update, overwrite title, link, summary, author, publishedAt and sourceRank. Count each new GUID once per feed. If a GUID repeats, store the last entry's values.
    - Then set `sourceRank = 10000` on every item in this feed whose guid was **not** in this fetch. These are "stale" items.
 4. Set `lastFetched = now` and `fetchErrorCount = 0`.
 5. **Prune:** keep the top N items ordered by `sourceRank asc, publishedAt desc` and delete the rest. N is **15** for trial feeds and **30** for followed Reddit and RSS feeds (`MAX_ITEMS_PER_FEED`; for `local/rym_music_recs` it is `RYM_ITEMS_PER_REFRESH`, one batch, also 30). A YOUTUBE feed keeps exactly this refresh's batch (at most 15), and its videos' `lastShownAt` is set in the same transaction.
@@ -309,12 +309,12 @@ Make the fetcher, the local provider registry and the concurrency injectable thr
 7. **If any step throws:** increment `fetchErrorCount`. The feed stays active; only the user pauses feeds. Log `[feed-refresh] failed feed=<id> url=<url>:` and the error. Return `{newItems:0, ok:false}`.
 
 ### 5.3 Default RSS fetcher
-- Uses `fetch` with redirects followed and a **10s timeout** through `AbortController`.
+- Follow redirects and use `AbortSignal.timeout(10_000)` for the request and response body.
 - Request headers:
   - `User-Agent: not-reels/1.0 (RSS reader; +https://github.com/williamyang-pplx/not_reels)`
   - `Accept: application/rss+xml, application/atom+xml, application/xml, text/xml, */*`
 - A non-2xx response throws `Status code <n>`.
-- The body is parsed with `rss-parser.parseString`. Custom item fields: `media:content` becomes `mediaContent`, and `content:encoded` becomes `contentEncoded`.
+- Parse the body with `rss-parser.parseString`. Map `media:group` to `mediaGroup` for YouTube. Use the parser's built-in `content:encoded` and `content:encodedSnippet` fields.
 
 ### 5.4 RSS item normalization
 | Field | Rule |
@@ -558,7 +558,7 @@ Reddit recommendations explains where previews appear. Show a preview count only
 2. **"+ Add feed"** button. It opens the **Add a feed** modal, which has:
    - Name (required)
    - URL (text, required, placeholder `https://example.com/rss.xml, https://www.youtube.com/@channel, https://www.reddit.com/r/sub or local/rym_music_recs`)
-   - YouTube fields (`youtube-fields`, a fieldset shown and enabled only while the URL's host is youtube.com, www., m. or music.; a disabled fieldset sends nothing): **Recent videos (RSS)** (`recent-checkbox`) and **From the archive** (`archive-checkbox`), both checked by default; Archive from / to dates; an **Include Shorts** checkbox (`include-shorts-checkbox`). Sent as `recent`, `archive`, `startDate`, `endDate` (empty → null) and `includeShorts`. With both boxes off, submit shows `Turn on Recent or Archive`.
+   - YouTube fields (`youtube-fields`, a fieldset shown and enabled only for recognized channel URLs, including channel RSS feeds; playlist and user RSS feeds send no channel settings): **Recent videos (RSS)** (`recent-checkbox`) and **From the archive** (`archive-checkbox`), both checked by default; Archive from / to dates; an **Include Shorts** checkbox (`include-shorts-checkbox`). Sent as `recent`, `archive`, `startDate`, `endDate` (empty → null) and `includeShorts`. With both boxes off, submit shows `Turn on Recent or Archive`.
    - A **TopicCheckboxList**
    - Buttons: Cancel and "Add feed" ("Adding…" while pending). Submit is disabled until at least one topic is checked, and it validates again on submit ("Pick at least one topic").
    - On success, the form resets, the modal closes and `['feeds']` is invalidated.

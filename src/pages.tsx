@@ -20,7 +20,6 @@ import { getItemSummary, listActiveFeedsForTopic, listFeedItems, listFeeds, list
 import { isLedAuthRequired } from './lib/led/auth';
 import { ledHub } from './lib/led/hub';
 import { getAutoLedLocation, getLedLocation } from './lib/led/location';
-import { getSpotifyRuntimeStatus } from './lib/led/programs/spotify';
 import { listTopics } from './lib/topics';
 import { listCandidates, listTrials, readDiscoverySettings } from './lib/discovery';
 import type { SortOrder } from './lib/types';
@@ -137,7 +136,6 @@ pagesRouter.get('/led', (c) => {
       status={ledHub.getStatus(isLedAuthRequired())}
       location={getLedLocation()}
       autoLocation={getAutoLedLocation()}
-      spotify={getSpotifyRuntimeStatus()}
       spotifyNotice={spotifyNotice}
     />,
   );
@@ -151,9 +149,10 @@ pagesRouter.get('/_f/items', (c) => {
   const data = listFeedItems(q);
   const sp = new URLSearchParams(params);
   sp.delete('cursor');
+  sp.delete('cursorId');
   c.header('Cache-Control', 'no-store');
   c.header('X-Build', assets().build);
-  return c.html(<FeedItemsChunk items={data.items} nextCursor={data.nextCursor} query={sp.toString()} now={new Date()} />);
+  return c.html(<FeedItemsChunk {...data} query={sp} now={new Date()} />);
 });
 
 /** A card's whole summary, as plain text, for its More button (cards only carry an excerpt). */

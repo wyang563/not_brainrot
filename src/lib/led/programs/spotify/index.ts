@@ -17,16 +17,8 @@ import {
   getSpotifyTokens,
   isSpotifyConfigured,
   resetSpotifyStorageCache,
-  setSpotifyConfig,
-  subscribeSpotifyConfig,
 } from './storage';
-import type {
-  SpotifyAlbumArt,
-  SpotifyConfig,
-  SpotifyRuntimeStatus,
-  SpotifyTrackState,
-  SpotifyWaveform,
-} from './types';
+import type { SpotifyRuntimeStatus, SpotifyTrackState } from './types';
 import {
   clearSpotifyWaveformCache,
   fetchSoundCloudWaveform,
@@ -37,61 +29,25 @@ export const SPOTIFY_POLL_PLAYING_MS = 2_500;
 export const SPOTIFY_POLL_IDLE_MS = 6_000;
 
 let latestTrack: SpotifyTrackState | null = null;
-let latestArt: SpotifyAlbumArt | null = null;
-let latestWaveform: SpotifyWaveform | null = null;
 let lastError: string | null = null;
-let inflightArtUrl: string | null = null;
-let inflightWaveformTrackId: string | null = null;
+const pendingArt = new Set<string>();
+const pendingWaveforms = new Set<string>();
 
 function ensureAlbumArtLoaded(url: string | null, fetcher?: SpotifyFetcher): void {
-  if (!url) {
-    latestArt = null;
-    return;
-  }
-  const cached = getCachedAlbumArt(url);
-  if (cached) {
-    latestArt = cached;
-    return;
-  }
-  if (inflightArtUrl === url) return;
-  inflightArtUrl = url;
+  if (!url || getCachedAlbumArt(url) || pendingArt.has(url)) return;
+  pendingArt.add(url);
   void fetchAndQuantizeAlbumArt(url, { fetcher })
-    .then((art) => {
-      if (latestTrack?.albumArtUrl === url) {
-        latestArt = art;
-      }
-    })
-    .catch(() => {
-      // Fall back gracefully to procedural cover art if album art download fails
-    })
-    .finally(() => {
-      if (inflightArtUrl === url) inflightArtUrl = null;
-    });
+    .catch(() => null) // Render fallback art until a later poll succeeds.
+    .finally(() => pendingArt.delete(url));
 }
 
 function ensureWaveformLoaded(track: SpotifyTrackState, fetcher?: SpotifyFetcher): void {
-  const cached = getCachedWaveform(track.id);
-  if (cached !== undefined) {
-    latestWaveform = cached;
-    return;
-  }
-  if (latestWaveform && latestWaveform.trackId !== track.id) {
-    latestWaveform = null;
-  }
-  if (inflightWaveformTrackId === track.id) return;
-  inflightWaveformTrackId = track.id;
+  // null is a cached miss; only undefined needs a lookup.
+  if (getCachedWaveform(track.id) !== undefined || pendingWaveforms.has(track.id)) return;
+  pendingWaveforms.add(track.id);
   void fetchSoundCloudWaveform(track, { fetcher })
-    .then((wf) => {
-      if (latestTrack?.id === track.id) {
-        latestWaveform = wf;
-      }
-    })
-    .catch(() => {
-      // Silently fall back to synthetic BPM/energy visualizer
-    })
-    .finally(() => {
-      if (inflightWaveformTrackId === track.id) inflightWaveformTrackId = null;
-    });
+    .catch(() => null)
+    .finally(() => pendingWaveforms.delete(track.id));
 }
 
 export async function refreshSpotifyPlaybackNow(
@@ -99,8 +55,6 @@ export async function refreshSpotifyPlaybackNow(
 ): Promise<{ nextDelayMs: number }> {
   if (!getSpotifyTokens()) {
     latestTrack = null;
-    latestArt = null;
-    latestWaveform = null;
     lastError = null;
     return { nextDelayMs: SPOTIFY_POLL_IDLE_MS };
   }
@@ -114,8 +68,6 @@ export async function refreshSpotifyPlaybackNow(
     lastError = null;
     if (result.kind === 'idle') {
       latestTrack = null;
-      latestArt = null;
-      latestWaveform = null;
       return { nextDelayMs: SPOTIFY_POLL_IDLE_MS };
     }
     latestTrack = result.track;
@@ -133,8 +85,6 @@ export async function refreshSpotifyPlaybackNow(
 export function disconnectSpotify(): SpotifyRuntimeStatus {
   clearSpotifyTokens();
   latestTrack = null;
-  latestArt = null;
-  latestWaveform = null;
   lastError = null;
   return getSpotifyRuntimeStatus();
 }
@@ -143,7 +93,7 @@ export function getSpotifyRuntimeStatus(): SpotifyRuntimeStatus {
   const config = getSpotifyConfig();
   const connected = getSpotifyTokens() !== null;
   const t = connected ? latestTrack : null;
-  const hasWaveform = Boolean(t && (latestWaveform?.trackId === t.id || getCachedWaveform(t.id)));
+  const hasWaveform = Boolean(getCachedWaveform(t?.id));
   return {
     configured: isSpotifyConfigured(),
     connected,
@@ -173,11 +123,9 @@ export function getSpotifyRuntimeStatus(): SpotifyRuntimeStatus {
 
 export function clearSpotifyRuntimeCache(): void {
   latestTrack = null;
-  latestArt = null;
-  latestWaveform = null;
   lastError = null;
-  inflightArtUrl = null;
-  inflightWaveformTrackId = null;
+  pendingArt.clear();
+  pendingWaveforms.clear();
   resetSpotifyStorageCache();
   clearSpotifyClientCaches();
   clearSpotifyArtCache();
@@ -190,7 +138,6 @@ export const spotifyProgram: LedProgramDefinition = {
   kind: 'music',
   description: 'Live Spotify sync with BPM & energy visualizer bars.',
   create(width: number, height: number): LedProgramInstance {
-    let config: SpotifyConfig = getSpotifyConfig();
     const viz = createVisualizerState();
     let disposed = false;
     let pollTimer: NodeJS.Timeout | null = null;
@@ -213,10 +160,6 @@ export const spotifyProgram: LedProgramDefinition = {
       if (!disposed) schedulePoll(nextDelayMs);
     };
 
-    const unsubscribeConfig = subscribeSpotifyConfig((next) => {
-      config = next;
-    });
-
     // Kick off first poll immediately on program start (when connected)
     void runPoll();
 
@@ -226,14 +169,8 @@ export const spotifyProgram: LedProgramDefinition = {
         const nowMs = Date.now();
         const connected = getSpotifyTokens() !== null;
         const activeTrack = connected ? latestTrack : null;
-        const activeArt =
-          activeTrack?.albumArtUrl && latestArt?.url === activeTrack.albumArtUrl
-            ? latestArt
-            : getCachedAlbumArt(activeTrack?.albumArtUrl);
-        const activeWaveform =
-          activeTrack && latestWaveform?.trackId === activeTrack.id
-            ? latestWaveform
-            : (getCachedWaveform(activeTrack?.id) ?? null);
+        const activeArt = getCachedAlbumArt(activeTrack?.albumArtUrl);
+        const activeWaveform = getCachedWaveform(activeTrack?.id) ?? null;
 
         stepVisualizerPhysics(viz, activeTrack, nowMs, activeWaveform);
         return renderSpotifyFrame({
@@ -242,7 +179,7 @@ export const spotifyProgram: LedProgramDefinition = {
           tick,
           nowMs,
           connected,
-          config,
+          config: getSpotifyConfig(),
           track: activeTrack,
           albumArt: activeArt,
           viz,
@@ -250,7 +187,6 @@ export const spotifyProgram: LedProgramDefinition = {
       },
       dispose() {
         disposed = true;
-        unsubscribeConfig();
         if (pollTimer) {
           clearTimeout(pollTimer);
           pollTimer = null;
@@ -262,24 +198,14 @@ export const spotifyProgram: LedProgramDefinition = {
   },
 };
 
+export { ALBUM_ART_SIZE, quantizeAlbumArtRgb } from './art';
 export {
-  ALBUM_ART_SIZE,
-  DEFAULT_SPOTIFY_PALETTE,
-  clearSpotifyArtCache,
-  fetchAndQuantizeAlbumArt,
-  quantizeAlbumArtRgb,
-} from './art';
-export {
-  SPOTIFY_SCOPES,
   buildSpotifyAuthorizeUrl,
-  clearSpotifyClientCaches,
   consumeSpotifyOAuthState,
   createSpotifyOAuthState,
   exchangeSpotifyCode,
   fetchReccoBeatsAudioProfile,
   fetchSpotifyCurrentlyPlaying,
-  getValidSpotifyAccessToken,
-  refreshSpotifyAccessToken,
   resolveSpotifyRedirectUri,
 } from './client';
 export {
@@ -289,34 +215,11 @@ export {
   resolveLiveProgressMs,
   stepVisualizerPhysics,
 } from './renderer';
+export { getSpotifyConfig, getSpotifyTokens, isSpotifyConfigured, setSpotifyConfig, setSpotifyTokens } from './storage';
 export {
-  clearSpotifyTokens,
-  getSpotifyConfig,
-  getSpotifyCredentials,
-  getSpotifyTokens,
-  isSpotifyConfigured,
-  resetSpotifyStorageCache,
-  setSpotifyConfig,
-  setSpotifyTokens,
-} from './storage';
-export {
-  clearSpotifyWaveformCache,
   fetchSoundCloudWaveform,
-  getCachedWaveform,
   normalizeWaveformSamples,
   pickBestSoundCloudTrack,
-  resolveSoundCloudClientId,
   sampleWaveformEnvelope,
 } from './waveform';
-export type {
-  SpotifyAlbumArt,
-  SpotifyAudioProfile,
-  SpotifyColorTheme,
-  SpotifyConfig,
-  SpotifyLayout,
-  SpotifyRuntimeStatus,
-  SpotifyTokens,
-  SpotifyTrackState,
-  SpotifyTrackSummary,
-  SpotifyWaveform,
-} from './types';
+export type { SpotifyColorTheme, SpotifyLayout, SpotifyRuntimeStatus, SpotifyTrackState, SpotifyWaveform } from './types';

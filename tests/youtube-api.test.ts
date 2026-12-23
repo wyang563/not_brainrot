@@ -33,6 +33,8 @@ describe('parseYouTubeChannelUrl', () => {
       'https://www.youtube.com/watch?v=WN-JK-hMAyg',
       'https://www.youtube.com/playlist?list=PL123',
       'https://www.youtube.com/feeds/videos.xml?playlist_id=PL123',
+      'https://www.youtube.com/feeds/videos.xml?user=GoogleDevelopers',
+      'https://www.youtube.com/@partially%2',
       'https://www.youtube.com/c/GoogleDevelopers',
       'https://www.youtube.com/user/GoogleDevelopers',
       'https://www.youtube.com/channel/UCshort',

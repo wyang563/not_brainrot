@@ -13,17 +13,25 @@ execFileSync('node_modules/.bin/tailwindcss', ['-i', 'src/styles.css', '-o', 'di
 });
 const css = readFileSync('dist/styles.css', 'utf8');
 
-const client = await build({
-  entryPoints: ['client/app.ts'],
-  bundle: true,
-  minify: true,
-  format: 'iife',
-  target: ['es2020', 'safari15'],
-  write: false,
-});
-const js = client.outputFiles[0].contents;
-const jsName = `app.${createHash('sha256').update(js).digest('hex').slice(0, 10)}.js`;
-writeFileSync(`dist/public/${jsName}`, js);
+async function bundleClient(name, format, define = {}) {
+  const result = await build({
+    entryPoints: [`client/${name}.ts`],
+    bundle: true,
+    minify: true,
+    format,
+    define,
+    target: ['es2020', 'safari15'],
+    write: false,
+  });
+  const js = result.outputFiles[0].contents;
+  const file = `${name}.${createHash('sha256').update(js).digest('hex').slice(0, 10)}.js`;
+  writeFileSync(`dist/public/${file}`, js);
+  return { file, js };
+}
+
+// Embedding the LED URL makes a change to either bundle invalidate the app build.
+const led = await bundleClient('led', 'esm');
+const { file: jsName, js } = await bundleClient('app', 'iife', { __LED_JS__: JSON.stringify(`/${led.file}`) });
 
 await build({
   entryPoints: ['client/sw.ts'],
@@ -55,4 +63,5 @@ await build({
 });
 
 const gz = (await import('node:zlib')).gzipSync;
-console.log(`css ${(css.length / 1024).toFixed(1)} KB (${(gz(css).length / 1024).toFixed(1)} KB gz) · ${jsName} ${(js.length / 1024).toFixed(1)} KB (${(gz(js).length / 1024).toFixed(1)} KB gz)`);
+const size = (data) => `${(data.length / 1024).toFixed(1)} KB (${(gz(data).length / 1024).toFixed(1)} KB gz)`;
+console.log(`css ${size(css)} · ${jsName} ${size(js)} · ${led.file} ${size(led.js)}`);

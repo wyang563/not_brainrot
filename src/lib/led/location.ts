@@ -1,4 +1,4 @@
-import { readLedSetting, writeLedSetting } from '../../db';
+import { getDb, readLedSetting, writeLedSetting } from '../../db';
 
 export type LedLocationSource = 'auto' | 'manual' | 'shortcut';
 
@@ -143,7 +143,7 @@ function notifyLocationListeners(loc: LedLocation): void {
   }
 }
 
-export function setLedLocation(loc: LedLocation): LedLocation {
+export function setLedLocation(loc: LedLocation, autoLocation?: boolean): LedLocation {
   const prev = cachedLocation;
   const nextLat = Number(loc.lat.toFixed(4));
   const nextLon = Number(loc.lon.toFixed(4));
@@ -166,12 +166,12 @@ export function setLedLocation(loc: LedLocation): LedLocation {
     source: loc.source ?? 'manual',
     updatedAt: loc.updatedAt ?? Date.now(),
   };
-  cachedLocation = normalized;
-  try {
+  getDb().transaction(() => {
     writeLedSetting(LOCATION_KEY, JSON.stringify(normalized));
-  } catch {
-    // Keep in-memory update even if DB write fails in isolated unit tests
-  }
+    if (autoLocation !== undefined) writeLedSetting(AUTO_KEY, autoLocation ? '1' : '0');
+  })();
+  cachedLocation = normalized;
+  if (autoLocation !== undefined) cachedAutoLocation = autoLocation;
   notifyLocationListeners(normalized);
   return { ...normalized };
 }
@@ -187,14 +187,11 @@ export function patchLedLocationTimeZone(target: Pick<LedLocation, 'lat' | 'lon'
   if (locationKey(current) !== locationKey(target)) return;
   if (current.timeZone === cleanTz) return;
 
-  const updated: LedLocation = { ...current, timeZone: cleanTz };
-  cachedLocation = updated;
   try {
-    writeLedSetting(LOCATION_KEY, JSON.stringify(updated));
+    setLedLocation({ ...current, timeZone: cleanTz });
   } catch {
-    // ignore in isolated tests
+    console.warn('[led:weather] Could not persist location time zone');
   }
-  notifyLocationListeners(updated);
 }
 
 export function getAutoLedLocation(): boolean {
@@ -210,16 +207,6 @@ export function getAutoLedLocation(): boolean {
   }
   cachedAutoLocation = true;
   return true;
-}
-
-export function setAutoLedLocation(enabled: boolean): boolean {
-  cachedAutoLocation = enabled;
-  try {
-    writeLedSetting(AUTO_KEY, enabled ? '1' : '0');
-  } catch {
-    // ignore in isolated tests
-  }
-  return enabled;
 }
 
 export function subscribeLedLocation(listener: LocationListener): () => void {

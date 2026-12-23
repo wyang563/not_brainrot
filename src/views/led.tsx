@@ -1,24 +1,11 @@
 import type { LedStatus } from '../lib/led/hub';
-import {
-  DEFAULT_LED_LOCATION,
-  formatDetailedLocation,
-  type LedLocation,
-} from '../lib/led/location';
+import { formatDetailedLocation, type LedLocation } from '../lib/led/location';
 import type { NesRuntimeState } from '../lib/led/nes';
 import type {
   SpotifyColorTheme,
   SpotifyLayout,
   SpotifyRuntimeStatus,
 } from '../lib/led/programs/spotify';
-
-const DEFAULT_SPOTIFY_STATUS: SpotifyRuntimeStatus = {
-  configured: false,
-  connected: false,
-  layout: 'album-bars',
-  theme: 'album',
-  track: null,
-  error: null,
-};
 
 const SPOTIFY_LAYOUT_OPTIONS: readonly { id: SpotifyLayout; label: string }[] = [
   { id: 'album-bars', label: 'Album + Bars' },
@@ -372,15 +359,8 @@ function SpotifySettingsPanel({
   );
 }
 
-function LedProgramGrid({
-  status,
-  spotify,
-  spotifyNotice,
-}: {
-  status: LedStatus;
-  spotify: SpotifyRuntimeStatus;
-  spotifyNotice: SpotifyNotice;
-}) {
+function LedProgramGrid({ status, spotifyNotice }: { status: LedStatus; spotifyNotice: SpotifyNotice }) {
+  const { spotify } = status;
   const spTrack = spotify.connected ? spotify.track : null;
   const showSpotifySettings = (status.power && status.programId === 'spotify') || Boolean(spotifyNotice);
 
@@ -792,16 +772,14 @@ function NesControllerOverlay({ activeNes }: { activeNes: NesRuntimeState | null
 
 export function LedPage({
   status,
-  location = DEFAULT_LED_LOCATION,
-  autoLocation = true,
-  spotify = status.spotify ?? DEFAULT_SPOTIFY_STATUS,
-  spotifyNotice = null,
+  location,
+  autoLocation,
+  spotifyNotice,
 }: {
   status: LedStatus;
-  location?: LedLocation;
-  autoLocation?: boolean;
-  spotify?: SpotifyRuntimeStatus;
-  spotifyNotice?: SpotifyNotice;
+  location: LedLocation;
+  autoLocation: boolean;
+  spotifyNotice: SpotifyNotice;
 }) {
   const activeNes = status.power ? status.nes : null;
 
@@ -849,7 +827,7 @@ export function LedPage({
 
       <div data-led-main-view class="flex flex-col gap-5">
         <LedPreviewSection status={status} activeNes={activeNes} />
-        <LedProgramGrid status={status} spotify={spotify} spotifyNotice={spotifyNotice} />
+        <LedProgramGrid status={status} spotifyNotice={spotifyNotice} />
       </div>
 
       <LocationSettingsPanel location={location} autoLocation={autoLocation} />

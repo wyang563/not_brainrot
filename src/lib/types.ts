@@ -13,6 +13,29 @@ export interface TopicRecord {
   createdAt: string;
 }
 
+/** SQLite Feed row, before converting timestamps, flags and YouTube settings for the API. */
+export interface FeedRow {
+  id: string;
+  name: string;
+  url: string;
+  sourceKind: string;
+  isActive: number;
+  fetchErrorCount: number;
+  lastFetched: number | null;
+  createdAt: number;
+  updatedAt: number;
+  discovery: number;
+  subscribers: number | null;
+  relatedScannedAt: number | null;
+  emptyStreak: number;
+  lastSoloAttempt: number | null;
+  publishedAfter: number | null;
+  publishedBefore: number | null;
+  includeShorts: number | null;
+  showRecent: number | null;
+  showArchive: number | null;
+}
+
 export interface Feed {
   id: string;
   name: string;
