@@ -522,13 +522,16 @@ INSERT INTO FeedItem (id,feedId,guid,title,link,publishedAt,sourceRank,fetchedAt
   assert.ok(frames.length === 1 && frames[0].includes(vids[2]) && (await layerOn(vp, 2)).shown === false, String(frames));
   ok('a video that errors in the layer player plays in its own card from then on; a stale error is ignored');
 
-  // The switch is kept per device. With it off, a first tap plays in the card at once (the API loads meanwhile);
+  // The switch is kept per device (on Manage). With it off, a first tap plays in the card at once (the API loads meanwhile);
   // the next tap uses the layer player, and the card's player goes.
+  await vp.click('[data-testid=nav-manage-link]');
+  await vp.waitForSelector('[data-testid=autoplay-toggle]');
   await vp.click('[data-testid=autoplay-toggle]');
   assert.equal(await vp.getAttribute('[data-testid=autoplay-toggle]', 'aria-pressed'), 'false');
-  assert.deepEqual(await cardFrames(vp), []);
-  await openVideos(vp);
+  await vp.reload({ waitUntil: 'load' });
   assert.equal(await vp.getAttribute('[data-testid=autoplay-toggle]', 'aria-pressed'), 'false');
+  await openVideos(vp);
+  assert.equal(await vp.locator('[data-testid=autoplay-toggle]').count(), 0);
   await centre(vp, 0);
   await settle(vp);
   assert.deepEqual(await calls(vp), []);
@@ -543,7 +546,11 @@ INSERT INTO FeedItem (id,feedId,guid,title,link,publishedAt,sourceRank,fetchedAt
   assert.deepEqual((await calls(vp))[0], ['new', vids[1], 0]);
   assert.equal((await layerOn(vp, 1)).off <= 1, true);
   // Back on: a tap during the settle wait of a scroll wins over the pick that scroll started.
+  await vp.click('[data-testid=nav-manage-link]');
+  await vp.waitForSelector('[data-testid=autoplay-toggle]');
   await vp.click('[data-testid=autoplay-toggle]');
+  assert.equal(await vp.getAttribute('[data-testid=autoplay-toggle]', 'aria-pressed'), 'true');
+  await openVideos(vp);
   await settle(vp);
   await centre(vp, 1);
   await settle(vp);

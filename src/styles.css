@@ -39,9 +39,6 @@ button { -webkit-user-select: none; user-select: none; }
 .feeds-btn:active { background: hsl(210 30% 20%); }
 .feeds-btn .chev { display: inline-block; transition: transform .15s; font-size: .75rem; line-height: 1; }
 .feeds-btn[aria-expanded='true'] .chev { transform: rotate(180deg); }
-/* The nav bar's Autoplay switch: muted when off, the accent blue when on. */
-.autoplay { color: hsl(0 0% 64%); transition: color .12s; }
-.autoplay[aria-pressed='true'] { color: hsl(210 90% 56%); }
 
 [data-manage-section] > summary { list-style: none; }
 [data-manage-section] > summary::-webkit-details-marker { display: none; }
@@ -67,6 +64,10 @@ button { -webkit-user-select: none; user-select: none; }
   .discovery-switch:checked { @apply bg-primary; }
   .discovery-switch::before { content: ''; @apply block w-4 h-4 bg-white rounded-full; }
   .discovery-switch:checked::before { transform: translateX(1.25rem); }
+  .autoplay-switch { @apply inline-flex items-center w-11 h-6 p-1 rounded-full bg-muted-foreground cursor-pointer transition-colors; }
+  .autoplay-switch[aria-pressed='true'] { @apply bg-primary; }
+  .autoplay-switch::before { content: ''; @apply block w-4 h-4 bg-white rounded-full transition-transform; }
+  .autoplay-switch[aria-pressed='true']::before { transform: translateX(1.25rem); }
   .sc { @apply border border-border; }
   .embed { contain-intrinsic-size: auto 420px; }
   .cl { @apply block rounded-md; margin: -4px; padding: 4px; transition: background-color .1s; }

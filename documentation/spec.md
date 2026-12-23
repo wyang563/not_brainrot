@@ -473,7 +473,7 @@ All pages are `force-dynamic`. The root layout wraps the page in the React Query
 
 ### 8.2 NavBar (sticky, on every page)
 - **Header:** sticky, `z-40`, translucent background with backdrop blur, bottom border. Top padding is `env(safe-area-inset-top)`.
-- **Row 1:** the title link **"Not Reels"** (to `/`, `text-2xl` semibold) on the left. On the right, an **"Autoplay"** switch (`aria-pressed`, blue when on; per device in localStorage `nr-autoplay`, absent means on), then a **"Manage"** link (to `/manage`, small, muted).
+- **Row 1:** the title link **"Not Reels"** (to `/`, `text-2xl` semibold) on the left, and a **"Manage"** link (to `/manage`, small, muted) on the right.
 - **Rows 2 and 3** show only on `/` and `/saved`.
   - **Type pills:** **Feed** (FEED, `/`) and **Saved** (SAVED, `/saved`). They are horizontally scrollable, with the scrollbar hidden. The active pill is filled with the primary color.
   - **Topic pills:** **All**, then every topic label in API order. The active pill uses the accent color.
@@ -579,12 +579,12 @@ Reddit recommendations explains where previews appear. Show a preview count only
 **TopicCheckboxList:** a bordered box that scrolls past `max-h-40`. It has one checkbox row per topic, showing the label. With no topics, it shows "No topics — add one in Manage".
 
 ### 8.9 Test IDs (keep them for test parity)
-- Layout and nav: `nav-bar`, `nav-manage-link`, `autoplay-toggle`, `type-filter-row`, `type-pill-{FEED|SAVED}`, `topic-filter-row`, `topic-pill-{slug|ALL}`.
+- Layout and nav: `nav-bar`, `nav-manage-link`, `type-filter-row`, `type-pill-{FEED|SAVED}`, `topic-filter-row`, `topic-pill-{slug|ALL}`.
 - Redlib sheet: `redlib-viewer`.
 - Feed page: `feed-list`, `refresh-button`, `refresh-status`, `shuffle-button`, `sort-{recommended|new}`, `sentinel`, `empty-state`.
 - Feed cards: `feed-card`, `comments-btn`, `save-feed-item-btn`, `hide-feed-item-btn`, `archive-feed-item-btn`, `youtube-music-feed-item-link`.
 - Saved page: `saved-link-card`, `saved-link-delete`, `add-saved-link-btn`, `add-saved-link-modal`.
-- Manage page: `add-feed-btn`, `add-feed-modal`, `edit-feed-modal`, `feed-row`, `feed-pause-btn`, `feed-edit-btn`, `feed-delete-btn`, `topics-manager`, `topic-input`, `add-topic-btn`, `topic-chip`, `move-topic-left-{slug}`, `move-topic-right-{slug}`, `delete-topic-{slug}`, `topic-checkbox-{slug}`, `youtube-fields`, `recent-checkbox`, `archive-checkbox`, `include-shorts-checkbox`, `youtube-settings`.
+- Manage page: `autoplay-toggle`, `add-feed-btn`, `add-feed-modal`, `edit-feed-modal`, `feed-row`, `feed-pause-btn`, `feed-edit-btn`, `feed-delete-btn`, `topics-manager`, `topic-input`, `add-topic-btn`, `topic-chip`, `move-topic-left-{slug}`, `move-topic-right-{slug}`, `delete-topic-{slug}`, `topic-checkbox-{slug}`, `youtube-fields`, `recent-checkbox`, `archive-checkbox`, `include-shorts-checkbox`, `youtube-settings`.
 
 ## 9. Visual design, PWA and security
 

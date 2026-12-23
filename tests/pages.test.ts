@@ -55,7 +55,6 @@ describe('GET /', () => {
     for (const id of [
       'nav-bar',
       'nav-manage-link',
-      'autoplay-toggle',
       'type-filter-row',
       'type-pill-FEED',
       'type-pill-SAVED',
@@ -95,11 +94,13 @@ describe('GET /', () => {
     expect(CSP).toContain("frame-ancestors 'none'");
   });
 
-  it('renders the Autoplay switch on every page, pressed by default', async () => {
-    for (const path of ['/', '/saved', '/manage']) {
+  it('renders the Autoplay switch on Manage only, pressed by default', async () => {
+    for (const path of ['/', '/saved']) {
       const { body } = await html(path);
-      expect(body, path).toMatch(/<button type="button" data-act="autoplay" data-testid="autoplay-toggle" aria-pressed="true"/);
+      expect(body, path).not.toContain('autoplay-toggle');
     }
+    const { body } = await html('/manage');
+    expect(body).toMatch(/<button[^>]*data-act="autoplay"[^>]*data-testid="autoplay-toggle"[^>]*aria-pressed="true"/);
   });
 
   it('marks the Feed pill and the topic pill from the query', async () => {
