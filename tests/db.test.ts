@@ -52,6 +52,17 @@ function open() {
   return conn;
 }
 
+it('leaves existing subreddits unscanned across migrations', () => {
+  const conn = open();
+  conn.exec(LEGACY_SCHEMA);
+  conn.exec(`INSERT INTO Feed (id,name,url,sourceKind,type,updatedAt) VALUES ('old','Old','https://www.reddit.com/r/old/','REDDIT','BLOG',1)`);
+  migrate(conn);
+  migrate(conn);
+  expect(conn.prepare('SELECT subscribers, relatedScannedAt, emptyStreak FROM Feed').get()).toEqual({ subscribers: null, relatedScannedAt: null, emptyStreak: 0 });
+  expect(conn.prepare('SELECT * FROM RelatedSubreddit').all()).toEqual([]);
+  conn.close();
+});
+
 const columns = (conn: Database.Database) =>
   (conn.prepare(`SELECT "name" FROM pragma_table_info('Feed')`).all() as { name: string }[]).map((r) => r.name);
 const indexes = (conn: Database.Database) =>

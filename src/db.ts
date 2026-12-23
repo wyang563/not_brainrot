@@ -131,6 +131,16 @@ CREATE TABLE IF NOT EXISTS "YouTubeChannel" (
   "filledAt" DATETIME,
   "fillError" TEXT
 );
+CREATE TABLE IF NOT EXISTS "RelatedSubreddit" (
+  "fromSub" TEXT NOT NULL,
+  "toSub" TEXT NOT NULL,
+  "displayName" TEXT NOT NULL,
+  "members" INTEGER,
+  "listTitle" TEXT NOT NULL,
+  "scannedAt" INTEGER NOT NULL,
+  PRIMARY KEY ("fromSub", "toSub")
+);
+CREATE INDEX IF NOT EXISTS "RelatedSubreddit_toSub_idx" ON "RelatedSubreddit"("toSub");
 CREATE TABLE IF NOT EXISTS "LedSetting" (
   "key" TEXT NOT NULL PRIMARY KEY,
   "value" TEXT NOT NULL,
@@ -143,6 +153,10 @@ CREATE TABLE IF NOT EXISTS "LedSetting" (
   addFeedItemMedia(conn);
   addFeedYouTubeSettings(conn);
   convertYouTubeRssFeeds(conn);
+  addColumnIfMissing(conn, 'Feed', 'subscribers', 'INTEGER');
+  addColumnIfMissing(conn, 'Feed', 'relatedScannedAt', 'INTEGER');
+  addColumnIfMissing(conn, 'Feed', 'emptyStreak', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(conn, 'Feed', 'lastSoloAttempt', 'INTEGER');
 }
 
 /** Drop the old FORUM/BLOG column (and its index, which SQLite requires first). No-op once gone. */

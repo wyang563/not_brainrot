@@ -1,7 +1,7 @@
 import { REDDIT_HOSTS, type RedditPost } from './embed';
 import type { FeedFetcher, NormalizedItem, RawRssItem } from './rss-fetcher';
 import type { RedditMedia } from './types';
-import { decodeEntities } from './utils';
+import { decodeEntities, HttpStatusError } from './utils';
 
 /**
  * Subreddit feeds (sourceKind REDDIT) are read through a self-hosted Redlib (src/redlib.ts): a refresh turns each
@@ -60,7 +60,18 @@ export function redlibThreadPath(post: RedditPost): string {
   return post.slug ? `${path}/${post.slug}` : path;
 }
 
-export type PageFetcher = (url: string) => Promise<string>;
+export type PageFetcher = (url: string, cookie?: string) => Promise<string>;
+
+export async function defaultPageFetcher(url: string, cookie?: string): Promise<string> {
+  const res = await fetch(url, { headers: cookie ? { Cookie: cookie } : undefined, signal: AbortSignal.timeout(10_000) });
+  if (res.ok) return res.text();
+  // Redlib returns its community age gate as a 403 too. Only a sidebar request expects this page.
+  if (cookie && res.status === 403) {
+    const html = await res.text();
+    if (html.includes('id="nsfw_landing"')) return html;
+  }
+  throw new HttpStatusError(res.status);
+}
 
 type ListingExtras = Pick<RedditMedia, 'url' | 'score' | 'comments'>;
 
@@ -162,9 +173,11 @@ export async function fetchSubredditItems(
   fetchRss: FeedFetcher,
   fetchPage: PageFetcher,
   now: Date,
+  query = '',
 ): Promise<NormalizedItem[]> {
-  const parsed = await fetchRss(`${base}/r/${feed.subreddit}/${feed.sort}.rss`);
-  const html = await fetchPage(base + redlibSubredditPath(feed));
+  const path = base + redlibSubredditPath(feed);
+  const parsed = await fetchRss(`${path}.rss${query}`);
+  const html = await fetchPage(path + query);
   const extras = parseListingExtras(html);
   const posts: { raw: RawRssItem; id: string; content: string }[] = [];
   for (const item of parsed.items) {
