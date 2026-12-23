@@ -158,6 +158,8 @@ model YouTubeChannel {                 // §7.2: a channel's one-time back catal
 }
 ```
 
+Reddit feeds add nullable `subscribers`, `relatedScannedAt` and `lastSoloAttempt` (timestamps in ms), plus `emptyStreak` (default 0). `RelatedSubreddit` stores lowercase `(fromSub,toSub)` as its primary key, `displayName`, nullable `members`, `listTitle` and `scannedAt` (ms). Rows survive unfollow.
+
 ### Constants (`lib/constants.ts`)
 | Name | Value |
 |---|---|
@@ -278,7 +280,7 @@ Build shared helpers `ok(data, status)`, `fail(message, code, status)`, `parseJs
 ## 5. Feed refresh pipeline
 
 ### 5.1 `refreshAllFeeds()`
-1. Load every **active** feed. Refresh each one as in §5.2: RSS, LOCAL and YOUTUBE feeds through one `p-limit(FETCH_CONCURRENCY=12)` limiter, REDDIT feeds one at a time in their own `p-limit(1)` (each is two Redlib requests), both in the same pass. A YOUTUBE refresh may start a detached archive fill (§7.2), which the pass does not wait for.
+1. Load every **active** feed. Refresh each one as in §5.2: RSS, LOCAL and YOUTUBE feeds through one `p-limit(FETCH_CONCURRENCY=12)` limiter, REDDIT listings serially in a separate shared run (§7.1), both in the same pass. A YOUTUBE refresh may start a detached archive fill (§7.2), which the pass does not wait for.
 2. A REDDIT feed's posts come from Redlib (§7.1). With `REDLIB_URL` unset it fails like any feed error (creating one then records a failed first fetch).
 3. For the result: `refreshed` counts successes, `failed` counts failures, and `newItems` is the sum of `newItems`.
 
@@ -408,7 +410,9 @@ This is a pure function, `recommendItems(items, opts)`. Each item has `{id, feed
 ### 7.1 Reddit posts (Redlib)
 Reddit ended RSS support on 2026-11-13, and its thread JSON needs a login. Subreddits are therefore read through a self-hosted [Redlib](https://github.com/Nachtalb/redlib) (`ghcr.io/nachtalb/redlib`), with no account. Nothing on the feed loads Reddit: posts are stored at refresh, and a post or subreddit opens on tap.
 - **Subreddit feeds:** a feed whose URL is a subreddit page on a Reddit host, with no query string, has `sourceKind = REDDIT`. The path is `/r/<sub>`, `/r/<sub>/` or `/r/<sub>/<sort>` (sort: hot, new, rising, top, controversial; default hot). The URL is stored as `https://www.reddit.com/r/<sub>/` (lowercase, `/<sort>/` added unless hot), so every form of one subreddit is the same feed (409 on a second one). Any other Reddit URL, the old subreddit RSS feeds (`.rss`) included, is rejected with 400 `Reddit feeds must be a subreddit URL, like https://www.reddit.com/r/listentothis/`. At boot, feeds still holding an old subreddit RSS URL (`/r/<sub>.rss`, `/r/<sub>/.rss`, `/r/<sub>/<sort>.rss`, `/r/<sub>/<sort>/.rss`) become `REDDIT` page-URL feeds and lose their stored items; one whose page URL another feed already has is folded into the oldest, topics merged.
-- **Refresh:** two requests to Redlib per subreddit, the RSS first and then the listing, so the listing reuses Redlib's 30 s cache of Reddit's answers (3 Reddit calls per subreddit; in parallel it is 5). Redlib asks Reddit for the listing the same way for both; RSS is only the format of the first (the container needs `REDLIB_ENABLE_RSS=on`; Reddit's own RSS is not used).
+- **Combined refresh:** group by sort and subscriber tier (unknown, under 100k, 100k to under 1M, 1M+). Join up to 12 names with `+` and append `?limit=100` to both requests for a group. Split by permalink and restart ranks at zero per subreddit. Keep previous posts on empty results. After three consecutive empty combined results, try a solo refresh at most once per day. Singletons and direct per-feed refreshes use the original paths. Pause one second between groups; on 403/429 stop Reddit work and count skipped feeds as failed without increasing their error counters.
+- **Sidebar:** on add, request `/r/<sub>/hot` with the matching `filters` cookie and `show_nsfw=off`. Parse moderator community widgets only. Ignore failures without failing the subscription. Existing feeds wait for a separate Fly backfill; neither migration nor refresh scans them.
+- **Refresh:** two requests to Redlib per group, the RSS first and then the listing, so the listing reuses Redlib's 30 s cache of Reddit's answers. Redlib asks Reddit for the listing the same way for both; RSS is only the format of the first (the container needs `REDLIB_ENABLE_RSS=on`; Reddit's own RSS is not used).
   - `GET <REDLIB_URL>/r/<sub>/<sort>.rss`: per post the title, permalink, author, date, and `<content:encoded>` with the text, every image (`<img>`, a gallery's in order) and the video (`<video poster><source>`).
   - `GET <REDLIB_URL>/r/<sub>/<sort>`: per post (`<div class="post[ stickied]" id=…>`) the link-post URL (`a.post_thumbnail` when absolute), the score (`.post_score` title; `Hidden` → null) and the comment count (`.post_comments`). Merged on the post ID; a post the listing lacks gets nulls.
   - Items: `guid` = permalink path, `link` = `https://www.reddit.com` + path, `summary` = the post text (null when it has none), `media` = JSON `{ images: string[], video: {src, poster} | null, url, score, comments }` with same-origin Redlib paths. A feed whose RSS has items but no thread links fails.

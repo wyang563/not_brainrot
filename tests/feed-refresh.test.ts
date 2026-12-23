@@ -23,6 +23,70 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
+import { HttpStatusError } from '../src/lib/utils';
+
+it('shares a listing, restarts ranks and never scans unscanned subscriptions', async () => {
+  process.env.REDLIB_URL = REDLIB;
+  const [a, b] = ['alpha', 'beta'].map((s) => createFeed({ sourceKind: 'REDDIT', url: `https://www.reddit.com/r/${s}/` }));
+  const calls: string[] = [];
+  const options = {
+    fetcher: async (url: string) => {
+      calls.push(url);
+      return { items: ['Alpha', 'beta', 'ALPHA', 'foreign'].map((s, i) => ({ link: `/r/${s}/comments/post${i}/slug/` })) };
+    },
+    pageFetcher: async (url: string) => { calls.push(url); return ''; },
+  };
+  expect(await refreshAllFeeds(options)).toEqual({ refreshed: 2, newItems: 3, failed: 0 });
+  expect(await refreshAllFeeds(options)).toEqual({ refreshed: 2, newItems: 0, failed: 0 });
+  const pair = [`${REDLIB}/r/alpha+beta/hot.rss?limit=100`, `${REDLIB}/r/alpha+beta/hot?limit=100`];
+  expect(calls).toEqual([...pair, ...pair]);
+  expect(itemsOf(a.id).map((i) => i.sourceRank).sort()).toEqual([0, 1]);
+  expect(itemsOf(b.id).map((i) => i.sourceRank)).toEqual([0]);
+  expect(getDb().prepare('SELECT * FROM Feed WHERE relatedScannedAt IS NOT NULL').all()).toHaveLength(0);
+});
+
+it('paces tiers and gives a repeatedly missed feed one solo attempt per day', async () => {
+  process.env.REDLIB_URL = REDLIB;
+  const [a, , c] = ['alpha', 'beta', 'charlie', 'delta'].map((s) => createFeed({ sourceKind: 'REDDIT', url: `https://www.reddit.com/r/${s}/` }));
+  getDb().prepare('UPDATE Feed SET subscribers = 100000 WHERE id=?').run(c.id);
+  const urls: string[] = [];
+  const options = {
+    fetcher: async (url: string) => {
+      urls.push(url);
+      if (url.endsWith('/alpha/hot.rss')) throw new HttpStatusError(503);
+      return { items: [] };
+    },
+    pageFetcher: async () => '',
+  };
+  vi.useFakeTimers();
+  try {
+    for (let i = 0; i < 5; i++) {
+      const refresh = refreshAllFeeds(options);
+      await vi.advanceTimersByTimeAsync(5000);
+      await refresh;
+    }
+    expect(urls.filter((u) => u.endsWith('/alpha/hot.rss'))).toHaveLength(1);
+    expect(urls.filter((u) => u.endsWith('/charlie/hot.rss'))).toHaveLength(5);
+    expect(urls.at(-2)).toContain('alpha+beta+delta');
+    expect(getDb().prepare('SELECT lastSoloAttempt FROM Feed WHERE id=?').get(a.id)).toMatchObject({ lastSoloAttempt: expect.any(Number) });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('stops after a blocked group, without counting skipped feeds as backend failures', async () => {
+  process.env.REDLIB_URL = REDLIB;
+  for (let i = 0; i < 13; i++) createFeed({ sourceKind: 'REDDIT', url: `https://www.reddit.com/r/sub${i}/` });
+  createFeed({ url: 'https://example.com/rss' });
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.startsWith(REDLIB)) throw new HttpStatusError(429);
+    return { items: [] };
+  });
+  expect(await refreshAllFeeds({ fetcher })).toEqual({ refreshed: 1, newItems: 0, failed: 13 });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(getDb().prepare('SELECT count(*) AS n FROM Feed WHERE fetchErrorCount=1').get()).toEqual({ n: 12 });
+});
+
 describe('refreshSingleFeed', () => {
   it('upserts new items and updates lastFetched', async () => {
     const feed = createFeed();

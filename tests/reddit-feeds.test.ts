@@ -11,6 +11,24 @@ import {
 } from '../src/lib/reddit-feeds';
 import { GALLERY_CONTENT, LISTING_HTML, RSS_ITEMS, TEXT_CONTENT, VIDEO_CONTENT } from './fixtures/redlib';
 
+import { parseSidebar } from '../src/lib/reddit-sidebar';
+
+it('reads moderator lists including folded entries, not text links or duplicates', () => {
+  const entry = (name: string) => `<li><a href="/r/${name}">r/${name}</a><span class="widget_members" title="2,300 members">2k</span></li>`;
+  const html = `<aside><p id="sub_name">r/Analog</p><label>Members</label><div title="123456">123k</div>
+    <details class="widget"><summary class="widget_title">Related &amp; friends</summary>
+    <ul class="widget_communities">${entry('analog')}${entry('Film')}</ul>
+    <details class="widget_more"><ul class="widget_communities">${entry('film')}${entry('Camera')}</ul></details></details>
+    <details class="widget"><summary class="widget_title">Text</summary>${entry('Other')}</details></aside>`;
+  expect(parseSidebar(html, 'analog')).toEqual({ subscribers: 123456, nsfw: false, related: [
+    { toSub: 'film', displayName: 'Film', members: 2300, listTitle: 'Related & friends' },
+    { toSub: 'camera', displayName: 'Camera', members: 2300, listTitle: 'Related & friends' },
+  ] });
+  expect(parseSidebar(html, 'wrong')).toBeNull();
+  expect(parseSidebar('<div id="nsfw_landing">', 'analog')?.nsfw).toBe(true);
+  expect(parseSidebar(html.slice(0, -8), 'analog')).toBeNull();
+});
+
 describe('parseSubredditFeedUrl', () => {
   it('accepts the subreddit page forms', () => {
     expect(parseSubredditFeedUrl('https://www.reddit.com/r/listentothis')).toEqual({ subreddit: 'listentothis', sort: 'hot' });

@@ -36,6 +36,10 @@ export const YOUTUBE_TOP_SHARE = 0.75;
 export const YOUTUBE_FILL_MAX_PAGES = 400;
 
 export const FETCH_CONCURRENCY = 12;
+export const REDDIT_GROUP_SIZE = 12;
+export const REDDIT_PAUSE_MS = 1000;
+export const REDDIT_EMPTY_LIMIT = 3;
+export const REDDIT_SOLO_INTERVAL_MS = 86_400_000;
 
 export const RYM_FEED_URL = 'local/rym_music_recs';
 export const RYM_ITEMS_PER_REFRESH = 30;

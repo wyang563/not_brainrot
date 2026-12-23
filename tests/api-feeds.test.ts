@@ -13,6 +13,29 @@ beforeEach(() => {
   resetDb();
 });
 
+it('scans only a newly subscribed subreddit and tolerates sidebar failures', async () => {
+  const old = createFeed({ sourceKind: 'REDDIT', url: 'https://www.reddit.com/r/old/' });
+  vi.stubEnv('REDLIB_URL', 'http://local');
+  const page = vi.fn().mockResolvedValueOnce(new Response(`<aside><p id="sub_name">r/Film</p><label>Members</label><div title="23000">23k</div></aside>`))
+    .mockResolvedValueOnce(new Response('', { status: 503 }));
+  vi.stubGlobal('fetch', page);
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    for (const name of ['film', 'camera']) {
+      const res = await json('POST', '/api/feeds', { name, url: `https://reddit.com/r/${name}`, topics: ['NEWS'] });
+      expect(res.status).toBe(201);
+    }
+    expect(page.mock.calls.map(([url]) => url)).toEqual(['http://local/r/film/hot', 'http://local/r/camera/hot']);
+    expect(page.mock.calls[0][1].headers.Cookie).toContain('filters=film');
+    expect(getDb().prepare('SELECT subscribers FROM Feed WHERE relatedScannedAt IS NOT NULL').all()).toEqual([{ subscribers: 23000 }]);
+    expect(getDb().prepare('SELECT relatedScannedAt FROM Feed WHERE id=?').get(old.id)).toEqual({ relatedScannedAt: null });
+  } finally {
+    log.mockRestore();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
+});
+
 describe('GET /api/feeds', () => {
   it('returns empty list initially', async () => {
     const res = await request('/api/feeds');

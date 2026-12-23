@@ -3,6 +3,7 @@ import { getDb, cuid, type DB } from '../db';
 import { fail, ok, parseJson } from '../lib/api';
 import { CreateFeedSchema, isValidTopicFilter, UpdateFeedSchema } from '../lib/validations';
 import { refreshSingleFeed } from '../lib/feed-refresh';
+import { scanFollowedSubreddit } from '../lib/reddit-sidebar';
 import { inferFeedSourceKind } from '../lib/local-feeds/registry';
 import { findUnknownTopics, unknownTopicsMessage } from '../lib/topics';
 import { getFeed, listFeeds } from '../lib/queries';
@@ -70,6 +71,7 @@ feedsApi.post('/', async (c) => {
     : null;
 
   const id = cuid();
+  const sourceKind = inferFeedSourceKind(feedUrl);
   const now = Date.now();
   db.transaction(() => {
     db.prepare(
@@ -80,7 +82,7 @@ feedsApi.post('/', async (c) => {
       id,
       name,
       feedUrl,
-      inferFeedSourceKind(feedUrl),
+      sourceKind,
       now,
       now,
       options?.publishedAfter ?? null,
@@ -99,6 +101,7 @@ feedsApi.post('/', async (c) => {
     console.error('[POST /api/feeds] initial fetch failed', err);
   }
 
+  if (sourceKind === 'REDDIT') await scanFollowedSubreddit(id);
   return ok(c, getFeed(id), 201);
 });
 

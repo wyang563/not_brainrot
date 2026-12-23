@@ -4,6 +4,10 @@ import type { FeedFetcher, NormalizedItem } from './rss-fetcher';
 import {
   FETCH_CONCURRENCY,
   MAX_ITEMS_PER_FEED,
+  REDDIT_EMPTY_LIMIT,
+  REDDIT_GROUP_SIZE,
+  REDDIT_PAUSE_MS,
+  REDDIT_SOLO_INTERVAL_MS,
   RYM_FEED_URL,
   RYM_ITEMS_PER_REFRESH,
   STALE_SOURCE_RANK,
@@ -13,7 +17,7 @@ import {
   parseLocalFeedUrl,
   type LocalFeedProviderRegistry,
 } from './local-feeds/registry';
-import { fetchSubredditItems, parseSubredditFeedUrl, type PageFetcher } from './reddit-feeds';
+import { defaultPageFetcher, fetchSubredditItems, parseSubredditFeedUrl, type PageFetcher, type SubredditFeed } from './reddit-feeds';
 import type { FeedSourceKind } from './types';
 import { HttpStatusError } from './utils';
 import { redlibUrl } from '../redlib';
@@ -51,6 +55,9 @@ interface FeedRecord {
   isActive: number;
   fetchErrorCount: number;
   lastFetched: number | null;
+  subscribers: number | null;
+  emptyStreak: number;
+  lastSoloAttempt: number | null;
   publishedAfter: number | null;
   publishedBefore: number | null;
   includeShorts: number | null;
@@ -180,13 +187,6 @@ async function fetchNormalizedItems(feed: FeedRecord, options: RefreshOptions): 
   return normalizeAll(parsed.items, now);
 }
 
-/** GET a Redlib page as text with a 10 s timeout; non-2xx throws HttpStatusError, like defaultFetcher. */
-async function defaultPageFetcher(url: string): Promise<string> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) throw new HttpStatusError(res.status);
-  return res.text();
-}
-
 function loadFeed(feedId: string): FeedRecord | undefined {
   return getDb().prepare('SELECT * FROM "Feed" WHERE "id" = ?').get(feedId) as FeedRecord | undefined;
 }
@@ -201,9 +201,15 @@ function youTubeSettingsKey(row: FeedRecord): string {
  * when a YOUTUBE feed's URL or settings changed while it was being fetched (the Edit's own refetch stores those).
  * A YOUTUBE batch replaces the previous one (like RYM), and its videos are marked shown here, once stored.
  */
-function storeItems(feed: FeedRecord, items: NormalizedItem[]): number {
+function storeItems(feed: FeedRecord, items: NormalizedItem[], combined = false): number {
   const db = getDb();
   return db.transaction(() => {
+    if (feed.sourceKind === 'REDDIT') {
+      const current = loadFeed(feed.id);
+      if (!current || current.url !== feed.url || (feed.isActive && !current.isActive)) return 0;
+      const streak = combined && !items.length ? current.emptyStreak + 1 : 0;
+      db.prepare('UPDATE Feed SET emptyStreak = ? WHERE id = ?').run(streak, feed.id);
+    }
     if (feed.sourceKind === 'YOUTUBE') {
       const current = loadFeed(feed.id);
       if (!current || youTubeSettingsKey(current) !== youTubeSettingsKey(feed)) return 0;
@@ -252,18 +258,106 @@ export async function refreshSingleFeed(feedId: string, options: RefreshOptions 
   return refreshLoadedFeed(feed, options);
 }
 
-/**
- * Refresh every active feed. RSS, LOCAL and YOUTUBE feeds share one p-limit pool (a YOUTUBE refresh may start a
- * detached archive fill); REDDIT feeds run one at a time in their own pool (each is 2 Redlib requests, so Redlib asks
- * Reddit for one subreddit at a time). A per-feed refresh from Manage is not pooled.
- */
+type RedditFeed = FeedRecord & SubredditFeed;
+
+/** Unknown sizes stay together until the owner runs a separate backfill. */
+function redditGroups(feeds: RedditFeed[]): RedditFeed[][] {
+  const tiers = new Map<string, RedditFeed[]>();
+  const groups: RedditFeed[][] = [];
+  const cutoff = Date.now() - REDDIT_SOLO_INTERVAL_MS;
+  for (const feed of feeds) {
+    const n = feed.subscribers;
+    const tier = n === null ? 'unknown' : n >= 1_000_000 ? 'large' : n >= 100_000 ? 'medium' : 'small';
+    const key = `${feed.sort}:${tier}`;
+    const bucket = tiers.get(key) ?? [];
+    bucket.push(feed);
+    tiers.set(key, bucket);
+  }
+  for (const bucket of tiers.values()) {
+    const batch: RedditFeed[] = [];
+    for (const feed of bucket) {
+      if (bucket.length > 1 && feed.emptyStreak >= REDDIT_EMPTY_LIMIT && (feed.lastSoloAttempt ?? 0) <= cutoff) {
+        groups.push([feed]);
+      } else {
+        batch.push(feed);
+      }
+    }
+    for (let i = 0; i < batch.length; i += REDDIT_GROUP_SIZE) groups.push(batch.slice(i, i + REDDIT_GROUP_SIZE));
+  }
+  return groups;
+}
+
+async function fetchGroup(group: RedditFeed[], options: RefreshOptions): Promise<Map<string, NormalizedItem[]>> {
+  const base = redlibUrl();
+  if (!base) throw new Error('REDLIB_URL is not set');
+  const { defaultFetcher } = await import('./rss-fetcher');
+  const listing = { subreddit: group.map((f) => f.subreddit).join('+'), sort: group[0].sort };
+  const query = group.length > 1 ? '?limit=100' : '';
+  const items = await fetchSubredditItems(listing, base, options.fetcher ?? defaultFetcher,
+    options.pageFetcher ?? defaultPageFetcher, new Date(), query);
+  const split = new Map<string, NormalizedItem[]>(group.map((f) => [f.subreddit, []]));
+  const seen = new Set<string>();
+  for (const item of items) {
+    const match = /^\/r\/(\w+)\/comments\/(\w+)/i.exec(item.guid);
+    if (!match || seen.has(match[2])) continue;
+    const posts = split.get(match[1].toLowerCase());
+    if (!posts) continue;
+    seen.add(match[2]);
+    posts.push({ ...item, sourceRank: posts.length });
+  }
+  if (items.length && !seen.size) throw new Error('Redlib returned no matching subreddits');
+  return split;
+}
+
+async function refreshReddit(feeds: FeedRecord[], options: RefreshOptions): Promise<FeedRefreshResult[]> {
+  const results: FeedRefreshResult[] = [];
+  const valid: RedditFeed[] = [];
+  for (const feed of feeds) {
+    const sub = parseSubredditFeedUrl(feed.url);
+    if (sub) valid.push({ ...feed, ...sub });
+    else results.push(recordFailure(feed, new Error('Invalid subreddit URL')));
+  }
+  let blocked = false;
+  let started = false;
+  for (const group of redditGroups(valid)) {
+    if (blocked) {
+      for (const _ of group) results.push({ ok: false, newItems: 0 });
+      continue;
+    }
+    if (started && redlibUrl()) await new Promise((resolve) => setTimeout(resolve, REDDIT_PAUSE_MS));
+    started = true;
+    const first = group[0];
+    if (group.length === 1 && first.emptyStreak >= REDDIT_EMPTY_LIMIT) {
+      getDb().prepare('UPDATE Feed SET lastSoloAttempt = ? WHERE id = ?').run(Date.now(), first.id);
+    }
+    try {
+      const split = await fetchGroup(group, options);
+      for (const feed of group) {
+        try {
+          const newItems = storeItems(feed, split.get(feed.subreddit)!, group.length > 1);
+          results.push({ ok: true, newItems });
+        } catch (err) {
+          results.push(recordFailure(feed, err));
+        }
+      }
+    } catch (err) {
+      blocked = err instanceof HttpStatusError && (err.status === 403 || err.status === 429);
+      for (const feed of group) results.push(recordFailure(feed, err));
+    }
+  }
+  return results;
+}
+
+// An overlapping cron and manual refresh share the same serialized Reddit run.
+let redditRun: Promise<FeedRefreshResult[]> | undefined;
+
 export async function refreshAllFeeds(options: RefreshOptions = {}): Promise<RefreshResult> {
   const limit = pLimit(options.concurrency ?? FETCH_CONCURRENCY);
-  const redditLimit = pLimit(1);
-  const feeds = getDb().prepare('SELECT * FROM "Feed" WHERE "isActive" = 1').all() as FeedRecord[];
-  const results = await Promise.all(
-    feeds.map((feed) => (feed.sourceKind === 'REDDIT' ? redditLimit : limit)(() => refreshLoadedFeed(feed, options))),
-  );
+  const feeds = getDb().prepare('SELECT * FROM "Feed" WHERE "isActive" = 1 ORDER BY url').all() as FeedRecord[];
+  const reddit = feeds.filter((feed) => feed.sourceKind === 'REDDIT');
+  redditRun ??= refreshReddit(reddit, options).finally(() => { redditRun = undefined; });
+  const others = feeds.filter((feed) => feed.sourceKind !== 'REDDIT').map((feed) => limit(() => refreshLoadedFeed(feed, options)));
+  const results = (await Promise.all([redditRun, ...others])).flat();
   return results.reduce<RefreshResult>(
     (acc, r) => ({
       refreshed: acc.refreshed + (r.ok ? 1 : 0),
