@@ -29,12 +29,6 @@ export function parseFeedItemsQuery(params: Record<string, string | undefined>):
   }
 
   const q: FeedItemsQuery = { sort, limit };
-  if (params.discover !== undefined) {
-    if (params.discover !== '1' || sort !== 'recommended' || params.feedId || params.cursor || (params.topic && params.topic !== 'ALL')) {
-      return { error: 'Invalid discovery filter' };
-    }
-    q.discover = true;
-  }
   if (params.topic && params.topic !== 'ALL') {
     const t = TopicSchema.safeParse(params.topic);
     if (!t.success) return { error: 'Invalid topic' };

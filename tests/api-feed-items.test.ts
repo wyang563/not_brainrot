@@ -33,14 +33,12 @@ describe('GET /api/feed-items', () => {
     expect(hot[0].discovery).toEqual({ saves: 0, via: [] });
     await json('POST', '/api/hidden-links', { url: hot[0].link });
     await json('POST', '/api/saved-links', { url: hot[2].link, title: 'saved', topic: 'NEWS' });
-    expect(await items('?discover=1')).toHaveLength(1);
+    expect((await items('')).filter((i) => i.feedId === trial)).toHaveLength(1);
     expect(await items('?topic=MUSIC')).toHaveLength(0);
     for (const q of ['?sort=new', '?sort=random', `?feedId=${followed.id}`]) {
       expect((await items(q)).some((i) => i.feedId === trial)).toBe(false);
     }
-    expect((await GET('?discover=1&sort=new')).status).toBe(400);
     await json('PUT', '/api/discovery/settings', { enabled: false, share: 50, breadth: 10 });
-    expect(await items('?discover=1')).toHaveLength(0);
     expect((await items('')).some((i) => i.discovery)).toBe(false);
   });
   it("returns a Reddit post's media parsed, and null for other items", async () => {

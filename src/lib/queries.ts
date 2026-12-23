@@ -111,7 +111,6 @@ export interface FeedItemsQuery {
   cursor?: Date;
   cursorId?: string;
   limit: number;
-  discover?: boolean;
 }
 
 export type FeedItemDTO = Required<FeedItem> & { discovery?: Pick<Trial, 'via' | 'saves'> };
@@ -215,7 +214,7 @@ export function listFeedItems(q: FeedItemsQuery): FeedItemsPage {
 
   const settings = q.sort === 'recommended' && !q.feedId ? readDiscoverySettings() : null;
   const query = db.prepare(sql);
-  const rows = q.discover ? [] : query.all(...args, 0, take) as ItemRow[];
+  const rows = query.all(...args, 0, take) as ItemRow[];
   const trialRows = settings?.enabled ? query.all(...args, 1, take) as ItemRow[] : [];
   const topics = topicsByFeed([...rows, ...trialRows].map((r) => r.feedId));
   const topicsOf = (r: ItemRow) => topics.get(r.feedId) ?? [];
@@ -249,7 +248,7 @@ export function listFeedItems(q: FeedItemsQuery): FeedItemsPage {
     });
     const trials = trialRows.length ? rank(trialRows, 1) : [];
     const meta = new Map(trials.length ? listTrials(now.getTime()).map((t) => [t.feedId, t]) : []);
-    const order = q.discover ? trials.slice(0, q.limit) : mixReddit(rank(rows, 0), trials, settings?.share ?? 0, q.limit);
+    const order = mixReddit(rank(rows, 0), trials, settings?.share ?? 0, q.limit);
     return { items: order.map(({ row }) => mapItem(row, topicsOf(row), meta.get(row.feedId))), nextCursor: null };
   }
 

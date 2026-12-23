@@ -108,7 +108,11 @@ export function initYouTube(isBlocked: () => boolean): void {
  * tap still keeps one player.
  */
 export function watchVideos(): void {
-  document.querySelector('[data-act="autoplay"]')?.setAttribute('aria-pressed', String(autoplayOn));
+  const toggle = document.querySelector('[data-act="autoplay"]');
+  if (toggle) {
+    toggle.setAttribute('aria-pressed', String(autoplayOn));
+    toggle.setAttribute('aria-checked', String(autoplayOn));
+  }
   if (current && !current.box.isConnected) stopPlayer();
   videoObserver?.disconnect();
   videoObserver = null;
@@ -167,7 +171,7 @@ export function holdAutoplay(p: Promise<unknown>): void {
   });
 }
 
-/** The nav switch: keep the choice on this device; off stops an autoplayed video (a tapped one plays on). */
+/** The Manage Autoplay switch: keep the choice on this device; off stops an autoplayed video (a tapped one plays on). */
 export function toggleAutoplay(): void {
   autoplayOn = !autoplayOn;
   if (autoplayOn) localStorage.removeItem(AUTOPLAY_KEY);

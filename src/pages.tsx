@@ -37,7 +37,7 @@ export const pagesRouter = new Hono();
 function render(c: Context, path: string, topic: string, body: Child): Response | Promise<Response> {
   const app = (
     <>
-      <NavBar path={path} topic={topic} topics={listTopics()} discover={path === '/' && c.req.query('discover') === '1'} />
+      <NavBar path={path} topic={topic} topics={listTopics()} />
       <Main>{body}</Main>
     </>
   );
@@ -52,11 +52,10 @@ pagesRouter.get('/', (c) => {
   const feedId = c.req.query('feedId') || undefined;
   const sortParam = c.req.query('sort') as SortOrder | undefined;
   const sort: SortOrder = sortParam === 'new' || sortParam === 'random' ? sortParam : 'recommended';
-  const discover = c.req.query('discover');
-  const q = parseFeedItemsQuery({ topic, feedId, sort, discover });
+  const q = parseFeedItemsQuery({ topic, feedId, sort });
   const data = 'error' in q ? q : listFeedItems(q);
   const feeds = topic !== 'ALL' && !('error' in q) ? listActiveFeedsForTopic(topic) : [];
-  return render(c, '/', topic, <FeedPage topic={topic} feedId={feedId} feeds={feeds} sort={sort} data={data} discover={discover === '1'} />);
+  return render(c, '/', topic, <FeedPage topic={topic} feedId={feedId} feeds={feeds} sort={sort} data={data} />);
 });
 
 pagesRouter.get('/saved', (c) => {
