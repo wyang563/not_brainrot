@@ -99,6 +99,8 @@ export class LedHub {
   private width = DEFAULT_LOGICAL_WIDTH;
   private height = DEFAULT_LOGICAL_HEIGHT;
   private power = false;
+  private shuttingDown = false;
+  private powerQueue = Promise.resolve();
   private programId = DEFAULT_PROGRAM_ID;
   private instance: LedProgramInstance | null = null;
   private tick = 0;
@@ -158,17 +160,29 @@ export class LedHub {
     };
   }
 
-  async setPower(on: boolean): Promise<void> {
-    if (on === this.power) return;
+  // Serialize wake, refresh and clear so a slow wake can never finish after power-off.
+  private queuePowerChange(change: () => Promise<void>): Promise<void> {
+    const pending = this.powerQueue.then(change);
+    this.powerQueue = pending.catch(() => {});
+    return pending;
+  }
+
+  setPower(on: boolean): Promise<void> {
+    return this.queuePowerChange(() => this.applyPower(on));
+  }
+
+  private async applyPower(on: boolean): Promise<void> {
+    if (this.shuttingDown || on === this.power) return;
     this.power = on;
 
     if (on) {
       console.log(`[led] Board power ON (program=${this.programId})`);
       if (this.doorbell.enabled()) {
         await this.doorbell.ring(this.doorbellTtlMs);
+        if (this.shuttingDown) return;
         this.startDoorbellRefresh();
       }
-      this.startActiveProgram();
+      if (!this.instance) this.startActiveProgram();
       return;
     }
 
@@ -385,6 +399,8 @@ export class LedHub {
   }
 
   async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    await this.powerQueue;
     this.power = false;
     this.stopTimer();
     this.stopDoorbellRefresh();
@@ -427,9 +443,11 @@ export class LedHub {
   private startDoorbellRefresh(): void {
     this.stopDoorbellRefresh();
     this.doorbellRefreshTimer = setInterval(() => {
-      if (this.power && this.doorbell.enabled()) {
-        void this.doorbell.ring(this.doorbellTtlMs);
-      }
+      void this.queuePowerChange(async () => {
+        if (this.power && !this.shuttingDown && this.doorbell.enabled()) {
+          await this.doorbell.ring(this.doorbellTtlMs);
+        }
+      });
     }, this.doorbellRefreshMs);
     this.doorbellRefreshTimer.unref?.();
   }
@@ -467,7 +485,7 @@ export class LedHub {
     this.lastSentPixelsValid = false;
     this.lastBroadcastAtMs = 0;
     this.syncDevicePresentationPacing();
-    this.pushTick(true, true);
+    this.pushTick(true);
     this.updateLoop();
   }
 
@@ -482,9 +500,6 @@ export class LedHub {
       combined |= masks[player];
     }
     this.instance.setControllerMask(player, combined);
-    if (this.instance.fps === 0) {
-      this.pushTick(false);
-    }
   }
 
   private rebuildBuffersForDimensions(): void {
@@ -536,7 +551,7 @@ export class LedHub {
     this.timer = setTimeout(() => {
       this.timer = null;
       if (!this.power || !this.hasClients() || !this.instance) return;
-      this.pushTick(false, true);
+      this.pushTick(false);
       const now = performance.now();
       this.nextTickAtMs += periodMs;
       // Snap forward instead of bursting stale frames if the event loop stalled.
@@ -548,12 +563,12 @@ export class LedHub {
     this.timer.unref?.();
   }
 
-  private pushTick(forcePalette: boolean, sendToClients = true): void {
+  private pushTick(forcePalette: boolean): void {
     if (!this.power || !this.instance) return;
     const frame = this.instance.render(this.tick++);
 
     // Stream on-demand mono PCM audio strictly to subscribed browser viewers (never to ESP32).
-    if (sendToClients && this.audioSubscribers.size > 0 && this.instance.drainAudio) {
+    if (this.audioSubscribers.size > 0 && this.instance.drainAudio) {
       const audio = this.instance.drainAudio();
       if (audio && audio.samples.length > 0) {
         const audioMsg = encodeAudioPcm(audio.sampleRate, audio.samples);
@@ -582,7 +597,7 @@ export class LedHub {
     const pixelsChanged =
       forcePalette || !this.lastSentPixelsValid || !pixelsEqual(this.lastSentPixels, maskedPixels);
     const now = performance.now();
-    const keepaliveDue = sendToClients && now - this.lastBroadcastAtMs >= FRAME_KEEPALIVE_MS;
+    const keepaliveDue = now - this.lastBroadcastAtMs >= FRAME_KEEPALIVE_MS;
 
     // Dirty-frame skip: when neither palette nor pixels changed, skip sending redundant 3 KB frames so
     // the Fly proxy & ESP32 TCP receive queue stays empty for instant input-to-LED response.
@@ -608,7 +623,6 @@ export class LedHub {
       this.nextFrameBuffer(),
     );
 
-    if (!sendToClients) return;
     this.lastBroadcastAtMs = now;
     if (paletteChanged && this.lastPaletteMsg) {
       this.broadcastBinary(this.lastPaletteMsg, true, false);

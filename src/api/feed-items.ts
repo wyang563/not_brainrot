@@ -44,6 +44,10 @@ export function parseFeedItemsQuery(params: Record<string, string | undefined>):
     if (Number.isNaN(cursor.getTime())) return { error: 'Invalid cursor' };
     q.cursor = cursor;
   }
+  if (params.cursorId !== undefined) {
+    if (!q.cursor || !params.cursorId.trim() || params.cursorId.length > 100) return { error: 'Invalid cursorId' };
+    q.cursorId = params.cursorId;
+  }
   return q;
 }
 

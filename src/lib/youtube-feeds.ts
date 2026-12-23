@@ -1,7 +1,7 @@
 import { YOUTUBE_FEED_ITEMS, YOUTUBE_RECENT_DAYS, YOUTUBE_RECENT_MAX } from './constants';
 import { extractYouTubeId } from './embed';
 import type { FeedFetcher, NormalizedItem, RawRssItem } from './rss-fetcher';
-import type { YouTubeFeedOptions, YouTubeSettings } from './types';
+import type { FeedRow, YouTubeFeedOptions, YouTubeSettings } from './types';
 import { pickArchiveVideos, saveYouTubeVideos, videoSummary, type YouTubeVideoRow } from './youtube-archive';
 
 /**
@@ -110,13 +110,9 @@ function interleave(recent: YouTubeVideoRow[], picks: YouTubeVideoRow[], now: Da
 }
 
 /** Feed columns as options. Null showRecent/showArchive (a converted RSS feed) read as on, null includeShorts as off. */
-export function youTubeOptionsFromRow(row: {
-  publishedAfter: number | null;
-  publishedBefore: number | null;
-  includeShorts: number | null;
-  showRecent: number | null;
-  showArchive: number | null;
-}): YouTubeFeedOptions {
+export function youTubeOptionsFromRow(
+  row: Pick<FeedRow, 'publishedAfter' | 'publishedBefore' | 'includeShorts' | 'showRecent' | 'showArchive'>,
+): YouTubeFeedOptions {
   return {
     recent: row.showRecent !== 0,
     archive: row.showArchive !== 0,

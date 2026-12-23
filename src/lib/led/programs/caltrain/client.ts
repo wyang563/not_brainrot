@@ -420,55 +420,21 @@ export async function fetchCaltrainSnapshot(
   const sched = computeScheduledState(gtfs, now, station.id);
   const apiKey = options.apiKey !== undefined ? options.apiKey : resolveFive11ApiKey();
 
+  function departures(live?: ParsedFive11Feed) {
+    const tracked = live?.trackedTrainIds ?? new Set<string>();
+    const next = (tier: CaltrainTier, direction: CaltrainDirection) => mergeNextDepartureMs(
+      live?.stationEtas.get(`${station.id}|${tier}|${direction}`),
+      tracked, sched.departures, tier, direction, nowMs, !!live,
+    );
+    return {
+      nextLocal: { nbMs: next('local', 'N'), sbMs: next('local', 'S') },
+      nextExpress: { nbMs: next('express', 'N'), sbMs: next('express', 'S') },
+    };
+  }
+
   const buildFromFive11Text = (rawText: string, fetchedAt: number): CaltrainSnapshot => {
     const live = parseFive11VehicleMonitoring(rawText, gtfs.stopToStation, nowMs);
-    return {
-      fetchedAt,
-      source: '511-live',
-      station,
-      distanceMiles,
-      trains: live.trains,
-      nextLocal: {
-        nbMs: mergeNextDepartureMs(
-          live.stationEtas.get(`${station.id}|local|N`),
-          live.trackedTrainIds,
-          sched.departures,
-          'local',
-          'N',
-          nowMs,
-          true,
-        ),
-        sbMs: mergeNextDepartureMs(
-          live.stationEtas.get(`${station.id}|local|S`),
-          live.trackedTrainIds,
-          sched.departures,
-          'local',
-          'S',
-          nowMs,
-          true,
-        ),
-      },
-      nextExpress: {
-        nbMs: mergeNextDepartureMs(
-          live.stationEtas.get(`${station.id}|express|N`),
-          live.trackedTrainIds,
-          sched.departures,
-          'express',
-          'N',
-          nowMs,
-          true,
-        ),
-        sbMs: mergeNextDepartureMs(
-          live.stationEtas.get(`${station.id}|express|S`),
-          live.trackedTrainIds,
-          sched.departures,
-          'express',
-          'S',
-          nowMs,
-          true,
-        ),
-      },
-    };
+    return { fetchedAt, source: '511-live', station, distanceMiles, trains: live.trains, ...departures(live) };
   };
 
   if (apiKey) {
@@ -508,7 +474,6 @@ export async function fetchCaltrainSnapshot(
     }
   }
 
-  const emptyTracked = new Set<string>();
   return {
     fetchedAt: nowMs,
     source: 'gtfs-schedule',
@@ -521,13 +486,6 @@ export async function fetchCaltrainSnapshot(
       trackFrac: t.trackFrac,
       live: false,
     })),
-    nextLocal: {
-      nbMs: mergeNextDepartureMs(undefined, emptyTracked, sched.departures, 'local', 'N', nowMs, false),
-      sbMs: mergeNextDepartureMs(undefined, emptyTracked, sched.departures, 'local', 'S', nowMs, false),
-    },
-    nextExpress: {
-      nbMs: mergeNextDepartureMs(undefined, emptyTracked, sched.departures, 'express', 'N', nowMs, false),
-      sbMs: mergeNextDepartureMs(undefined, emptyTracked, sched.departures, 'express', 'S', nowMs, false),
-    },
+    ...departures(),
   };
 }

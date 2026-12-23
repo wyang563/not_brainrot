@@ -2,7 +2,7 @@ import type { Child } from 'hono/jsx';
 import { TRIAL_GROUP_SIZE } from '../lib/constants';
 import type { Candidate, Trial } from '../lib/discovery';
 import type { DiscoverySettings } from '../lib/validations';
-import type { FeedDTO, FeedItemDTO, FeedOption, SavedLinkDTO } from '../lib/queries';
+import type { FeedDTO, FeedItemsPage, FeedOption, SavedLinkDTO } from '../lib/queries';
 import type { FilterType, SortOrder, TopicRecord, YouTubeFeedInfo } from '../lib/types';
 import { PageDocument } from './document';
 import {
@@ -121,20 +121,17 @@ export function Main({ children }: { children: Child }) {
 export function FeedItemsChunk({
   items,
   nextCursor,
+  nextCursorId,
   query,
   now,
-}: {
-  items: FeedItemDTO[];
-  nextCursor: string | null;
-  query: string;
-  now: Date;
-}) {
+}: FeedItemsPage & { query: URLSearchParams; now: Date }) {
+  if (nextCursorId) query.set('cursorId', nextCursorId);
   return (
     <>
       {items.map((item) => (
         <FeedCard item={item} now={now} />
       ))}
-      <div data-testid="sentinel" class="sentinel h-8" data-cursor={nextCursor ?? undefined} data-q={query}></div>
+      <div data-testid="sentinel" class="sentinel h-8" data-cursor={nextCursor ?? undefined} data-q={query.toString()}></div>
     </>
   );
 }
@@ -150,7 +147,7 @@ export function FeedPage({
   feedId?: string;
   feeds?: FeedOption[];
   sort: SortOrder;
-  data: { items: FeedItemDTO[]; nextCursor: string | null } | { error: string };
+  data: FeedItemsPage | { error: string };
 }) {
   const now = new Date();
   const sp = new URLSearchParams({ sort });
@@ -244,7 +241,7 @@ export function FeedPage({
         ) : data.items.length === 0 ? (
           <EmptyState message="No items match these filters yet." />
         ) : (
-          <FeedItemsChunk items={data.items} nextCursor={data.nextCursor} query={sp.toString()} now={now} />
+          <FeedItemsChunk {...data} query={sp} now={now} />
         )}
       </div>
     </div>

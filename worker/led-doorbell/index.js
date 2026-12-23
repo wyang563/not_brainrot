@@ -29,7 +29,7 @@ function authorized(request, env) {
 export class LedDoorbell {
   constructor(ctx) {
     this.ctx = ctx;
-    this.activeUntil = 0;
+    this.activeUntil = undefined; // Zero is a cached power-off state.
   }
 
   async fetch(request) {
@@ -39,9 +39,9 @@ export class LedDoorbell {
     }
 
     if (request.method === 'GET') {
-      if (this.activeUntil === 0) {
+      if (this.activeUntil === undefined) {
         const stored = await this.ctx.storage.get('activeUntil');
-        if (typeof stored === 'number') this.activeUntil = stored;
+        this.activeUntil = typeof stored === 'number' ? stored : 0;
       }
       const awake = Date.now() < this.activeUntil;
       return new Response(awake ? '1' : '0', {
@@ -63,10 +63,11 @@ export class LedDoorbell {
       } catch {
         // default TTL if empty body
       }
-      this.activeUntil = ttlMs > 0 ? Date.now() + ttlMs : 0;
-      await this.ctx.storage.put('activeUntil', this.activeUntil);
+      const activeUntil = ttlMs > 0 ? Date.now() + ttlMs : 0;
+      await this.ctx.storage.put('activeUntil', activeUntil);
+      this.activeUntil = activeUntil;
       return Response.json(
-        { awake: this.activeUntil > Date.now(), activeUntil: this.activeUntil },
+        { awake: activeUntil > Date.now(), activeUntil },
         { headers: { 'cache-control': 'no-store' } },
       );
     }

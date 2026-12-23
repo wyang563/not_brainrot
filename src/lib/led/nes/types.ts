@@ -1,5 +1,3 @@
-import type { LedFrame } from '../program';
-
 export const NES_WIDTH = 256;
 export const NES_HEIGHT = 240;
 export const NES_PIXEL_COUNT = NES_WIDTH * NES_HEIGHT;
@@ -35,24 +33,6 @@ export const NES_BUTTON_BITS: Readonly<Record<NesButtonName, number>> = {
 export type NesPlayerId = 1 | 2;
 export type NesDisplayMode = 'auto' | 'fit' | 'zoom';
 export type NesFpsMode = 60 | 30;
-
-export interface NesCore {
-  readonly audioSampleRate: number;
-  loadRom(romBytes: Uint8Array): void;
-  reset(): void;
-  stepFrame(): void;
-  setControllerMask(player: NesPlayerId, mask: number): void;
-  setButton(player: NesPlayerId, button: NesButtonName, pressed: boolean): void;
-  getControllerMask(player: NesPlayerId): number;
-  /** 256x240 framebuffer in packed 0x00BBGGRR format (jsnes native). */
-  getFramebuffer(): Uint32Array;
-  /** Read a single byte from NES 2KB internal Work RAM ($0000-$07FF). */
-  readRam(address: number): number;
-  setAudioEnabled(enabled: boolean): void;
-  isAudioEnabled(): boolean;
-  /** Drain mono Int16 PCM samples captured since the previous drain, or null if none. */
-  drainAudioSamples(): Int16Array | null;
-}
 
 export interface InesHeaderInfo {
   prgRomBytes: number;
@@ -121,14 +101,4 @@ export interface NesRuntimeState {
   audioEnabled: boolean;
   audioSampleRate: number;
   frameCount: number;
-}
-
-export interface NesDisplayConverter {
-  convert(
-    src: Uint32Array,
-    readRam: (address: number) => number,
-    mode: NesDisplayMode,
-    profile: NesDisplayProfile | null,
-  ): LedFrame;
-  reset(): void;
 }

@@ -107,17 +107,16 @@ export async function maybeBackgroundSyncLocation(): Promise<void> {
       maximumAge: 5 * 60 * 1000,
     });
     const { latitude: lat, longitude: lon } = pos.coords;
-    if (shouldSkipRecentMove(lat, lon, last)) {
-      writeLastSync(lat, lon);
-      return;
-    }
+    if (shouldSkipRecentMove(lat, lon, last)) return;
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
     const res = await fetch('/api/led/location', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ lat, lon, timeZone, source: 'auto' }),
     });
-    if (res.ok) writeLastSync(lat, lon);
+    if (!res.ok) return;
+    const { data } = await res.json() as { data?: { location: LedLoc; skipped?: boolean } };
+    if (data?.location && !data.skipped) writeLastSync(data.location.lat, data.location.lon);
   } catch {
     // Silent background sync never surfaces errors on non-LED pages
   }
@@ -204,10 +203,7 @@ export function mountLedLocation(root: HTMLElement, signal: AbortSignal): LedLoc
         maximumAge: force ? 0 : 5 * 60 * 1000,
       });
       const { latitude: lat, longitude: lon } = pos.coords;
-      if (!force && shouldSkipRecentMove(lat, lon, readLastSync())) {
-        writeLastSync(lat, lon);
-        return;
-      }
+      if (!force && shouldSkipRecentMove(lat, lon, readLastSync())) return;
       const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
       await saveLocation({ lat, lon, timeZone }, { source: 'auto', force, quiet: !force });
     } catch (err) {

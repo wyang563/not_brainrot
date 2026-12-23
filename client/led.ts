@@ -11,24 +11,12 @@
  *   0x12 (2 B, C->S):       video subscribe (0|1, paused while full-screen controller covers canvas)
  */
 
-import { maybeBackgroundSyncLocation, mountLedLocation } from './led-location';
-import { mountLedNes, type NesRuntimeStatus } from './led-nes';
-import { mountLedSpotify, type SpotifyStatusPayload } from './led-spotify';
-
-export { maybeBackgroundSyncLocation };
+import { mountLedLocation } from './led-location';
+import { mountLedNes } from './led-nes';
+import { mountLedSpotify } from './led-spotify';
+import type { LedStatus } from '../src/lib/led/hub';
 
 const CELL_PX = 5;
-
-interface LedStatusPayload {
-  power: boolean;
-  connected: boolean;
-  width: number;
-  height: number;
-  programId: string;
-  programs?: Array<{ id: string; kind: string }>;
-  nes?: NesRuntimeStatus | null;
-  spotify?: SpotifyStatusPayload;
-}
 
 let cleanupActive: (() => void) | null = null;
 
@@ -108,7 +96,8 @@ export function syncLedPage(): void {
     initialPowerOn: powerOn,
     sendBinary,
     setError,
-    onOverlayChange: () => syncVideoSubscription(),
+    // The initial overlay state is reported during mount, before nesCtrl exists.
+    onOverlayChange: () => { if (ws) syncVideoSubscription(); },
   });
 
   function wantPreviewVideo(): boolean {
@@ -254,7 +243,8 @@ export function syncLedPage(): void {
     };
   }
 
-  function applyStateUI(state: LedStatusPayload) {
+  function applyStateUI(state: LedStatus) {
+    if (disposed) return;
     powerOn = state.power;
     activeProgramId = state.programId;
     const matchedProgram = state.programs?.find((p) => p.id === state.programId);
@@ -320,7 +310,7 @@ export function syncLedPage(): void {
         body: JSON.stringify(payload),
       });
       const body = (await res.json().catch(() => null)) as {
-        data?: LedStatusPayload;
+        data?: LedStatus;
         error?: { message?: string };
       } | null;
       if (!res.ok) {
@@ -345,7 +335,7 @@ export function syncLedPage(): void {
         location.reload();
         return;
       }
-      const body = (await res.json()) as { data?: LedStatusPayload };
+      const body = (await res.json()) as { data?: LedStatus };
       if (body.data) applyStateUI(body.data);
     } catch {
       // ignore transient poll failures

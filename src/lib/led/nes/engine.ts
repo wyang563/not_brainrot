@@ -4,7 +4,6 @@ import {
   NES_DEFAULT_AUDIO_SAMPLE_RATE,
   NES_PIXEL_COUNT,
   type NesButtonName,
-  type NesCore,
   type NesPlayerId,
 } from './types';
 
@@ -36,11 +35,8 @@ export interface JsnesEngineOptions {
   emulateSound?: boolean;
 }
 
-/**
- * Headless Node.js NES emulator engine backed by jsnes v3.
- * Keeps CPU/PPU/APU stepping isolated behind NesCore with zero per-frame allocations in the hot path.
- */
-export class JsnesEngine implements NesCore {
+/** Headless Node.js NES emulator engine backed by jsnes v3. */
+export class JsnesEngine {
   readonly audioSampleRate: number;
   private readonly nes: NES;
   private readonly frameBuffer = new Uint32Array(NES_PIXEL_COUNT);

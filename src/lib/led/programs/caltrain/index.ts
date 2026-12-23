@@ -19,34 +19,20 @@ import { CALTRAIN_FPS, renderCaltrainFrame } from './renderer';
  */
 export const CALTRAIN_POLL_INTERVAL_MS = FIVE11_MIN_POLL_MS;
 
-export {
-  clearFive11FeedCache,
-  fetchCaltrainSnapshot,
-  FIVE11_MIN_POLL_MS,
-  mergeNextDepartureMs,
-  parseFive11VehicleMonitoring,
-  resolveFive11ApiKey,
-} from './client';
-export { clearCaltrainGtfsCache, computeScheduledState, parseCaltrainGtfsZip } from './gtfs';
+export { fetchCaltrainSnapshot, mergeNextDepartureMs, parseFive11VehicleMonitoring } from './client';
+export { clearCaltrainGtfsCache, computeScheduledState } from './gtfs';
 export {
   CALTRAIN_CYCLE_TICKS,
   CALTRAIN_FPS,
-  CALTRAIN_MAP_PANE_SEC,
   CALTRAIN_MAP_PANE_TICKS,
   CALTRAIN_PALETTE,
-  CALTRAIN_STATIONS_PANE_SEC,
   CALTRAIN_STATIONS_PANE_TICKS,
   formatCountdownLabel,
   renderCaltrainFrame,
   renderCaltrainMapPane,
   renderCaltrainStationsPane,
 } from './renderer';
-export {
-  CALTRAIN_STATIONS,
-  classifyCaltrainTier,
-  findClosestCaltrainStation,
-  projectGeoToTrackFrac,
-} from './stations';
+export { classifyCaltrainTier, findClosestCaltrainStation } from './stations';
 
 let lastSnapshot: { key: string; snapshot: CaltrainSnapshot } | null = null;
 

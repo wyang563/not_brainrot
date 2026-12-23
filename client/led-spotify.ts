@@ -1,28 +1,4 @@
-export interface SpotifyTrackPayload {
-  id: string;
-  title: string;
-  artist: string;
-  album: string;
-  albumArtUrl: string | null;
-  durationMs: number;
-  progressMs: number;
-  isPlaying: boolean;
-  fetchedAtMs: number;
-  bpm: number;
-  energy: number;
-  loudness: number;
-  profileSource: 'reccobeats' | 'fallback';
-  waveformSource?: 'soundcloud' | 'synth';
-}
-
-export interface SpotifyStatusPayload {
-  configured: boolean;
-  connected: boolean;
-  layout: 'album-bars' | 'full-bars' | 'wave' | 'ring';
-  theme: 'album' | 'neon' | 'fire';
-  track: SpotifyTrackPayload | null;
-  error: string | null;
-}
+import type { SpotifyRuntimeStatus } from '../src/lib/led/programs/spotify/types';
 
 function formatTrackMs(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -32,7 +8,7 @@ function formatTrackMs(ms: number): string {
 }
 
 export interface LedSpotifyController {
-  sync(sp: SpotifyStatusPayload): void;
+  sync(sp: SpotifyRuntimeStatus): void;
   applyVisibility(powerOn: boolean, activeProgramId: string): void;
   dispose(): void;
 }
@@ -64,7 +40,7 @@ export function mountLedSpotify(root: HTMLElement, signal: AbortSignal): LedSpot
   const spotifyTileBadge = root.querySelector<HTMLElement>('[data-led-program-badge="spotify"]');
   const spotifyTileDesc = root.querySelector<HTMLElement>('[data-led-program-desc="spotify"]');
 
-  let latestSpotify: SpotifyStatusPayload | null = null;
+  let latestSpotify: SpotifyRuntimeStatus | null = null;
 
   function updateProgressBar() {
     const track = latestSpotify?.connected ? latestSpotify.track : null;
@@ -89,7 +65,7 @@ export function mountLedSpotify(root: HTMLElement, signal: AbortSignal): LedSpot
     }
   }
 
-  function sync(sp: SpotifyStatusPayload) {
+  function sync(sp: SpotifyRuntimeStatus) {
     latestSpotify = sp;
     if (!spotifyPanel) return;
 
@@ -175,7 +151,7 @@ export function mountLedSpotify(root: HTMLElement, signal: AbortSignal): LedSpot
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
-      const body = (await res.json().catch(() => null)) as { data?: SpotifyStatusPayload } | null;
+      const body = (await res.json().catch(() => null)) as { data?: SpotifyRuntimeStatus } | null;
       if (res.ok && body?.data) sync(body.data);
     } catch {
       // ignore transient network errors
@@ -210,7 +186,7 @@ export function mountLedSpotify(root: HTMLElement, signal: AbortSignal): LedSpot
       spotifyDisconnectBtn.disabled = true;
       try {
         const res = await fetch('/api/led/spotify/disconnect', { method: 'POST' });
-        const body = (await res.json().catch(() => null)) as { data?: SpotifyStatusPayload } | null;
+        const body = (await res.json().catch(() => null)) as { data?: SpotifyRuntimeStatus } | null;
         if (res.ok && body?.data) sync(body.data);
       } finally {
         spotifyDisconnectBtn.disabled = false;

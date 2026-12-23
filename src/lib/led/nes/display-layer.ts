@@ -3,7 +3,6 @@ import { LedPaletteMapper } from './palette';
 import {
   NES_HEIGHT,
   NES_WIDTH,
-  type NesDisplayConverter,
   type NesDisplayMode,
   type NesDisplayProfile,
 } from './types';
@@ -178,7 +177,7 @@ export function renderZoomMode(src: Uint32Array, dst: Uint32Array, width: number
  * Centralized display layer that converts the NES 256x240 framebuffer into a 16-color LedFrame
  * sized for the active HUB75 LED board.
  */
-export class NesDisplayLayer implements NesDisplayConverter {
+export class NesDisplayLayer {
   private readonly width: number;
   private readonly height: number;
   private readonly rgbScratch: Uint32Array;

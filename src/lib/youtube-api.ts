@@ -37,8 +37,12 @@ export function parseYouTubeChannelUrl(url: string): YouTubeChannelRef | null {
     return segments[1] && CHANNEL_ID.test(segments[1]) ? { channelId: segments[1] } : null;
   }
   if (segments[0]?.startsWith('@')) {
-    const handle = decodeURIComponent(segments[0].slice(1));
-    return HANDLE.test(handle) ? { handle } : null;
+    try {
+      const handle = decodeURIComponent(segments[0].slice(1));
+      return HANDLE.test(handle) ? { handle } : null;
+    } catch {
+      return null; // The user may still be typing a percent escape.
+    }
   }
   return null;
 }

@@ -2,11 +2,11 @@ import Database from 'better-sqlite3';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { getDb } from '../../db';
+import { RYM_ITEMS_PER_REFRESH } from '../constants';
 import type { LocalFeedItemInput, LocalFeedContext } from './registry';
 
 const defaultDbPath = () => path.resolve(process.cwd(), 'data/rym_data.db');
 const defaultPrefsPath = () => path.resolve(process.cwd(), 'data/rym_music_prefs.json');
-const RYM_MUSIC_RECS_COUNT = 30;
 
 interface RymPrefs {
   decades: Record<string, number>;
@@ -168,7 +168,7 @@ export async function rymMusicRecsProvider(
     .map((row) => scoreAlbum(row, prefs))
     .filter((album): album is WeightedAlbum => album !== null);
 
-  const sampled = weightedSampleWithoutReplacement(candidates, RYM_MUSIC_RECS_COUNT);
+  const sampled = weightedSampleWithoutReplacement(candidates, RYM_ITEMS_PER_REFRESH);
 
   return sampled.map((album, index) => ({
     guid: `rym-album-${album.row.id}`,

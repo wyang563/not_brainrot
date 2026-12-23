@@ -6,8 +6,7 @@ import { rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 const src = process.argv[2] ?? '/tmp/nr-dev.db';
-const db = '/tmp/nr-e2e.db';
-for (const s of ['', '-wal', '-shm']) rmSync(db + s, { force: true });
+const db = `${process.env.TMPDIR || '/tmp'}/nr-e2e-${process.pid}.db`;
 // .backup (not a file copy) so rows still sitting in the source's WAL come along.
 execFileSync('sqlite3', [src, `.backup ${db}`]);
 // Migrate the copy first (a legacy DB still has Feed.type), so the INSERT below matches the current schema.
@@ -35,7 +34,7 @@ const server = spawn('node', ['dist/server.mjs'], { env: { ...process.env, DATAB
 await new Promise((r) => setTimeout(r, 500));
 const base = 'http://localhost:3300';
 
-const browser = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' });
 const ctx = await browser.newContext({ ...devices['iPhone 14 Pro'], permissions: ['clipboard-read', 'clipboard-write'] });
 const page = await ctx.newPage();
 const errors = [];
@@ -47,6 +46,40 @@ try {
   await page.goto(base + '/', { waitUntil: 'networkidle' });
   assert.equal(await page.getAttribute('[data-testid=type-pill-FEED]', 'aria-current'), 'true');
   ok('default view is Feed / All');
+
+  // Delay the first module load across a navigation. The detached LED page must never open a socket.
+  const board = await browser.newPage({ ...devices['iPhone 14 Pro'], serviceWorkers: 'block' });
+  board.on('pageerror', (e) => errors.push(String(e)));
+  const sockets = [];
+  board.on('websocket', (ws) => sockets.push(ws));
+  const ledJs = /\/led\.[a-f0-9]+\.js$/;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  await board.route(ledJs, async (route) => { await gate; await route.continue(); });
+  const idleRequests = [];
+  board.on('request', (req) => idleRequests.push(new URL(req.url()).pathname));
+  const warmed = board.waitForResponse(base + '/saved');
+  await board.goto(base + '/');
+  await warmed;
+  assert.equal(idleRequests.some((path) => path === '/led' || ledJs.test(path)), false);
+  const loading = board.waitForRequest(ledJs);
+  await board.click('[data-testid=type-pill-LED]');
+  await loading;
+  await board.click('[data-testid=type-pill-FEED]');
+  await board.waitForSelector('[data-view=feed]');
+  const loaded = board.waitForResponse(ledJs);
+  release();
+  await (await loaded).finished();
+  await board.click('[data-testid=type-pill-LED]');
+  await board.getByText('Live preview connected').waitFor();
+  assert.equal(sockets.length, 1);
+  const closed = sockets[0].waitForEvent('close');
+  await board.click('[data-testid=type-pill-FEED]');
+  await closed;
+  await board.goto(base + '/led');
+  await board.getByText('Live preview connected').waitFor();
+  await board.close();
+  ok('LED controls load on demand, ignore a stale import and close the preview on exit');
 
   // Save the first card -> leaves the feed, shows up in Saved. The long-summary card is kept for the More test
   // below (being newest, it can rank first in Hot).
@@ -234,6 +267,11 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-testid=add-feed-modal] .form-error')?.textContent === 'Turn on Recent or Archive');
   await page.check('[data-testid=add-feed-modal] [data-testid=recent-checkbox]');
   await page.check('[data-testid=add-feed-modal] [data-testid=archive-checkbox]');
+  for (const query of ['playlist_id=PL123', 'user=GoogleDevelopers']) {
+    await page.fill('[data-testid=add-feed-modal] input[name=url]', `https://www.youtube.com/feeds/videos.xml?${query}`);
+    assert.equal(await page.isVisible(addFields), false);
+    assert.equal(await page.locator(addFields).evaluate((el) => el.disabled), true);
+  }
   await page.fill('[data-testid=add-feed-modal] input[name=url]', 'https://hnrss.org/best');
   assert.equal(await page.isVisible(addFields), false);
   await page.click('[data-testid=add-feed-modal] [data-close]');
@@ -265,7 +303,7 @@ try {
   ok('delete feed');
 
   // Refresh feeds status text.
-  await page.click('[data-testid=type-pill-FEED]').catch(() => page.goto(base + '/'));
+  // Manage has no type pills. Navigate directly rather than waiting for a missing button.
   await page.goto(base + '/', { waitUntil: 'networkidle' });
   await page.click('[data-testid=refresh-button]');
   await page.waitForFunction(() => /^Refreshed \d+/.test(document.querySelector('[data-testid=refresh-status]')?.textContent ?? ''), null, { timeout: 60000 });
@@ -621,4 +659,5 @@ INSERT INTO FeedItem (id,feedId,guid,title,link,publishedAt,sourceRank,fetchedAt
 } finally {
   await browser.close();
   server.kill();
+  for (const suffix of ['', '-wal', '-shm']) rmSync(db + suffix, { force: true });
 }

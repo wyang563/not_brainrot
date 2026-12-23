@@ -387,9 +387,10 @@ describe('NES REST API & LedHub integration', () => {
     });
 
     expect(controlActiveNes({ action: 'resume' })?.paused).toBe(false);
-    getActiveNesSession()?.setAudioEnabled(true);
+    const { core } = getActiveNesSession()!;
+    core.setAudioEnabled(true);
     expect(getNesRuntimeState()?.audioEnabled).toBe(true);
-    expect(getActiveNesSession()?.drainAudioSamples()).toBeNull(); // no frame stepped yet after enabling audio
+    expect(core.drainAudioSamples()).toBeNull(); // no frame stepped yet after enabling audio
   });
 
   it('serves /led with NES Tetris in Mini-Programs (no NES Games upload box) and serves /nes-audio-worklet.js', async () => {
@@ -430,6 +431,19 @@ describe('NES REST API & LedHub integration', () => {
 });
 
 describe('NES Tetris Portrait display profile', () => {
+  it('uses the alternate well and preview coordinates regardless of the Nintendo hide flag', () => {
+    const src = new Uint32Array(NES_WIDTH * NES_HEIGHT);
+    const dst = new Uint32Array(64 * 96);
+    for (let y = 0; y < 8; y++) {
+      src.fill(0xff, (64 + y) * NES_WIDTH + 16, (64 + y) * NES_WIDTH + 24);
+      src.fill(0xff00, (26 + y) * NES_WIDTH + 16, (26 + y) * NES_WIDTH + 24);
+    }
+    const readRam = (addr: number) => Number(addr === 0x004a || addr === TETRIS_RAM.HIDE_NEXT);
+    tetrisPortraitProfile.render({ src, dst, width: 64, height: 96, readRam, forceZoom: false });
+    expect(dst[12 * 64 + 2]).toBe(0xff);
+    expect(dst[20 * 64 + 46]).toBe(0xff00);
+  });
+
   it('auto-matches Tetris ROMs, switches menus <-> seam-aligned portrait playfield, and decodes BCD HUD', () => {
     const saved = writeTestRom('Tetris (USA).nes', buildSyntheticNromTestRom());
     expect(saved.profileId).toBe('tetris-portrait');

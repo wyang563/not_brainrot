@@ -487,6 +487,21 @@ describe('summaries', () => {
 });
 
 describe('GET /_f/items', () => {
+  it('carries a tied cursor through New fragments and clears it at the end', async () => {
+    const feed = createFeed({ topic: 'NEWS' });
+    seedItems(feed.id, 101);
+    getDb().exec('UPDATE FeedItem SET publishedAt = 123456789');
+    let path = `/?sort=new&topic=NEWS&feedId=${feed.id}`;
+    for (const count of [50, 50, 1]) {
+      const { body } = await html(path);
+      expect(body.match(/data-testid="feed-card"/g)).toHaveLength(count);
+      const q = body.match(/data-q="([^"]+)"/)![1].replaceAll('&amp;', '&');
+      expect(q).toContain(`topic=NEWS&feedId=${feed.id}`);
+      expect(new URLSearchParams(q).getAll('cursorId')).toHaveLength(count === 1 ? 0 : 1);
+      path = `/_f/items?${q}&cursor=${body.match(/data-cursor="([^"]+)"/)?.[1]}`;
+    }
+  });
+
   it('returns the next page of cards with a sentinel cursor for sort=new', async () => {
     const feed = createFeed();
     seedItems(feed.id, 75);

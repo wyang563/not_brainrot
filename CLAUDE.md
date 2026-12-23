@@ -4,7 +4,7 @@ not-brainrot: personal RSS aggregator (iPhone home-screen PWA). The behavior spe
 The design is in `documentation/low_level_plan.md` and `documentation/framework_choice.md`.
 
 ## Commands
-- `pnpm build`: Tailwind (inlined into pages), the client bundle `dist/public/app.<hash>.js`, `sw.js`, and `dist/server.mjs`
+- `pnpm build`: Tailwind (inlined into pages), the browser bundles `dist/public/app.<hash>.js` and `dist/public/led.<hash>.js`, `sw.js`, and `dist/server.mjs`
 - `pnpm start`: `node dist/server.mjs` (PORT, default 3000; DATABASE_URL, default `file:./data/dev.db`). Migrates at boot.
 - `pnpm test`: Vitest (forks, single fork). `pnpm lint` is `tsc --noEmit`.
 - `./scripts/restart.sh`: rebuild, start (or reuse) the `nr-redlib` Docker container on :8180 (with `REDLIB_ENABLE_RSS=on`), then serve on :3100 against `/tmp/nr-dev.db` with `REDLIB_URL` set. `docker rm -f nr-redlib` applies changed Redlib settings. The server inherits `YOUTUBE_API_KEY` from the shell.
@@ -19,7 +19,7 @@ The design is in `documentation/low_level_plan.md` and `documentation/framework_
   are in `src/lib/queries.ts`. Saved and hidden URLs are excluded **inside the SQL** (`NOT IN (SELECT url …)`). Keep it there.
 - **"Primary topic"** is the lowest topic slug (FeedTopic PK order). It drives Save, the border color, the badge and Hot's bucket balance (YouTube and Reddit
   are buckets of their own; every other feed is in its primary topic's).
-- **Client** (`client/app.ts`, plus `client/youtube.ts` bundled into the same script; the only browser JS):
+- **Client** (`client/app.ts` includes `client/youtube.ts` and background location sync; `/led` imports `client/led.ts` on demand, cached on first use):
   - It swaps `#app` with `X-Partial: 1` fragments from a view cache (fresh for 30 s; `invalidate()` mirrors the
     old React Query keys) and prefetches on `pointerdown`.
   - Save, Hide and saved-link Delete are optimistic: the card leaves on tap and comes back on error.

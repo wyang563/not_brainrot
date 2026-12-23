@@ -9,7 +9,6 @@ import { getNesDisplayProfile, matchNesDisplayProfile, registerNesDisplayProfile
 import { getNesRom, listNesRoms, parseNesProgramId, readNesRomBytes } from './roms';
 import {
   NES_NATIVE_FPS,
-  type NesCore,
   type NesDisplayMode,
   type NesDisplayProfile,
   type NesFpsMode,
@@ -34,12 +33,10 @@ export interface NesControlCommand {
 
 export interface ActiveNesSession {
   readonly rom: NesRomEntry;
-  readonly core: NesCore;
+  readonly core: JsnesEngine;
   getState(): NesRuntimeState;
   applyControl(cmd: NesControlCommand): NesRuntimeState;
   setControllerMask(player: NesPlayerId, mask: number): void;
-  setAudioEnabled(enabled: boolean): void;
-  drainAudioSamples(): Int16Array | null;
 }
 
 let activeSession: ActiveNesSession | null = null;
@@ -58,7 +55,6 @@ export function controlActiveNes(cmd: NesControlCommand): NesRuntimeState | null
 }
 
 export interface CreateNesProgramOptions {
-  createCore?: () => NesCore;
   /** Optional game-specific display profile supplied directly by an NES game mini-program. */
   profile?: NesDisplayProfile | null;
 }
@@ -78,7 +74,7 @@ export function createNesRomProgram(
     kind: 'nes',
     description: `NES ROM (Mapper ${rom.mapper}, ${Math.round(rom.sizeBytes / 1024)} KB${profileDesc}).`,
     create(width: number, height: number): LedProgramInstance {
-      const core: NesCore = opts.createCore ? opts.createCore() : new JsnesEngine({ emulateSound: false });
+      const core = new JsnesEngine();
       const displayLayer = new NesDisplayLayer(width, height);
       const profile: NesDisplayProfile | null =
         opts.profile !== undefined
@@ -152,12 +148,6 @@ export function createNesRomProgram(
             core.setControllerMask(player, mask);
             inputDirtyTicks = 2;
           }
-        },
-        setAudioEnabled(enabled: boolean): void {
-          core.setAudioEnabled(enabled);
-        },
-        drainAudioSamples(): Int16Array | null {
-          return core.drainAudioSamples();
         },
       };
 

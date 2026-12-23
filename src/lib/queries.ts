@@ -5,26 +5,9 @@ import { listTrials, readDiscoverySettings, type Trial } from './discovery';
 import { parseYouTubeFeedUrl } from './youtube-api';
 import { archiveInfo, type ArchiveInfo } from './youtube-archive';
 import { youTubeOptionsFromRow, youTubeSettingsFromOptions } from './youtube-feeds';
-import type { Feed, FeedItem, RedditMedia, SavedLink, SortOrder } from './types';
+import type { Feed, FeedItem, FeedRow, RedditMedia, SavedLink, SortOrder } from './types';
 
 // ---------- feeds ----------
-
-interface FeedRow {
-  id: string;
-  name: string;
-  url: string;
-  sourceKind: string;
-  isActive: number;
-  fetchErrorCount: number;
-  lastFetched: number | null;
-  createdAt: number;
-  updatedAt: number;
-  publishedAfter: number | null;
-  publishedBefore: number | null;
-  includeShorts: number | null;
-  showRecent: number | null;
-  showArchive: number | null;
-}
 
 export type FeedDTO = Feed & { updatedAt: string };
 
@@ -126,10 +109,12 @@ export interface FeedItemsQuery {
   feedId?: string;
   sort: SortOrder;
   cursor?: Date;
+  cursorId?: string;
   limit: number;
 }
 
 export type FeedItemDTO = Required<FeedItem> & { discovery?: Pick<Trial, 'via' | 'saves'> };
+export type FeedItemsPage = { items: FeedItemDTO[]; nextCursor: string | null; nextCursorId?: string };
 
 interface ItemRow {
   id: string;
@@ -182,9 +167,9 @@ function mapItem(row: ItemRow, topics: string[], trial?: Trial): FeedItemDTO {
 
 /**
  * The feed stream (spec §4.4). Saved and hidden URLs are excluded inside the SQL query.
- * Hot ("recommended") and Shuffle ("random", Hot with a fresh seed and more noise) never page; New pages on publishedAt.
+ * Hot ("recommended") and Shuffle ("random", Hot with a fresh seed and more noise) never page; New pages on (publishedAt, id).
  */
-export function listFeedItems(q: FeedItemsQuery): { items: FeedItemDTO[]; nextCursor: string | null } {
+export function listFeedItems(q: FeedItemsQuery): FeedItemsPage {
   const db = getDb();
 
   const where = [
@@ -202,8 +187,9 @@ export function listFeedItems(q: FeedItemsQuery): { items: FeedItemDTO[]; nextCu
     args.push(q.feedId);
   }
   if (q.sort === 'new' && q.cursor) {
-    where.push('i."publishedAt" < ?');
+    where.push(q.cursorId ? '(i."publishedAt", i."id") < (?, ?)' : 'i."publishedAt" < ?');
     args.push(q.cursor.getTime());
+    if (q.cursorId) args.push(q.cursorId);
   }
 
   const from = `FROM "FeedItem" i JOIN "Feed" f ON f."id" = i."feedId" WHERE ${where.join(' AND ')} AND f.discovery = ?`;
@@ -222,7 +208,7 @@ export function listFeedItems(q: FeedItemsQuery): { items: FeedItemDTO[]; nextCu
            ) ORDER BY feedRank ASC, "sourceRank" ASC, "publishedAt" DESC, "id" ASC LIMIT ?`;
     take = RANKED_LIST_SIZE;
   } else {
-    sql = `SELECT ${ITEM_COLUMNS} ${from} ORDER BY i."publishedAt" DESC LIMIT ?`;
+    sql = `SELECT ${ITEM_COLUMNS} ${from} ORDER BY i."publishedAt" DESC, i."id" DESC LIMIT ?`;
     take = q.limit + 1;
   }
 
@@ -266,11 +252,12 @@ export function listFeedItems(q: FeedItemsQuery): { items: FeedItemDTO[]; nextCu
     return { items: order.map(({ row }) => mapItem(row, topicsOf(row), meta.get(row.feedId))), nextCursor: null };
   }
 
-  const hasMore = rows.length > q.limit;
-  const page = hasMore ? rows.slice(0, q.limit) : rows;
+  const extra = rows[q.limit];
+  const last = rows[q.limit - 1];
   return {
-    items: page.map((r) => mapItem(r, topicsOf(r))),
-    nextCursor: hasMore ? toDate(page[page.length - 1].publishedAt).toISOString() : null,
+    items: rows.slice(0, q.limit).map((r) => mapItem(r, topicsOf(r))),
+    nextCursor: extra ? toDate(last.publishedAt).toISOString() : null,
+    ...(extra && extra.publishedAt === last.publishedAt && { nextCursorId: last.id }),
   };
 }
 

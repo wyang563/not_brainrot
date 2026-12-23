@@ -74,7 +74,7 @@ sw.addEventListener('fetch', (event) => {
   // (a cached app page would refuse to load in the frame).
   if (request.mode === 'navigate' && request.destination === 'document' && PAGE_PATHS.has(url.pathname)) {
     event.respondWith(page(event));
-  } else if (/^\/(app\.[0-9a-f]+\.js|fonts\/|icons\/|youtube_music_icon\.png)/.test(url.pathname)) {
+  } else if (/^\/((app|led)\.[0-9a-f]+\.js|fonts\/|icons\/|youtube_music_icon\.png)/.test(url.pathname)) {
     event.respondWith(asset(request));
   }
 });

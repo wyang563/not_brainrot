@@ -9,22 +9,8 @@ import {
   NES_BUTTON_START,
   NES_BUTTON_UP,
   type NesButtonName,
-  type NesControllerHints,
+  type NesRuntimeState,
 } from '../src/lib/led/nes/types';
-
-export interface NesRuntimeStatus {
-  romId: string;
-  programId: string;
-  name: string;
-  profileId: string | null;
-  controllerHints?: NesControllerHints | null;
-  displayMode: 'auto' | 'fit' | 'zoom';
-  fpsMode: 60 | 30;
-  paused: boolean;
-  audioEnabled: boolean;
-  audioSampleRate: number;
-  frameCount: number;
-}
 
 const NES_BTN_ORDER: readonly NesButtonName[] = ['UP', 'DOWN', 'LEFT', 'RIGHT', 'B', 'A', 'SELECT', 'START'];
 
@@ -107,20 +93,9 @@ function clearNesControlPrefs(programId: string): void {
 
 function buildKeyCodeToBitMap(customKeys: Partial<Record<NesButtonName, string>> | undefined): Map<string, number> {
   const map = new Map<string, number>();
-  const claimedCodes = new Set<string>();
-  if (customKeys) {
-    for (const btn of NES_BTN_ORDER) {
-      const code = customKeys[btn];
-      if (code) claimedCodes.add(code);
-    }
-  }
   for (const btn of NES_BTN_ORDER) {
     if (customKeys?.[btn]) continue;
-    for (const code of DEFAULT_NES_KEY_CODES[btn]) {
-      if (!claimedCodes.has(code)) {
-        map.set(code, NES_BUTTON_BITS[btn]);
-      }
-    }
+    for (const code of DEFAULT_NES_KEY_CODES[btn]) map.set(code, NES_BUTTON_BITS[btn]);
   }
   if (customKeys) {
     for (const btn of NES_BTN_ORDER) {
@@ -155,7 +130,7 @@ export interface LedNesDeps {
 }
 
 export interface LedNesController {
-  sync(nes: NesRuntimeStatus | null, powerOn: boolean, programKind: string): void;
+  sync(nes: NesRuntimeState | null, powerOn: boolean, programKind: string): void;
   isOverlayOpen(): boolean;
   onWsOpen(): void;
   onAudioFrame(buf: ArrayBuffer, bytes: Uint8Array): void;
@@ -202,13 +177,14 @@ export function mountLedNes(root: HTMLElement, signal: AbortSignal, deps: LedNes
   let disposed = false;
   let powerOn = deps.initialPowerOn;
   let activeProgramKind = deps.initialProgramKind;
-  let activeNesState: NesRuntimeStatus | null =
+  let activeNesState: NesRuntimeState | null =
     nesPanel && !nesPanel.hidden
       ? {
           romId: deps.initialProgramId.replace(/^nes:/, ''),
           programId: deps.initialProgramId,
           name: nesActiveNameEl?.textContent?.trim() || '',
           profileId: null,
+          controllerHints: null,
           displayMode: 'auto',
           fpsMode: 30,
           paused: false,
@@ -499,7 +475,8 @@ export function mountLedNes(root: HTMLElement, signal: AbortSignal, deps: LedNes
     viewportMeta.setAttribute('content', locked ? LOCKED_VIEWPORT_CONTENT : origViewportContent);
   }
 
-  function syncControlsUI(nes: NesRuntimeStatus | null) {
+  function syncControlsUI(nes: NesRuntimeState | null) {
+    if (disposed) return;
     activeNesState = nes;
     const isActive = powerOn && nes !== null;
     const showOverlay = isActive && !nesOverlayDismissed;
@@ -549,7 +526,7 @@ export function mountLedNes(root: HTMLElement, signal: AbortSignal, deps: LedNes
         body: JSON.stringify(payload),
       });
       const body = (await res.json().catch(() => null)) as {
-        data?: { active?: NesRuntimeStatus };
+        data?: { active?: NesRuntimeState };
         error?: { message?: string };
       } | null;
       if (!res.ok) {

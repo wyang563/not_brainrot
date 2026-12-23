@@ -379,8 +379,8 @@ export function getActiveServiceIds(gtfs: CaltrainGtfsData, ymd: string, dayOfWe
     if (ex.exceptionType === 1) active.add(ex.serviceId);
     else if (ex.exceptionType === 2) active.delete(ex.serviceId);
   }
-  // Fallback if feed dates expired slightly before refresh: match by weekday/weekend flag only
-  if (active.size === 0) {
+  // An empty holiday schedule is intentional. Only reuse weekdays past the last published date.
+  if (!active.size && gtfs.calendars.every((cal) => cal.endDate < ymd) && gtfs.exceptions.every((ex) => ex.date < ymd)) {
     for (const cal of gtfs.calendars) {
       if (cal.days[dayOfWeek]) active.add(cal.serviceId);
     }
