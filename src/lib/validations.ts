@@ -142,6 +142,18 @@ export const UpdateSavedLinkSchema = z.object({
   notes: z.string().max(1000).optional(),
 });
 
+export const DiscoverySettingsSchema = z.object({
+  enabled: z.boolean(),
+  share: z.number().int().min(0).max(100),
+  breadth: z.number().int().min(1).max(20),
+}).strict();
+export type DiscoverySettings = z.infer<typeof DiscoverySettingsSchema>;
+
+export const DiscoveryActionSchema = z.union([
+  z.object({ action: z.enum(['follow', 'dismiss']), feedId: z.string().min(1).max(100) }).strict(),
+  z.object({ action: z.enum(['try', 'block']), sub: z.string().regex(/^[a-z0-9_]{2,21}$/) }).strict(),
+]);
+
 export const RefreshBodySchema = z.object({
   feedId: z.string().optional(),
 });

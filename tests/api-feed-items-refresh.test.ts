@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { createFeed, json, resetDb } from './helpers';
+import { createFeed, createTrial, json, resetDb } from './helpers';
 
 vi.mock('../src/lib/feed-refresh', () => ({
   refreshSingleFeed: vi.fn(async () => ({ ok: true, newItems: 3 })),
@@ -27,6 +27,13 @@ describe('POST /api/feed-items/refresh', () => {
     const res = await json('POST', '/api/feed-items/refresh', { feedId: feed.id });
     expect(res.status).toBe(200);
     expect(refreshSingleFeed).toHaveBeenCalledWith(feed.id);
+  });
+
+  it('rejects direct trial refreshes', async () => {
+    const feedId = createTrial('film');
+    const { refreshSingleFeed } = await import('../src/lib/feed-refresh');
+    expect((await json('POST', '/api/feed-items/refresh', { feedId })).status).toBe(404);
+    expect(refreshSingleFeed).not.toHaveBeenCalledWith(feedId);
   });
 
   it('returns 404 when feedId not found', async () => {

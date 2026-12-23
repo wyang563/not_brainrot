@@ -131,6 +131,17 @@ CREATE TABLE IF NOT EXISTS "YouTubeChannel" (
   "filledAt" DATETIME,
   "fillError" TEXT
 );
+CREATE TABLE IF NOT EXISTS "SubredditCandidate" (
+  "sub" TEXT PRIMARY KEY NOT NULL,
+  "status" TEXT NOT NULL CHECK ("status" IN ('TRIAL','PASSED','BLOCKED')),
+  "decidedAt" INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS "DiscoverySettings" (
+  "id" INTEGER PRIMARY KEY CHECK ("id" = 1),
+  "enabled" INTEGER NOT NULL CHECK ("enabled" IN (0,1)),
+  "share" INTEGER NOT NULL CHECK ("share" BETWEEN 0 AND 100),
+  "breadth" INTEGER NOT NULL CHECK ("breadth" BETWEEN 1 AND 20)
+);
 CREATE TABLE IF NOT EXISTS "RelatedSubreddit" (
   "fromSub" TEXT NOT NULL,
   "toSub" TEXT NOT NULL,
@@ -153,6 +164,7 @@ CREATE TABLE IF NOT EXISTS "LedSetting" (
   addFeedItemMedia(conn);
   addFeedYouTubeSettings(conn);
   convertYouTubeRssFeeds(conn);
+  addColumnIfMissing(conn, 'Feed', 'discovery', 'BOOLEAN NOT NULL DEFAULT 0');
   addColumnIfMissing(conn, 'Feed', 'subscribers', 'INTEGER');
   addColumnIfMissing(conn, 'Feed', 'relatedScannedAt', 'INTEGER');
   addColumnIfMissing(conn, 'Feed', 'emptyStreak', 'INTEGER NOT NULL DEFAULT 0');

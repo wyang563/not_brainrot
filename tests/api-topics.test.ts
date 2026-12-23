@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { getDb } from '../src/db';
-import { count, createFeed, json, request, resetDb } from './helpers';
+import { count, createFeed, createTrial, json, request, resetDb } from './helpers';
 
 vi.mock('../src/lib/feed-refresh', () => ({
   refreshSingleFeed: vi.fn(async () => ({ ok: true, newItems: 0 })),
@@ -9,6 +9,13 @@ vi.mock('../src/lib/feed-refresh', () => ({
 
 beforeEach(() => {
   resetDb();
+});
+
+it('releases trial-only topic orphans without a cooldown', async () => {
+  const id = createTrial('film');
+  expect((await json('DELETE', '/api/topics/NEWS')).status).toBe(200);
+  expect(count('Feed', 'id=?', id)).toBe(0);
+  expect(getDb().prepare('SELECT * FROM SubredditCandidate').all()).toHaveLength(0);
 });
 
 describe('GET /api/topics', () => {

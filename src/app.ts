@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, gzipSync, constants as zc } from 'node:zlib';
 import { topicsApi } from './api/topics';
+import { discoveryApi } from './api/discovery';
 import { feedsApi } from './api/feeds';
 import { feedItemsApi } from './api/feed-items';
 import { savedLinksApi } from './api/saved-links';
@@ -167,6 +168,7 @@ export function createApp(opts: { staticRoots?: string[] } = {}): Hono {
   app.route('/api/topics', topicsApi);
   app.route('/api/feeds', feedsApi);
   app.route('/api/feed-items', feedItemsApi);
+  app.route('/api/discovery', discoveryApi);
   app.route('/api/saved-links', savedLinksApi);
   app.route('/api/hidden-links', hiddenLinksApi);
   app.route('/api/led', ledApi);

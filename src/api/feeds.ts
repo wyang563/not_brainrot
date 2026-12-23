@@ -4,6 +4,7 @@ import { fail, ok, parseJson } from '../lib/api';
 import { CreateFeedSchema, isValidTopicFilter, UpdateFeedSchema } from '../lib/validations';
 import { refreshSingleFeed } from '../lib/feed-refresh';
 import { scanFollowedSubreddit } from '../lib/reddit-sidebar';
+import { parseSubredditFeedUrl } from '../lib/reddit-feeds';
 import { inferFeedSourceKind } from '../lib/local-feeds/registry';
 import { findUnknownTopics, unknownTopicsMessage } from '../lib/topics';
 import { getFeed, listFeeds } from '../lib/queries';
@@ -49,7 +50,8 @@ feedsApi.post('/', async (c) => {
   // Cheap checks first, so a request that fails anyway spends no YouTube quota on a handle lookup.
   const unknown = findUnknownTopics(topics);
   if (unknown.length > 0) return fail(c, unknownTopicsMessage(unknown), 'VALIDATION_ERROR', 400);
-  if (feedUrlTaken(url)) return fail(c, 'Feed URL already exists', 'DUPLICATE', 409);
+  const sub = parseSubredditFeedUrl(url)?.subreddit;
+  if (!sub && feedUrlTaken(url)) return fail(c, 'Feed URL already exists', 'DUPLICATE', 409);
 
   const yt = await youTubeUrlOrFail(c, url);
   if (yt instanceof Response) return yt;
@@ -70,6 +72,10 @@ feedsApi.post('/', async (c) => {
       })
     : null;
 
+  if (sub && db.prepare(`SELECT 1 FROM SubredditCandidate WHERE sub=? AND status='TRIAL'`).get(sub)) {
+    return fail(c, 'Already trying this subreddit. Select Follow in Manage.', 'CONSTRAINT', 409);
+  }
+  if (sub && feedUrlTaken(feedUrl)) return fail(c, 'Feed URL already exists', 'DUPLICATE', 409);
   const id = cuid();
   const sourceKind = inferFeedSourceKind(feedUrl);
   const now = Date.now();
@@ -92,6 +98,7 @@ feedsApi.post('/', async (c) => {
       bit(options?.archive),
     );
     addFeedTopics(db, id, topics);
+    if (sub) db.prepare('DELETE FROM SubredditCandidate WHERE sub=?').run(sub);
   })();
 
   // Immediate first fetch (best-effort; failures are only logged). For a YouTube channel it also starts the archive fill.
@@ -120,7 +127,7 @@ feedsApi.patch('/:id', async (c) => {
   const parsed = await parseJson(c, UpdateFeedSchema);
   if (!parsed.ok) return parsed.response;
   const db = getDb();
-  const row = db.prepare('SELECT * FROM "Feed" WHERE "id" = ?').get(id) as FeedRow | undefined;
+  const row = db.prepare('SELECT * FROM "Feed" WHERE "id" = ? AND discovery = 0').get(id) as FeedRow | undefined;
   if (!row) return fail(c, 'Feed not found', 'NOT_FOUND', 404);
 
   const { topics, name, isActive, url, startDate, endDate, includeShorts, recent, archive } = parsed.data;
@@ -211,7 +218,7 @@ feedsApi.patch('/:id', async (c) => {
 
 feedsApi.delete('/:id', (c) => {
   const id = c.req.param('id');
-  const { changes } = getDb().prepare('DELETE FROM "Feed" WHERE "id" = ?').run(id);
+  const { changes } = getDb().prepare('DELETE FROM "Feed" WHERE "id" = ? AND discovery = 0').run(id);
   if (changes === 0) return fail(c, 'Feed not found', 'NOT_FOUND', 404);
   return ok(c, { id });
 });

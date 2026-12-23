@@ -4,7 +4,7 @@ import { ensureDefaultTopics } from '../src/lib/topics';
 
 export function resetDb() {
   const db = getDb();
-  db.exec('DELETE FROM "RelatedSubreddit"; DELETE FROM "FeedItem"; DELETE FROM "FeedTopic"; DELETE FROM "Feed"; DELETE FROM "SavedLink"; DELETE FROM "HiddenLink"; DELETE FROM "Topic"; DELETE FROM "YouTubeVideo"; DELETE FROM "YouTubeChannel";');
+  db.exec('DELETE FROM DiscoverySettings; DELETE FROM SubredditCandidate; DELETE FROM "RelatedSubreddit"; DELETE FROM "FeedItem"; DELETE FROM "FeedTopic"; DELETE FROM "Feed"; DELETE FROM "SavedLink"; DELETE FROM "HiddenLink"; DELETE FROM "Topic"; DELETE FROM "YouTubeVideo"; DELETE FROM "YouTubeChannel";');
   ensureDefaultTopics();
 }
 
@@ -67,6 +67,14 @@ export function createFeed(
   const link = db.prepare('INSERT INTO "FeedTopic" ("feedId", "topicSlug") VALUES (?, ?)');
   for (const slug of topics) link.run(feed.id, slug);
   return { ...feed, topics: [...topics].sort().map((topicSlug) => ({ topicSlug })) };
+}
+
+export function createTrial(sub: string, topic = 'NEWS'): string {
+  const feed = createFeed({ name: `r/${sub}`, sourceKind: 'REDDIT', url: `https://www.reddit.com/r/${sub}/`, topic });
+  const now = Date.now();
+  getDb().prepare('UPDATE Feed SET discovery=1, createdAt=? WHERE id=?').run(now, feed.id);
+  getDb().prepare(`INSERT INTO SubredditCandidate VALUES (?, 'TRIAL', ?)`).run(sub, now);
+  return feed.id;
 }
 
 export function seedItems(feedId: string, count: number, startDate: Date = new Date('2026-04-14T00:00:00Z')) {

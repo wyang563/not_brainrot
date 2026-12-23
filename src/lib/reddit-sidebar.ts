@@ -52,19 +52,25 @@ export function parseSidebar(html: string, sub: string): Sidebar | null {
   return { subscribers, nsfw: false, related: [...related.values()] };
 }
 
+export class SidebarUnavailable extends Error {}
+
 export async function fetchSidebar(sub: string, page: PageFetcher = defaultPageFetcher): Promise<Sidebar> {
   const base = redlibUrl();
-  if (!base || !/^\w{2,21}$/.test(sub)) throw new Error('Cannot fetch subreddit sidebar');
-  const html = await page(`${base}/r/${sub}/hot`, `filters=${sub}; show_nsfw=off; hide_sidebar_and_summary=off`);
-  const sidebar = parseSidebar(html, sub);
-  if (!sidebar) throw new Error('Missing subreddit sidebar');
-  return sidebar;
+  if (!base || !/^\w{2,21}$/.test(sub)) throw new SidebarUnavailable('Cannot fetch subreddit sidebar');
+  try {
+    const html = await page(`${base}/r/${sub}/hot`, `filters=${sub}; show_nsfw=off; hide_sidebar_and_summary=off`);
+    const sidebar = parseSidebar(html, sub);
+    if (sidebar) return sidebar;
+  } catch (cause) {
+    throw new SidebarUnavailable('Could not load subreddit details.', { cause });
+  }
+  throw new SidebarUnavailable('Missing subreddit details.');
 }
 
 /** Only on explicit subscription. Null scan timestamps do not enqueue work. */
 export async function scanFollowedSubreddit(feedId: string, page?: PageFetcher): Promise<void> {
   const db = getDb();
-  const lookup = db.prepare(`SELECT url FROM Feed WHERE id = ? AND sourceKind = 'REDDIT'`);
+  const lookup = db.prepare(`SELECT url FROM Feed WHERE id = ? AND sourceKind = 'REDDIT' AND discovery = 0`);
   const feed = lookup.get(feedId) as { url: string } | undefined;
   const sub = feed && parseSubredditFeedUrl(feed.url)?.subreddit;
   if (!sub || !redlibUrl()) return;

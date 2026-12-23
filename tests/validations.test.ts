@@ -1,10 +1,20 @@
 import { describe, it, expect } from 'vitest';
 import {
+  DiscoverySettingsSchema,
+  DiscoveryActionSchema,
   CreateFeedSchema,
   UpdateFeedSchema,
   CreateSavedLinkSchema,
   TopicSchema,
 } from '../src/lib/validations';
+
+it('validates discovery bounds and action targets', () => {
+  for (const share of [-1, 0, 0.5, 100, 101]) {
+    expect(DiscoverySettingsSchema.safeParse({ enabled: true, share, breadth: 10 }).success).toBe(share === 0 || share === 100);
+  }
+  expect(DiscoveryActionSchema.safeParse({ action: 'follow', feedId: 'x', sub: 'bad' }).success).toBe(false);
+  expect(DiscoveryActionSchema.safeParse({ action: 'try', sub: 'one+two' }).success).toBe(false);
+});
 
 describe('YouTube feed fields', () => {
   const base = { name: 'GD', url: 'https://www.youtube.com/@GoogleDevelopers', topics: ['TECHNOLOGY'] };
