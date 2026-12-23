@@ -32,7 +32,7 @@ export function parseSidebar(html: string, sub: string): Sidebar | null {
   if (!subscribers) return null; // Redlib can render a placeholder when about fails.
   const related = new Map<string, Related>();
   // A widget may have two lists: the second is inside the folded "Show more" details.
-  for (const widget of aside.split('<details class="widget"').slice(1)) {
+  for (const widget of aside.split(/<(?:details|div) class="widget"/).slice(1)) {
     const title = /<summary class="widget_title">([^<]*)<\/summary>/.exec(widget)?.[1];
     for (const list of widget.matchAll(/<ul class="widget_communities">([\s\S]*?)<\/ul>/g)) {
       const listTitle = decodeEntities(title ?? '').trim();
@@ -73,7 +73,7 @@ export async function scanFollowedSubreddit(feedId: string, page?: PageFetcher):
   const lookup = db.prepare(`SELECT url FROM Feed WHERE id = ? AND sourceKind = 'REDDIT' AND discovery = 0`);
   const feed = lookup.get(feedId) as { url: string } | undefined;
   const sub = feed && parseSubredditFeedUrl(feed.url)?.subreddit;
-  if (!sub || !redlibUrl()) return;
+  if (!sub || sub === 'all' || sub === 'popular' || !redlibUrl()) return;
   try {
     const sidebar = await fetchSidebar(sub, page);
     if (sidebar.nsfw) return;

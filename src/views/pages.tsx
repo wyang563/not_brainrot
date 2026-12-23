@@ -1,4 +1,7 @@
 import type { Child } from 'hono/jsx';
+import { TRIAL_GROUP_SIZE } from '../lib/constants';
+import type { Candidate, Trial } from '../lib/discovery';
+import type { DiscoverySettings } from '../lib/validations';
 import type { FeedDTO, FeedItemDTO, FeedOption, SavedLinkDTO } from '../lib/queries';
 import type { FilterType, SortOrder, TopicRecord, YouTubeFeedInfo } from '../lib/types';
 import { PageDocument } from './document';
@@ -42,7 +45,7 @@ export function Document({ children }: { children: Child }) {
   );
 }
 
-export function NavBar({ path, topic, topics }: { path: string; topic: string; topics: TopicRecord[] }) {
+export function NavBar({ path, topic, topics, discover }: { path: string; topic: string; topics: TopicRecord[]; discover: boolean }) {
   const onFeedRoute = path === '/' || path === '/saved';
   const showTypeRow = onFeedRoute || path === '/led';
   const type: FilterType | 'LED' = path === '/saved' ? 'SAVED' : path === '/led' ? 'LED' : 'FEED';
@@ -65,7 +68,7 @@ export function NavBar({ path, topic, topics }: { path: string; topic: string; t
             href="/manage"
             data-nav
             data-testid="nav-manage-link"
-            class={`text-sm px-1 py-1 ${path === '/manage' ? 'text-foreground' : 'text-muted-foreground'}`}
+            class={`text-sm px-1 py-1 ${path.startsWith('/manage') ? 'text-foreground' : 'text-muted-foreground'}`}
           >
             Manage
           </a>
@@ -102,12 +105,18 @@ export function NavBar({ path, topic, topics }: { path: string; topic: string; t
                   href={viewHref(type as FilterType, t.slug)}
                   data-nav
                   data-testid={`topic-pill-${t.slug}`}
-                  aria-current={topic === t.slug ? 'true' : undefined}
+                  aria-current={!discover && topic === t.slug ? 'true' : undefined}
                   class="pill topic-pill shrink-0 inline-flex items-center h-8 px-3 rounded-full text-xs border"
                 >
                   {t.label}
                 </a>
               ))}
+              {path === '/' && (
+                <a href="/?discover=1" data-nav data-testid="discover-pill" aria-current={discover ? 'true' : undefined}
+                  class="pill topic-pill shrink-0 inline-flex items-center h-8 px-3 rounded-full text-xs border border-dashed">
+                  Discover
+                </a>
+              )}
             </div>
           )}
         </div>
@@ -148,7 +157,9 @@ export function FeedPage({
   feeds = [],
   sort,
   data,
+  discover,
 }: {
+  discover: boolean;
   topic: string;
   feedId?: string;
   feeds?: FeedOption[];
@@ -173,29 +184,33 @@ export function FeedPage({
         >
           {selectedFeed ? 'Refresh feed' : 'Refresh feeds'}
         </button>
-        <button
-          type="button"
-          data-act="shuffle"
-          data-testid="shuffle-button"
-          aria-pressed={sort === 'random' ? 'true' : 'false'}
-          class="shuffle shrink-0 h-9 px-3.5 rounded-full text-sm border border-border bg-transparent"
-        >
-          Shuffle
-        </button>
-        <div class="seg flex shrink-0 rounded-full border border-border overflow-hidden text-sm" role="tablist">
-          {(['recommended', 'new'] as const).map((s) => (
+        {!discover && (
+          <>
             <button
               type="button"
-              role="tab"
-              data-sort={s}
-              data-testid={`sort-${s}`}
-              aria-selected={sort === s ? 'true' : 'false'}
-              class="h-9 px-3.5"
+              data-act="shuffle"
+              data-testid="shuffle-button"
+              aria-pressed={sort === 'random' ? 'true' : 'false'}
+              class="shuffle shrink-0 h-9 px-3.5 rounded-full text-sm border border-border bg-transparent"
             >
-              {SORT_LABELS[s]}
+              Shuffle
             </button>
-          ))}
-        </div>
+            <div class="seg flex shrink-0 rounded-full border border-border overflow-hidden text-sm" role="tablist">
+              {(['recommended', 'new'] as const).map((s) => (
+                <button
+                  type="button"
+                  role="tab"
+                  data-sort={s}
+                  data-testid={`sort-${s}`}
+                  aria-selected={sort === s ? 'true' : 'false'}
+                  class="h-9 px-3.5"
+                >
+                  {SORT_LABELS[s]}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         {showFeedsMenu && (
           <button
             type="button"
@@ -245,7 +260,11 @@ export function FeedPage({
         {'error' in data ? (
           <EmptyState message="Failed to load feed." />
         ) : data.items.length === 0 ? (
-          <EmptyState message="No items match these filters yet." />
+          discover ? (
+            <div class="text-center text-sm py-12 text-muted-foreground" data-testid="empty-state">
+              No trial posts yet. <a href="/manage" data-nav class="text-primary">Manage recommendations</a>
+            </div>
+          ) : <EmptyState message="No items match these filters yet." />
         ) : (
           <FeedItemsChunk items={data.items} nextCursor={data.nextCursor} query={sp.toString()} now={now} />
         )}
@@ -363,9 +382,106 @@ function youTubeSettingsLabel(s: YouTubeFeedInfo): string {
 
 const moveBtnClass = 'w-6 h-6 rounded-full text-muted-foreground active:bg-accent disabled:opacity-30 text-base leading-none';
 
-export function ManagePage({ topics, feeds, authEnabled = false }: { topics: TopicRecord[]; feeds: FeedDTO[]; authEnabled?: boolean }) {
+export function DiscoverySettingsPage({ settings }: { settings: DiscoverySettings }) {
+  const { enabled, share, breadth } = settings;
+  return (
+    <div class="pt-3 flex flex-col gap-4" data-view="settings">
+      <a href="/manage" data-nav class="text-primary text-sm self-start py-1">‹ Manage</a>
+      <h1 class="font-bold text-xl">Settings</h1>
+      <form data-form="discovery" class="flex flex-col gap-4">
+        <section class="rounded-lg border border-border bg-card p-4 flex flex-col gap-4">
+          <h2 class="font-bold">Reddit recommendations</h2>
+          <label class="flex items-center justify-between gap-2 text-sm">
+            Discover new subreddits
+            <input type="checkbox" role="switch" name="enabled" checked={enabled} class="discovery-switch" />
+          </label>
+          <fieldset disabled={!enabled} class="flex flex-col gap-3 disabled:opacity-60">
+            <legend class="text-sm text-muted-foreground mb-3">How many Reddit posts in Hot should come from new communities?</legend>
+            <div class="flex justify-between text-sm font-bold">
+              <span>Following <output data-following>{100 - share}%</output></span>
+              <span>Discover <output data-share>{share}%</output></span>
+            </div>
+            <input type="range" name="share" min="0" max="100" step="1" value={share} aria-label="Discover percentage" class="h-8 w-full" />
+            <div class="grid grid-cols-4 gap-2">
+              {[25, 50, 75, 100].map((n) => (
+                <button type="button" data-act="share" data-value={n} aria-pressed={share === n ? 'true' : 'false'} class="preset">{n}%</button>
+              ))}
+            </div>
+            <div class="border-t border-border mt-2 pt-4 flex items-center justify-between gap-3 text-sm">
+              <label for="breadth">Subreddits to try at once</label>
+              <div class="flex items-center gap-1">
+                <button type="button" data-act="breadth" data-step="-1" aria-label="Fewer trials" class="preset w-9">−</button>
+                <input id="breadth" name="breadth" type="number" min="1" max="20" required inputmode="numeric" value={breadth}
+                  class="bg-transparent text-center text-base w-10" />
+                <button type="button" data-act="breadth" data-step="1" aria-label="More trials" class="preset w-9">+</button>
+              </div>
+            </div>
+          </fieldset>
+          <p class="text-xs text-muted-foreground">
+            Estimated extra listings per refresh at capacity: <output data-listings>{enabled ? Math.ceil(breadth / TRIAL_GROUP_SIZE) : 0}</output>.
+            {' '}Lowering the limit ends excess trials, keeping the most saved first.
+          </p>
+        </section>
+        <div class="flex items-center gap-3">
+          <button type="submit" class="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm disabled:opacity-50">Save settings</button>
+          <span role="status" class="text-sm text-muted-foreground"></span>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+interface DiscoveryView {
+  settings: DiscoverySettings;
+  trials: Trial[];
+  candidates: Candidate[];
+}
+
+function DiscoveryManager({ settings, trials, candidates }: DiscoveryView) {
+  const full = trials.length >= settings.breadth;
+  return (
+    <section class="rounded-lg border border-border bg-card p-3 text-sm" data-testid="discovery-manager">
+      <div class="flex items-center justify-between">
+        <h2 class="font-bold">Trying · {trials.length}/{settings.breadth}</h2>
+        <a href="/manage/settings" data-nav class="text-primary py-2">Settings ›</a>
+      </div>
+      <p role="status" class="text-xs text-muted-foreground" data-trial-status></p>
+      {!settings.enabled && <p class="text-muted-foreground">Discovery is off.</p>}
+      {!trials.length && settings.enabled && <p class="text-muted-foreground">No trials yet. Refresh feeds to try eligible suggestions.</p>}
+      {trials.map((t) => (
+        <div data-trial={t.feedId} class="trial-row">
+          <b>{t.name}</b>
+          {!!t.via.length && <p>via {t.via.map((s) => `r/${s}`).join(', ')}</p>}
+          <p>{t.daysLeft ? `${t.daysLeft} days left` : t.saves ? 'Awaiting decision' : 'Ends on refresh'} · {t.saves} saves · {t.hides} hides</p>
+          <button data-act="follow">{t.saves >= 2 ? `Follow ${t.name}?` : 'Follow'}</button>
+          <button data-act="dismiss">Not for me</button>
+          <p class="err" hidden></p>
+        </div>
+      ))}
+      <details class="mt-3">
+        <summary class="font-bold py-2 cursor-pointer">Suggested next · {candidates.length}</summary>
+        {!candidates.length && <p class="text-muted-foreground">No related communities available yet.</p>}
+        {full && <p class="text-muted-foreground">Free a trial slot or raise the limit in Settings.</p>}
+        {candidates.map((c) => (
+          <div data-sub={c.sub} class="trial-row">
+            <b>r/{c.displayName}</b>
+            <p>via {c.via.map((s) => `r/${s}`).join(', ')} · {c.members.toLocaleString('en-US')} members</p>
+            <button data-act="try" disabled={full || !settings.enabled}>Try now</button>
+            <button data-act="block">Block</button>
+            <p class="err" hidden></p>
+          </div>
+        ))}
+      </details>
+    </section>
+  );
+}
+
+export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }: DiscoveryView & {
+  topics: TopicRecord[]; feeds: FeedDTO[]; authEnabled?: boolean;
+}) {
   return (
     <div class="pt-3 flex flex-col gap-3" data-view="manage">
+      <DiscoveryManager {...discovery} />
       <section data-testid="topics-manager" class="rounded-lg border border-border bg-card p-3 flex flex-col gap-3">
         <div class="flex items-center justify-between">
           <h2 class="text-sm font-bold">Topics</h2>

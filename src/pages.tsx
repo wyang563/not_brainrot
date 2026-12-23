@@ -22,11 +22,12 @@ import { ledHub } from './lib/led/hub';
 import { getAutoLedLocation, getLedLocation } from './lib/led/location';
 import { getSpotifyRuntimeStatus } from './lib/led/programs/spotify';
 import { listTopics } from './lib/topics';
+import { listCandidates, listTrials, readDiscoverySettings } from './lib/discovery';
 import type { SortOrder } from './lib/types';
 import { decodeEntities, reflowText } from './lib/utils';
 import { LedPage } from './views/led';
 import { LoginPage } from './views/login';
-import { Document, FeedItemsChunk, FeedPage, Main, ManagePage, NavBar, SavedPage } from './views/pages';
+import { DiscoverySettingsPage, Document, FeedItemsChunk, FeedPage, Main, ManagePage, NavBar, SavedPage } from './views/pages';
 
 export const pagesRouter = new Hono();
 
@@ -37,7 +38,7 @@ export const pagesRouter = new Hono();
 function render(c: Context, path: string, topic: string, body: Child): Response | Promise<Response> {
   const app = (
     <>
-      <NavBar path={path} topic={topic} topics={listTopics()} />
+      <NavBar path={path} topic={topic} topics={listTopics()} discover={path === '/' && c.req.query('discover') === '1'} />
       <Main>{body}</Main>
     </>
   );
@@ -52,10 +53,11 @@ pagesRouter.get('/', (c) => {
   const feedId = c.req.query('feedId') || undefined;
   const sortParam = c.req.query('sort') as SortOrder | undefined;
   const sort: SortOrder = sortParam === 'new' || sortParam === 'random' ? sortParam : 'recommended';
-  const q = parseFeedItemsQuery({ topic, feedId, sort });
+  const discover = c.req.query('discover');
+  const q = parseFeedItemsQuery({ topic, feedId, sort, discover });
   const data = 'error' in q ? q : listFeedItems(q);
   const feeds = topic !== 'ALL' && !('error' in q) ? listActiveFeedsForTopic(topic) : [];
-  return render(c, '/', topic, <FeedPage topic={topic} feedId={feedId} feeds={feeds} sort={sort} data={data} />);
+  return render(c, '/', topic, <FeedPage topic={topic} feedId={feedId} feeds={feeds} sort={sort} data={data} discover={discover === '1'} />);
 });
 
 pagesRouter.get('/saved', (c) => {
@@ -101,7 +103,15 @@ pagesRouter.post('/logout', (c) => {
 });
 
 pagesRouter.get('/manage', (c) => {
-  return render(c, '/manage', 'ALL', <ManagePage topics={listTopics()} feeds={listFeeds()} authEnabled={isAppAuthEnabled()} />);
+  const now = Date.now();
+  return render(c, '/manage', 'ALL', (
+    <ManagePage topics={listTopics()} feeds={listFeeds()} authEnabled={isAppAuthEnabled()}
+      settings={readDiscoverySettings()} trials={listTrials(now)} candidates={listCandidates(now).slice(0, 10)} />
+  ));
+});
+
+pagesRouter.get('/manage/settings', (c) => {
+  return render(c, '/manage/settings', 'ALL', <DiscoverySettingsPage settings={readDiscoverySettings()} />);
 });
 
 pagesRouter.get('/led', (c) => {

@@ -48,6 +48,21 @@ button { -webkit-user-select: none; user-select: none; }
 @layer components {
   .card { @apply rounded-lg bg-card p-4; content-visibility: auto; contain-intrinsic-size: auto 160px; }
   .fc { @apply border-2; }
+  .card.dc { border-style: dashed; }
+  .dc .meta { @apply flex-wrap; }
+  .dc .meta .via { @apply mr-auto; }
+  .dc .acts { @apply gap-y-4; }
+  .dbadge { @apply text-xs text-muted-foreground border border-border rounded-full px-2; }
+  .trial-row { @apply pt-3 mt-2 border-t border-border break-words; }
+  .trial-row p { @apply text-xs text-muted-foreground mt-1; }
+  .trial-row .err { @apply text-destructive; }
+  .trial-row button { @apply text-primary mr-5 py-2 disabled:opacity-50; }
+  .preset { @apply border border-border h-9 rounded-md text-sm; }
+  .preset[aria-pressed='true'] { @apply bg-accent border-primary; }
+  .discovery-switch { @apply appearance-none w-11 h-6 p-1 rounded-full bg-muted-foreground cursor-pointer; }
+  .discovery-switch:checked { @apply bg-primary; }
+  .discovery-switch::before { content: ''; @apply block w-4 h-4 bg-white rounded-full; }
+  .discovery-switch:checked::before { transform: translateX(1.25rem); }
   .sc { @apply border border-border; }
   .embed { contain-intrinsic-size: auto 420px; }
   .cl { @apply block rounded-md; margin: -4px; padding: 4px; transition: background-color .1s; }

@@ -87,6 +87,26 @@ it('stops after a blocked group, without counting skipped feeds as backend failu
   expect(getDb().prepare('SELECT count(*) AS n FROM Feed WHERE fetchErrorCount=1').get()).toEqual({ n: 12 });
 });
 
+it('keeps aggregate listings separate because their posts belong to other subreddits', async () => {
+  process.env.REDLIB_URL = REDLIB;
+  const feed = createFeed({ sourceKind: 'REDDIT', url: 'https://www.reddit.com/r/popular/' });
+  await refreshAllFeeds({ fetcher: fakeFetcher(RSS_ITEMS), pageFetcher: async () => LISTING_HTML });
+  expect(countItems(feed.id)).toBe(3);
+});
+
+it('recognizes a refused listing even when Redlib renders a 404', async () => {
+  process.env.REDLIB_URL = REDLIB;
+  for (const sub of ['alpha', 'beta', 'film/new']) createFeed({ sourceKind: 'REDDIT', url: `https://www.reddit.com/r/${sub}/` });
+  const fetch = vi.fn(async () => new Response('<title>Reddit refused this combined feed</title>', { status: 404 }));
+  vi.stubGlobal('fetch', fetch);
+  try {
+    expect((await refreshAllFeeds()).failed).toBe(3);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('refreshes ten trials in two weekly groups and suspends them when disabled', async () => {
   process.env.REDLIB_URL = REDLIB;
   const trials = Array.from({ length: 10 }, (_, i) => createTrial(`sub${i}`));
@@ -105,6 +125,33 @@ it('refreshes ten trials in two weekly groups and suspends them when disabled', 
     getDb().exec('INSERT INTO DiscoverySettings VALUES (1,0,50,10)');
     expect(await refreshAllFeeds({ fetcher, pageFetcher })).toEqual({ refreshed: 0, newItems: 0, failed: 0 });
     expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('validates at most two related communities, then fetches them together without scanning old feeds', async () => {
+  process.env.REDLIB_URL = REDLIB;
+  createFeed({ sourceKind: 'REDDIT', url: 'https://www.reddit.com/r/photos/' });
+  for (const sub of ['film', 'analog', 'camera']) {
+    getDb().prepare(`INSERT INTO RelatedSubreddit VALUES ('photos', ?, ?, 5000, 'Related', 0)`).run(sub, sub);
+  }
+  const scans: string[] = [];
+  const pageFetcher = async (url: string, cookie?: string) => {
+    if (!cookie) return '';
+    const sub = url.split('/r/')[1].split('/')[0];
+    scans.push(sub);
+    return `<aside><p id="sub_name">r/${sub}</p><label>Members</label><div title="5000">5k</div></aside>`;
+  };
+  const fetcher = vi.fn(async (_url: string) => ({ items: [] }));
+  vi.useFakeTimers();
+  try {
+    const pending = refreshAllFeeds({ fetcher, pageFetcher });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await pending).toEqual({ refreshed: 3, newItems: 0, failed: 0 });
+    expect(new Set(scans).size).toBe(2);
+    expect(scans).not.toContain('photos');
+    expect(fetcher.mock.calls[1][0]).toBe(`${REDLIB}/r/${scans.sort().join('+')}/top.rss?t=week&limit=100`);
   } finally {
     vi.useRealTimers();
   }
