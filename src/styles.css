@@ -43,6 +43,10 @@ button { -webkit-user-select: none; user-select: none; }
 .autoplay { color: hsl(0 0% 64%); transition: color .12s; }
 .autoplay[aria-pressed='true'] { color: hsl(210 90% 56%); }
 
+[data-manage-section] > summary { list-style: none; }
+[data-manage-section] > summary::-webkit-details-marker { display: none; }
+[data-manage-section][open] > summary .chev { transform: rotate(90deg); }
+
 /* Cards: short class names keep 300-card pages small; content-visibility skips layout and
    paint for off-screen cards, which matters on phones. */
 @layer components {

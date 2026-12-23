@@ -28,7 +28,14 @@ it('renders discovery cards, attribution, settings and separate management contr
   expect((await html('/?sort=new')).body).not.toContain('data-trial=');
   const manage = (await html('/manage')).body;
   expect(manage).toContain('/manage/settings');
-  expect(manage).toContain('Suggested next');
+  expect(manage).toContain('Previewing 1 subreddit');
+  expect(manage).not.toContain('Suggested subreddits');
+  getDb().exec(`INSERT INTO RelatedSubreddit VALUES ('photos','analog','Analog',5000,'Related',0)`);
+  expect((await html('/manage')).body).toContain('Suggested subreddits (1)');
+  await json('PUT', '/api/discovery/settings', { enabled: false, share: 75, breadth: 7 });
+  const paused = (await html('/manage')).body;
+  expect(paused).toContain('Discovery is off.');
+  expect(paused).toContain('Paused: 1 subreddit');
   expect(manage.match(/data-testid="feed-row"/g)).toHaveLength(1);
   const partial = (await html('/manage/settings', { headers: { 'X-Partial': '1' } })).body;
   expect(partial).not.toContain('<!doctype');
@@ -329,6 +336,12 @@ describe('GET /saved and /manage', () => {
     createFeed({ name: 'Paused one', isActive: false, topics: ['NEWS', 'MUSIC'] });
     const { res, body } = await html('/manage');
     expect(res.status).toBe(200);
+    const sections = [...body.matchAll(/<details data-manage-section="(\w+)"[^>]*>/g)];
+    expect(sections.map((m) => m[1])).toEqual(['feeds', 'topics', 'reddit']);
+    expect(sections.every(([tag]) => !tag.includes(' open'))).toBe(true);
+    expect(body).toContain('Reddit recommendations');
+    expect(body).not.toContain('Trying ·');
+    expect(body).not.toContain('Suggested subreddits');
     for (const id of [
       'topics-manager',
       'topic-input',
