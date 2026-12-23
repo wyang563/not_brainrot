@@ -440,14 +440,19 @@ interface DiscoveryView {
 function DiscoveryManager({ settings, trials, candidates }: DiscoveryView) {
   const full = trials.length >= settings.breadth;
   return (
-    <section class="rounded-lg border border-border bg-card p-3 text-sm" data-testid="discovery-manager">
-      <div class="flex items-center justify-between">
-        <h2 class="font-bold">Trying · {trials.length}/{settings.breadth}</h2>
-        <a href="/manage/settings" data-nav class="text-primary py-2">Settings ›</a>
-      </div>
+    <div class="text-sm" data-testid="discovery-manager">
+      <p class="text-muted-foreground">
+        {settings.enabled
+          ? 'Preview posts from related subreddits in Hot and Discover before you follow them.'
+          : 'Discovery is off. Turn it on in Settings to see recommended posts.'}
+      </p>
+      <a href="/manage/settings" data-nav class="inline-block text-primary pt-3 pb-1">Recommendation settings ›</a>
       <p role="status" class="text-xs text-muted-foreground" data-trial-status></p>
-      {!settings.enabled && <p class="text-muted-foreground">Discovery is off.</p>}
-      {!trials.length && settings.enabled && <p class="text-muted-foreground">No trials yet. Refresh feeds to try eligible suggestions.</p>}
+      {trials.length > 0 && (
+        <h3 class="mt-3 font-bold">
+          {settings.enabled ? 'Previewing' : 'Paused:'} {trials.length} {trials.length === 1 ? 'subreddit' : 'subreddits'}
+        </h3>
+      )}
       {trials.map((t) => (
         <div data-trial={t.feedId} class="trial-row">
           <b>{t.name}</b>
@@ -458,35 +463,50 @@ function DiscoveryManager({ settings, trials, candidates }: DiscoveryView) {
           <p class="err" hidden></p>
         </div>
       ))}
-      <details class="mt-3">
-        <summary class="font-bold py-2 cursor-pointer">Suggested next · {candidates.length}</summary>
-        {!candidates.length && <p class="text-muted-foreground">No related communities available yet.</p>}
-        {full && <p class="text-muted-foreground">Free a trial slot or raise the limit in Settings.</p>}
-        {candidates.map((c) => (
-          <div data-sub={c.sub} class="trial-row">
-            <b>r/{c.displayName}</b>
-            <p>via {c.via.map((s) => `r/${s}`).join(', ')} · {c.members.toLocaleString('en-US')} members</p>
-            <button data-act="try" disabled={full || !settings.enabled}>Try now</button>
-            <button data-act="block">Block</button>
-            <p class="err" hidden></p>
-          </div>
-        ))}
-      </details>
-    </section>
+      {candidates.length > 0 && (
+        <details class="mt-3">
+          <summary class="font-bold py-2 cursor-pointer">Suggested subreddits ({candidates.length})</summary>
+          {full && settings.enabled && (
+            <p class="text-muted-foreground">To preview another subreddit, follow or dismiss one above, or raise the limit in Settings.</p>
+          )}
+          {candidates.map((c) => (
+            <div data-sub={c.sub} class="trial-row">
+              <b>r/{c.displayName}</b>
+              <p>via {c.via.map((s) => `r/${s}`).join(', ')} · {c.members.toLocaleString('en-US')} members</p>
+              <button data-act="try" disabled={full || !settings.enabled}>Try now</button>
+              <button data-act="block">Block</button>
+              <p class="err" hidden></p>
+            </div>
+          ))}
+        </details>
+      )}
+    </div>
   );
 }
 
-export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }: DiscoveryView & {
-  topics: TopicRecord[]; feeds: FeedDTO[]; authEnabled?: boolean;
+function ManageSection({ id, title, description, children }: {
+  id: 'feeds' | 'topics' | 'reddit'; title: string; description: string; children: Child;
 }) {
   return (
-    <div class="pt-3 flex flex-col gap-3" data-view="manage">
-      <DiscoveryManager {...discovery} />
-      <section data-testid="topics-manager" class="rounded-lg border border-border bg-card p-3 flex flex-col gap-3">
-        <div class="flex items-center justify-between">
-          <h2 class="text-sm font-bold">Topics</h2>
-          <span class="text-xs text-muted-foreground">{topics.length}</span>
-        </div>
+    <details data-manage-section={id} class="rounded-lg border border-border bg-card">
+      <summary class="flex items-center justify-between gap-3 p-4 cursor-pointer">
+        <span>
+          <span class="block font-bold">{title}</span>
+          <span class="block mt-1 text-sm text-muted-foreground">{description}</span>
+        </span>
+        <svg class="chev shrink-0 text-muted-foreground" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="m9 6 6 6-6 6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </summary>
+      <div class="mx-4 border-t border-border py-4">{children}</div>
+    </details>
+  );
+}
+
+function TopicsManager({ topics }: { topics: TopicRecord[] }) {
+  return (
+    <ManageSection id="topics" title="Topics" description="Add, reorder, or delete topics">
+      <div data-testid="topics-manager" class="flex flex-col gap-3">
         <form data-form="add-topic" class="flex gap-2">
           <input
             type="text"
@@ -552,28 +572,22 @@ export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }:
             ))}
           </ul>
         )}
-      </section>
-      <div class="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          data-open="add-feed"
-          data-testid="add-feed-btn"
-          class="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm"
-        >
-          + Add feed
-        </button>
-        {authEnabled && (
-          <form method="post" action="/logout" data-logout-form>
-            <button
-              type="submit"
-              data-testid="logout-btn"
-              class="h-10 px-4 rounded-md border border-border text-sm text-muted-foreground hover:text-foreground"
-            >
-              Sign out
-            </button>
-          </form>
-        )}
       </div>
+    </ManageSection>
+  );
+}
+
+function FeedsManager({ feeds }: { feeds: FeedDTO[] }) {
+  return (
+    <ManageSection id="feeds" title="Feeds" description="Add feeds and manage subscriptions">
+      <button
+        type="button"
+        data-open="add-feed"
+        data-testid="add-feed-btn"
+        class="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm"
+      >
+        + Add feed
+      </button>
       {feeds.length === 0 ? (
         <EmptyState message="No feeds yet. Add your first one above." />
       ) : (
@@ -590,7 +604,7 @@ export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }:
             data-shorts={feed.youtube ? (feed.youtube.includeShorts ? '1' : '0') : undefined}
             data-recent={feed.youtube ? (feed.youtube.recent ? '1' : '0') : undefined}
             data-archive={feed.youtube ? (feed.youtube.archive ? '1' : '0') : undefined}
-            class="rounded-lg border border-border bg-card p-3 flex flex-col gap-2"
+            class="mt-4 pt-4 border-t border-border flex flex-col gap-2"
           >
             <div class="flex items-center gap-2 flex-wrap">
               {feed.topics.map((t) => (
@@ -605,7 +619,7 @@ export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }:
                 {youTubeSettingsLabel(feed.youtube)}
               </div>
             )}
-            <div class="flex gap-2 mt-1">
+            <div class="flex flex-wrap gap-2 mt-1">
               <button type="button" data-act="refresh-feed" disabled={!feed.isActive} class="row-btn">
                 Refresh
               </button>
@@ -627,6 +641,31 @@ export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }:
             </div>
           </div>
         ))
+      )}
+    </ManageSection>
+  );
+}
+
+export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }: DiscoveryView & {
+  topics: TopicRecord[]; feeds: FeedDTO[]; authEnabled?: boolean;
+}) {
+  return (
+    <div class="pt-3 flex flex-col gap-3" data-view="manage">
+      <FeedsManager feeds={feeds} />
+      <TopicsManager topics={topics} />
+      <ManageSection id="reddit" title="Reddit recommendations" description="Choose how often new subreddits appear in Hot">
+        <DiscoveryManager {...discovery} />
+      </ManageSection>
+      {authEnabled && (
+        <form method="post" action="/logout" data-logout-form>
+          <button
+            type="submit"
+            data-testid="logout-btn"
+            class="h-10 px-4 rounded-md border border-border text-sm text-muted-foreground hover:text-foreground"
+          >
+            Sign out
+          </button>
+        </form>
       )}
       <Modal name="add-feed" testId="add-feed-modal" title="Add a feed">
         <input type="text" name="name" required placeholder="Feed name" class={inputClass} />

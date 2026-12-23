@@ -153,9 +153,20 @@ function prefetch(href: string) {
 
 // ---------- swapping ----------
 
+// Save only the top-level Manage sections across partial renders and in-app navigation.
+const openManageSections = new Set<string>();
+
 function swap(html: string, scroll: number | null) {
   const rows = $$('.pill-row').map((r) => r.scrollLeft);
+  const sections = $$<HTMLDetailsElement>('[data-manage-section]', app);
+  if (sections.length) {
+    openManageSections.clear();
+    for (const section of sections) if (section.open) openManageSections.add(section.dataset.manageSection!);
+  }
   app.innerHTML = html;
+  for (const section of $$<HTMLDetailsElement>('[data-manage-section]', app)) {
+    section.open = openManageSections.has(section.dataset.manageSection!);
+  }
   // A modal open in the old view held the scroll lock; the Redlib sheet lives outside #app and keeps it.
   document.documentElement.style.overflow = viewerOpen() ? 'hidden' : '';
   $$('.pill-row').forEach((r, i) => (r.scrollLeft = rows[i] ?? 0));
@@ -728,7 +739,7 @@ async function discoveryAction(btn: HTMLButtonElement, action: 'try' | 'block' |
       if (navToken !== token + 1) return;
       if (expanded) $('[data-testid="discovery-manager"] details')?.setAttribute('open', '');
       const status = $('[data-trial-status]');
-      if (action === 'try' && status) status.textContent = `Trying r/${sub}. Refresh feeds to load posts.`;
+      if (action === 'try' && status) status.textContent = `Refresh feeds to preview posts from r/${sub}.`;
     }
   } catch (error) {
     markers.forEach((marker, i) => marker.replaceWith(cards[i]));

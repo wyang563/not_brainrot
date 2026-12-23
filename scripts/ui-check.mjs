@@ -57,6 +57,7 @@ await page.click('[data-testid=nav-manage-link]');
 await page.waitForURL(/manage/);
 await page.waitForTimeout(300);
 await shot('07-manage');
+await page.click('[data-manage-section=feeds] > summary');
 await page.click('[data-testid=add-feed-btn]');
 await page.waitForTimeout(250);
 await shot('08-add-feed');

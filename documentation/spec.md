@@ -544,9 +544,11 @@ An item uses this variant when `feedUrl === 'local/rym_music_recs'` or its guid 
   - Creating or deleting a link invalidates `['saved-links']`.
 
 ### 8.8 Manage page (`/manage`)
-Trying shows trial sources, days remaining, saves, hides and decisions. Suggested next lists up to ten candidates with Try now (posts arrive next refresh) and Block. Settings (`/manage/settings`) provides an enable switch, percentage slider, presets and trial count. Save reranks locally stored posts without a Reddit request.
-1. **Topics section** (a card):
-   - The header "Topics" and the topic count.
+Manage opens with three collapsed sections: **Feeds**, **Topics**, and **Reddit recommendations**. Each summary describes its controls. Sections open independently and retain their state across edits and in-app navigation. Sign out sits below the sections.
+
+Reddit recommendations explains where previews appear. Show a preview count only for active or paused previews, with sources, days remaining, saves, hides and decisions. Show Suggested subreddits only when candidates exist. List up to ten with Try now (posts arrive next refresh) and Block. Recommendation settings (`/manage/settings`) provides an enable switch, percentage slider, presets and subreddit limit. Save reranks locally stored posts without a Reddit request.
+
+1. **Topics section**:
    - An inline form: a text input (placeholder `New topic (e.g. Gaming)`) and an **Add** button.
      - The slug comes from the label: uppercase it, replace each run of non-`[A-Z0-9]` characters with `_`, and trim leading and trailing `_`.
      - If the slug is empty, show the error `Label must contain letters or digits`.

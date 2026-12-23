@@ -144,8 +144,10 @@ try {
   ok('More expands a cut summary into a scrolling panel (card ≤ 3× tall), Less collapses it');
 
   await page.click('[data-testid=nav-manage-link]');
-  await page.waitForSelector('[data-testid=topics-manager]');
-  await page.click('[data-testid=type-pill-FEED]').catch(() => {});
+  await page.waitForSelector('[data-manage-section=topics] > summary');
+  assert.equal(await count('[data-manage-section]'), 3);
+  assert.equal(await count('[data-manage-section][open]'), 0);
+  await page.click('[data-manage-section=topics] > summary');
   assert.equal(await page.$('[data-testid=type-filter-row]'), null);
   ok('manage page hides filter rows');
 
@@ -192,6 +194,12 @@ try {
   await moveTopic(back);
   assert.deepEqual(await chipOrder(), startOrder);
   ok(`move topic ${back} restores the order`);
+
+  await page.click('[data-manage-section=feeds] > summary');
+  assert.equal(await count('[data-manage-section][open]'), 2);
+  await page.click('[data-manage-section=topics] > summary');
+  assert.equal(await count('[data-manage-section][open]'), 1);
+  ok('Manage starts collapsed and keeps sections open independently across edits and navigation');
 
   // Add a local feed via modal (submit disabled until a topic is checked).
   await page.click('[data-testid=add-feed-btn]');
@@ -320,6 +328,7 @@ try {
   let refreshed = false;
   page.on('request', (req) => { if (req.url().endsWith('/api/feed-items/refresh')) refreshed = true; });
   await page.goto(base + '/manage');
+  await page.click('[data-manage-section=reddit] > summary');
   await page.click('a[href="/manage/settings"]');
   const toggle = page.locator('input[name=enabled]');
   await toggle.check();
@@ -327,6 +336,11 @@ try {
   await page.click('button[data-step="1"]');
   await page.click('form[data-form=discovery] button[type=submit]');
   await page.getByText('Saved', { exact: true }).waitFor();
+  await page.click('[data-view=settings] a[href="/manage"]');
+  await page.waitForSelector('[data-manage-section=reddit][open]');
+  assert.equal(await count('[data-manage-section][open]'), 1);
+  await page.click('a[href="/manage/settings"]');
+  await page.waitForSelector('[data-view=settings]');
   await page.reload();
   assert.equal(await page.inputValue('[name=share]'), '75');
   assert.equal(await page.inputValue('[name=breadth]'), '11');
