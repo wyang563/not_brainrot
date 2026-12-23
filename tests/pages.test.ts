@@ -11,7 +11,8 @@ beforeEach(() => {
 const html = (path: string, init?: RequestInit) => request(path, init).then(async (r) => ({ res: r, body: await r.text() }));
 
 it('renders discovery cards, attribution, settings and separate management controls', async () => {
-  createFeed({ sourceKind: 'REDDIT', url: 'https://www.reddit.com/r/photos/' });
+  const followed = createFeed({ sourceKind: 'REDDIT', url: 'https://www.reddit.com/r/photos/' });
+  seedItems(followed.id, 3);
   getDb().exec(`INSERT INTO RelatedSubreddit VALUES ('photos','film','Film',4000,'Related',0)`);
   await json('PUT', '/api/discovery/settings', { enabled: true, share: 75, breadth: 7 });
   const trial = createTrial('film');
@@ -19,12 +20,11 @@ it('renders discovery cards, attribution, settings and separate management contr
   for (const id of ['abcd1', 'abcd2']) {
     await json('POST', '/api/saved-links', { url: `https://reddit.com/r/film/comments/${id}/`, title: id, topic: 'NEWS' });
   }
-  const { body } = await html('/?discover=1');
+  const { body } = await html('/');
   expect(body).toContain(`data-trial="${trial}"`);
   expect(body).toContain('via r/photos');
   expect(body).toContain('Follow r/film?');
-  expect(body).not.toContain('sort-new');
-  expect(body).not.toContain('shuffle-button');
+  expect(body).not.toContain('discover-pill');
   expect((await html('/?sort=new')).body).not.toContain('data-trial=');
   const manage = (await html('/manage')).body;
   expect(manage).toContain('/manage/settings');

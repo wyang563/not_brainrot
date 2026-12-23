@@ -269,7 +269,7 @@ Build shared helpers `ok(data, status)`, `fail(message, code, status)`, `parseJs
 - With `feedId`: 404 `"Feed not found"` if missing. Otherwise call `refreshSingleFeed`. This runs even if the feed is inactive. Returns `{ refreshed: 0|1, newItems, failed: 0|1 }`.
 - Without `feedId`: call `refreshAllFeeds()` and return `{ refreshed, newItems, failed }`.
 
-**Discovery.** `GET /api/feed-items?discover=1` returns ranked trials exclusively. It rejects other sorts, cursors, specific topics and feed IDs. Normal Hot mixes trials into Reddit positions (§6). New, Shuffle, feed pickers, direct feed requests, edits, deletes and single refreshes exclude trials. Trial cards include `discovery: {via: string[], saves: number}`. Both pools apply the same SQL URL exclusions before their separate 300-item limits.
+**Discovery.** Normal Hot mixes trials into Reddit positions (§6). New, Shuffle, feed pickers, direct feed requests, edits, deletes and single refreshes exclude trials. Trial cards include `discovery: {via: string[], saves: number}`. Both pools apply the same SQL URL exclusions before their separate 300-item limits.
 
 `PUT /api/discovery/settings` takes `{enabled, share, breadth}`. Zero share disables discovery. Off keeps existing trials but hides their posts and skips trial refreshes. Lowering breadth keeps the most saved then oldest trials and releases excess slots without a cooldown. `POST /api/discovery/actions` takes `{action: 'try'|'block', sub}` or `{action: 'follow'|'dismiss', feedId}`. It returns `{sub,feedId}` (null ID for queue blocks). Stale or ineligible actions return 409; unavailable metadata returns 502. A third distinct hide returns `retiredFeedId`.
 
@@ -393,7 +393,7 @@ This is a pure function, `recommendItems(items, opts)`. Each item has `{id, feed
     - `projectedShare = (selectedCount[b]+1)/position`. Subtract `1 × max(0, projectedShare − target[b])`.
   - Pick the highest `adjusted`. Ties go to the earlier item under `compareItems`.
 
-**Reddit discovery.** Rank trial items separately. At Reddit position n, target `round(n × share / 100)` trial posts so far. Take the next ranked trial if below target and available; otherwise the next followed Reddit post. Preserve all other positions, including RSS topics named REDDIT. Without a Reddit slot, trials remain accessible in Discover.
+**Reddit discovery.** Rank trial items separately. At Reddit position n, target `round(n × share / 100)` trial posts so far. Take the next ranked trial if below target and available; otherwise the next followed Reddit post. Preserve all other positions, including RSS topics named REDDIT.
 
 Sum one vote per active linking subreddit: `(1 + ln(1 + distinct saved posts in 90 days))` times 1 for related/similar/sister/recommended/friends/adjacent lists or 0.5 otherwise. Exclude subscriptions (including paused), trials, permanent blocks, passes under 90 days old, unknown or under 2,000 members, marketplaces and circlejerks. Validate live membership and adult gate before admission. Assign the most common linking primary topic (tie: lowest slug). Trial feeds use canonical Hot URLs but fetch weekly Top in groups of five, keeping 15 posts each. A trial passes after three hides or 14 days without saves. Count distinct Reddit post IDs from saved and hidden URLs since trial start, even after pruning. Follow preserves feed ID, items and topic and scans that subscription. Dismiss permanently blocks it. Deleting a trial's sole topic releases it without penalty.
 
@@ -483,7 +483,7 @@ All pages are `force-dynamic`. The root layout wraps the page in the React Query
 - **Clicking a pill** changes only that dimension and keeps the other one. The type picks the path: SAVED goes to `/saved`, anything else goes to `/`. The only query param is `topic`, set unless it is ALL. Navigate with `router.push`.
 
 ### 8.3 Feed page (`/`)
-The Discover pill (`/?discover=1`) shows ranked trials only. Keep the previous sort when leaving it. Omit sort controls on Discover. A full refresh validates up to two weighted random candidates without replacement to fill free slots, then refreshes current trials. Skip validation when disabled, blocked, full or out of candidates.
+A full refresh validates up to two weighted random candidates without replacement to fill free slots, then refreshes current trials. Skip validation when disabled, blocked, full or out of candidates.
 - **Toolbar** (one row):
   - **"Refresh feeds"** button (rounded-full outline). It shows "Refreshing…" and is disabled while pending. It calls `POST /api/feed-items/refresh {}`.
     - On success, the status text reads `Refreshed N · M new`, or `Refreshed N, M new, F failed` if any feed failed. Then it invalidates `['feed-items']`.

@@ -77,7 +77,7 @@ function kindOf(path: string): Kind {
 function keyFor(url: URL): string {
   if (url.pathname !== '/') return url.pathname + url.search;
   const sp = new URLSearchParams(url.search);
-  sp.set('sort', sp.get('discover') === '1' ? 'recommended' : sort);
+  sp.set('sort', sort);
   return `/?${sp}`;
 }
 
@@ -180,9 +180,7 @@ function markPills(url: URL) {
   const topic = url.searchParams.get('topic') || 'ALL';
   const feedId = url.searchParams.get('feedId') || 'ALL';
   for (const a of $$('[data-testid^="type-pill-"]')) a.toggleAttribute('aria-current', a.dataset.testid === `type-pill-${type}`);
-  const discover = url.searchParams.get('discover') === '1';
-  $('[data-testid="discover-pill"]')?.toggleAttribute('aria-current', discover);
-  for (const a of $$('[data-testid^="topic-pill-"]')) a.toggleAttribute('aria-current', !discover && a.dataset.testid === `topic-pill-${topic}`);
+  for (const a of $$('[data-testid^="topic-pill-"]')) a.toggleAttribute('aria-current', a.dataset.testid === `topic-pill-${topic}`);
   for (const a of $$('[data-testid^="feed-pill-"]')) a.toggleAttribute('aria-current', a.dataset.testid === `feed-pill-${feedId}`);
 }
 

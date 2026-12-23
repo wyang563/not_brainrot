@@ -45,7 +45,7 @@ export function Document({ children }: { children: Child }) {
   );
 }
 
-export function NavBar({ path, topic, topics, discover }: { path: string; topic: string; topics: TopicRecord[]; discover: boolean }) {
+export function NavBar({ path, topic, topics }: { path: string; topic: string; topics: TopicRecord[] }) {
   const onFeedRoute = path === '/' || path === '/saved';
   const showTypeRow = onFeedRoute || path === '/led';
   const type: FilterType | 'LED' = path === '/saved' ? 'SAVED' : path === '/led' ? 'LED' : 'FEED';
@@ -105,18 +105,12 @@ export function NavBar({ path, topic, topics, discover }: { path: string; topic:
                   href={viewHref(type as FilterType, t.slug)}
                   data-nav
                   data-testid={`topic-pill-${t.slug}`}
-                  aria-current={!discover && topic === t.slug ? 'true' : undefined}
+                  aria-current={topic === t.slug ? 'true' : undefined}
                   class="pill topic-pill shrink-0 inline-flex items-center h-8 px-3 rounded-full text-xs border"
                 >
                   {t.label}
                 </a>
               ))}
-              {path === '/' && (
-                <a href="/?discover=1" data-nav data-testid="discover-pill" aria-current={discover ? 'true' : undefined}
-                  class="pill topic-pill shrink-0 inline-flex items-center h-8 px-3 rounded-full text-xs border border-dashed">
-                  Discover
-                </a>
-              )}
             </div>
           )}
         </div>
@@ -157,9 +151,7 @@ export function FeedPage({
   feeds = [],
   sort,
   data,
-  discover,
 }: {
-  discover: boolean;
   topic: string;
   feedId?: string;
   feeds?: FeedOption[];
@@ -184,33 +176,29 @@ export function FeedPage({
         >
           {selectedFeed ? 'Refresh feed' : 'Refresh feeds'}
         </button>
-        {!discover && (
-          <>
+        <button
+          type="button"
+          data-act="shuffle"
+          data-testid="shuffle-button"
+          aria-pressed={sort === 'random' ? 'true' : 'false'}
+          class="shuffle shrink-0 h-9 px-3.5 rounded-full text-sm border border-border bg-transparent"
+        >
+          Shuffle
+        </button>
+        <div class="seg flex shrink-0 rounded-full border border-border overflow-hidden text-sm" role="tablist">
+          {(['recommended', 'new'] as const).map((s) => (
             <button
               type="button"
-              data-act="shuffle"
-              data-testid="shuffle-button"
-              aria-pressed={sort === 'random' ? 'true' : 'false'}
-              class="shuffle shrink-0 h-9 px-3.5 rounded-full text-sm border border-border bg-transparent"
+              role="tab"
+              data-sort={s}
+              data-testid={`sort-${s}`}
+              aria-selected={sort === s ? 'true' : 'false'}
+              class="h-9 px-3.5"
             >
-              Shuffle
+              {SORT_LABELS[s]}
             </button>
-            <div class="seg flex shrink-0 rounded-full border border-border overflow-hidden text-sm" role="tablist">
-              {(['recommended', 'new'] as const).map((s) => (
-                <button
-                  type="button"
-                  role="tab"
-                  data-sort={s}
-                  data-testid={`sort-${s}`}
-                  aria-selected={sort === s ? 'true' : 'false'}
-                  class="h-9 px-3.5"
-                >
-                  {SORT_LABELS[s]}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
+          ))}
+        </div>
         {showFeedsMenu && (
           <button
             type="button"
@@ -260,11 +248,7 @@ export function FeedPage({
         {'error' in data ? (
           <EmptyState message="Failed to load feed." />
         ) : data.items.length === 0 ? (
-          discover ? (
-            <div class="text-center text-sm py-12 text-muted-foreground" data-testid="empty-state">
-              No trial posts yet. <a href="/manage" data-nav class="text-primary">Manage recommendations</a>
-            </div>
-          ) : <EmptyState message="No items match these filters yet." />
+          <EmptyState message="No items match these filters yet." />
         ) : (
           <FeedItemsChunk items={data.items} nextCursor={data.nextCursor} query={sp.toString()} now={now} />
         )}
@@ -443,7 +427,7 @@ function DiscoveryManager({ settings, trials, candidates }: DiscoveryView) {
     <div class="text-sm" data-testid="discovery-manager">
       <p class="text-muted-foreground">
         {settings.enabled
-          ? 'Preview posts from related subreddits in Hot and Discover before you follow them.'
+          ? 'Preview posts from related subreddits in Hot before you follow them.'
           : 'Discovery is off. Turn it on in Settings to see recommended posts.'}
       </p>
       <a href="/manage/settings" data-nav class="inline-block text-primary pt-3 pb-1">Recommendation settings ›</a>

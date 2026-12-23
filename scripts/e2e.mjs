@@ -318,11 +318,15 @@ try {
   }
 
   // Only seed trials after refresh, so this check needs neither live Redlib nor a populated sidebar graph.
-  execFileSync('sqlite3', [db, `INSERT INTO Feed (id,name,url,sourceKind,discovery,createdAt,updatedAt)
-    VALUES ('test-trial','r/film','https://www.reddit.com/r/film/','REDDIT',1,${now},${now});
-    INSERT INTO FeedTopic VALUES ('test-trial','NEWS');
+  execFileSync('sqlite3', [db, `INSERT INTO Feed (id,name,url,sourceKind,discovery,createdAt,updatedAt) VALUES
+    ('test-reddit','r/photos','https://www.reddit.com/r/photos/','REDDIT',0,${now},${now}),
+    ('test-trial','r/film','https://www.reddit.com/r/film/','REDDIT',1,${now},${now});
+    INSERT INTO FeedTopic VALUES ('test-reddit','NEWS'),('test-trial','NEWS');
     INSERT INTO SubredditCandidate VALUES ('film','TRIAL',${now});
     INSERT INTO FeedItem (id,feedId,guid,title,link,publishedAt,fetchedAt) VALUES
+    ('reddit-a','test-reddit','ra','Followed 1','https://reddit.com/r/photos/comments/r0001/',${now},${now}),
+    ('reddit-b','test-reddit','rb','Followed 2','https://reddit.com/r/photos/comments/r0002/',${now},${now}),
+    ('reddit-c','test-reddit','rc','Followed 3','https://reddit.com/r/photos/comments/r0003/',${now},${now}),
     ('trial-a','test-trial','aa','First','https://reddit.com/r/film/comments/abc11/',${now},${now}),
     ('trial-b','test-trial','bb','Second','https://reddit.com/r/film/comments/abc12/',${now},${now});`]);
   let refreshed = false;
@@ -345,25 +349,25 @@ try {
   assert.equal(await page.inputValue('[name=share]'), '75');
   assert.equal(await page.inputValue('[name=breadth]'), '11');
   await page.click('a[href="/"]');
-  await page.click('[data-testid=sort-new]');
-  await page.click('[data-testid=discover-pill]');
   await page.waitForSelector('article[data-trial]');
+  assert.equal(await count('[data-testid=discover-pill]'), 0);
   assert.equal(await count('article[data-trial]'), 2);
-  await page.click('[data-testid=topic-pill-ALL]');
+  await page.click('[data-testid=sort-new]');
   await page.waitForSelector('[data-current-sort=new]');
   assert.equal(await count('article[data-trial]'), 0);
-  await page.click('[data-testid=discover-pill]');
+  await page.click('[data-testid=sort-recommended]');
+  await page.waitForSelector('article[data-trial]');
   await page.route('**/api/discovery/actions', (route) => route.fulfill({ status: 409, json: { error: { message: 'Retry' } } }), { times: 1 });
-  await page.click('article [data-act=dismiss]');
+  await page.click('article[data-trial] [data-act=dismiss]');
   await page.getByText('Retry', { exact: true }).waitFor();
   assert.equal(await count('article[data-trial]'), 2);
-  await page.click('article [data-act=dismiss]');
-  await page.waitForSelector('[data-testid=empty-state]');
+  await page.click('article[data-trial] [data-act=dismiss]');
+  await page.waitForFunction(() => document.querySelectorAll('article[data-trial]').length === 0);
   await page.click('[data-testid=nav-manage-link]');
   await page.waitForSelector('[data-view=manage]');
   assert.equal(await count('[data-trial]'), 0);
   assert.equal(refreshed, false);
-  ok('settings persist without refresh, Discover preserves New, failed dismiss restores all trial cards');
+  ok('settings persist without refresh, Hot mixes trials while New excludes them, failed dismiss restores all trial cards');
 
   // YouTube autoplay, on a topic of its own seeded only now, so the Save/Hide flows above never took these cards:
   // three videos (newest under New), then plain items to scroll past. YouTube itself is blocked and its IFrame API
