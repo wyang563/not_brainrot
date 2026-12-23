@@ -3,6 +3,7 @@ import { getDb } from '../db';
 import { fail, ok, parseJson } from '../lib/api';
 import { CreateTopicSchema, ReorderTopicsSchema } from '../lib/validations';
 import { listTopics, setTopicOrder, topicExists } from '../lib/topics';
+import { finishTrial } from '../lib/discovery';
 
 export const topicsApi = new Hono();
 
@@ -43,21 +44,23 @@ topicsApi.delete('/:slug', (c) => {
   // A feed is orphaned by this delete iff this topic is its ONLY topic.
   const orphans = db
     .prepare(
-      `SELECT f."name" FROM "Feed" f
+      `SELECT f.id, f.discovery, f."name" FROM "Feed" f
         WHERE EXISTS (SELECT 1 FROM "FeedTopic" ft WHERE ft."feedId" = f."id" AND ft."topicSlug" = ?)
           AND NOT EXISTS (SELECT 1 FROM "FeedTopic" ft WHERE ft."feedId" = f."id" AND ft."topicSlug" <> ?)`,
     )
-    .all(slug, slug) as { name: string }[];
-  if (orphans.length > 0) {
+    .all(slug, slug) as { id: string; name: string; discovery: number }[];
+  const followed = orphans.filter((f) => !f.discovery);
+  if (followed.length > 0) {
     return fail(
       c,
-      `Cannot delete topic — these feeds would have no topic: ${orphans.map((f) => f.name).join(', ')}. Reassign them first.`,
+      `Cannot delete topic — these feeds would have no topic: ${followed.map((f) => f.name).join(', ')}. Reassign them first.`,
       'CONSTRAINT',
       409,
     );
   }
 
   const deletedSavedLinks = db.transaction(() => {
+    for (const trial of orphans) finishTrial(trial.id, 'release');
     const { changes } = db.prepare('DELETE FROM "SavedLink" WHERE "topic" = ?').run(slug);
     db.prepare('DELETE FROM "Topic" WHERE "slug" = ?').run(slug);
     return changes;

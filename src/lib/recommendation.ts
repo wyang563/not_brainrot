@@ -198,6 +198,21 @@ function diversify<T extends RecommendationItem>(
   return ranked;
 }
 
+/** Replace only Reddit slots, keeping both ranked queues in order and filling shortages from subscriptions. */
+export function mixReddit<T extends { reddit: boolean }>(baseline: T[], trials: T[], share: number, limit: number): T[] {
+  const slots = baseline.slice(0, limit);
+  if (!trials.length || !share) return slots;
+  const followed = slots.filter((item) => item.reddit);
+  let used = 0;
+  let discovered = 0;
+  return slots.map((item) => {
+    if (!item.reddit) return item;
+    const target = Math.round(((used + discovered + 1) * share) / 100);
+    if (discovered < target && discovered < trials.length) return trials[discovered++];
+    return followed[used++];
+  });
+}
+
 export function recommendItems<T extends RecommendationItem>(
   items: T[],
   options: RecommendOptions = {},

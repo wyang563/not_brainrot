@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { RecommendationItem } from '../src/lib/recommendation';
-import { recommendItems } from '../src/lib/recommendation';
+import { mixReddit, recommendItems } from '../src/lib/recommendation';
+
+it('mixes two ranked queues only at Reddit slots with a followed fallback', () => {
+  const make = (id: string) => ({ id, reddit: !['rss', 'yt'].includes(id) });
+  const base = ['rss', 'a', 'yt', 'b', 'c', 'd'].map(make);
+  const trials = ['x', 'y', 'z'].map(make);
+  const order = (share: number) => mixReddit(base, trials, share, 6).map((i) => i.id);
+  expect(order(0)).toEqual(['rss', 'a', 'yt', 'b', 'c', 'd']);
+  expect(order(25)).toEqual(['rss', 'a', 'yt', 'x', 'b', 'c']);
+  expect(order(50)).toEqual(['rss', 'x', 'yt', 'a', 'y', 'b']);
+  expect(order(100)).toEqual(['rss', 'x', 'yt', 'y', 'z', 'a']);
+});
 
 function item(input: {
   id: string;

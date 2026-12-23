@@ -1,6 +1,7 @@
 import { getDb, bool, toDate } from '../db';
 import { RANKED_LIST_SIZE, SHUFFLE_NOISE_SCALE } from './constants';
-import { recommendItems } from './recommendation';
+import { mixReddit, recommendItems } from './recommendation';
+import { listTrials, readDiscoverySettings, type Trial } from './discovery';
 import { parseYouTubeFeedUrl } from './youtube-api';
 import { archiveInfo, type ArchiveInfo } from './youtube-archive';
 import { youTubeOptionsFromRow, youTubeSettingsFromOptions } from './youtube-feeds';
@@ -78,7 +79,7 @@ function mapFeed(row: FeedRow, topics: string[], archive: Map<string, ArchiveInf
 }
 
 export function listFeeds(filter: { topic?: string } = {}): FeedDTO[] {
-  const where: string[] = [];
+  const where = ['f.discovery = 0'];
   const args: unknown[] = [];
   if (filter.topic && filter.topic !== 'ALL') {
     where.push('EXISTS (SELECT 1 FROM "FeedTopic" ft WHERE ft."feedId" = f."id" AND ft."topicSlug" = ?)');
@@ -105,7 +106,7 @@ export function listActiveFeedsForTopic(topic: string): FeedOption[] {
   return getDb()
     .prepare(
       `SELECT f."id", f."name" FROM "Feed" f
-       WHERE f."isActive" = 1
+       WHERE f."isActive" = 1 AND f.discovery = 0
          AND EXISTS (SELECT 1 FROM "FeedTopic" ft WHERE ft."feedId" = f."id" AND ft."topicSlug" = ?)
        ORDER BY LOWER(f."name") ASC, f."id" ASC`,
     )
@@ -113,7 +114,7 @@ export function listActiveFeedsForTopic(topic: string): FeedOption[] {
 }
 
 export function getFeed(id: string): FeedDTO | null {
-  const row = getDb().prepare('SELECT * FROM "Feed" WHERE "id" = ?').get(id) as FeedRow | undefined;
+  const row = getDb().prepare('SELECT * FROM "Feed" WHERE "id" = ? AND discovery = 0').get(id) as FeedRow | undefined;
   if (!row) return null;
   return mapFeed(row, topicsByFeed([id]).get(id) ?? [], archiveFor([row]));
 }
@@ -126,9 +127,10 @@ export interface FeedItemsQuery {
   sort: SortOrder;
   cursor?: Date;
   limit: number;
+  discover?: boolean;
 }
 
-export type FeedItemDTO = Required<FeedItem>;
+export type FeedItemDTO = Required<FeedItem> & { discovery?: Pick<Trial, 'via' | 'saves'> };
 
 interface ItemRow {
   id: string;
@@ -160,8 +162,9 @@ function parseMedia(json: string | null): RedditMedia | null {
   }
 }
 
-function mapItem(row: ItemRow, topics: string[]): FeedItemDTO {
+function mapItem(row: ItemRow, topics: string[], trial?: Trial): FeedItemDTO {
   return {
+    ...(trial && { discovery: { via: trial.via, saves: trial.saves } }),
     id: row.id,
     feedId: row.feedId,
     guid: row.guid,
@@ -204,7 +207,7 @@ export function listFeedItems(q: FeedItemsQuery): { items: FeedItemDTO[]; nextCu
     args.push(q.cursor.getTime());
   }
 
-  const from = `FROM "FeedItem" i JOIN "Feed" f ON f."id" = i."feedId" WHERE ${where.join(' AND ')}`;
+  const from = `FROM "FeedItem" i JOIN "Feed" f ON f."id" = i."feedId" WHERE ${where.join(' AND ')} AND f.discovery = ?`;
   let sql: string;
   let take: number;
   const ranked = q.sort === 'recommended' || q.sort === 'random';
@@ -224,8 +227,11 @@ export function listFeedItems(q: FeedItemsQuery): { items: FeedItemDTO[]; nextCu
     take = q.limit + 1;
   }
 
-  const rows = db.prepare(sql).all(...args, take) as ItemRow[];
-  const topics = topicsByFeed(rows.map((r) => r.feedId));
+  const settings = q.sort === 'recommended' && !q.feedId ? readDiscoverySettings() : null;
+  const query = db.prepare(sql);
+  const rows = q.discover ? [] : query.all(...args, 0, take) as ItemRow[];
+  const trialRows = settings?.enabled ? query.all(...args, 1, take) as ItemRow[] : [];
+  const topics = topicsByFeed([...rows, ...trialRows].map((r) => r.feedId));
   const topicsOf = (r: ItemRow) => topics.get(r.feedId) ?? [];
 
   if (ranked) {
@@ -235,11 +241,10 @@ export function listFeedItems(q: FeedItemsQuery): { items: FeedItemDTO[]; nextCu
     const topicCounts = Object.fromEntries(counts.map((c) => [c.topic, c.n]));
     // Hot: any successful feed store moves the seed, so the order reshuffles then and stays put across reloads.
     // Shuffle: a fresh seed on every request.
-    const lastStore = db.prepare('SELECT MAX("lastFetched") AS ms FROM "Feed" WHERE "isActive" = 1').get() as {
-      ms: number | null;
-    };
-    const seed = q.sort === 'random' ? Math.floor(Math.random() * 2 ** 32) : lastStore.ms ?? 0;
-    const candidates = rows.map((r) => ({
+    const lastStore = db.prepare('SELECT MAX(lastFetched) FROM Feed WHERE isActive = 1 AND discovery = ?').pluck();
+    const now = new Date();
+    const candidate = (r: ItemRow) => ({
+      reddit: r.sourceKind === 'REDDIT',
       id: r.id,
       feedId: r.feedId,
       publishedAt: toDate(r.publishedAt),
@@ -250,10 +255,16 @@ export function listFeedItems(q: FeedItemsQuery): { items: FeedItemDTO[]; nextCu
         : (topicFiltered ? q.topic! : topicsOf(r)[0] ?? ''),
       feed: { name: r.feedName, topic: topicsOf(r)[0] ?? '' },
       row: r,
-    }));
-    const noiseScale = q.sort === 'random' ? SHUFFLE_NOISE_SCALE : undefined;
-    const order = recommendItems(candidates, { topicCounts, seed, noiseScale });
-    return { items: order.slice(0, q.limit).map((c) => mapItem(c.row, topicsOf(c.row))), nextCursor: null };
+    });
+    const rank = (pool: ItemRow[], discovery: number) => recommendItems(pool.map(candidate), {
+      topicCounts, now,
+      seed: q.sort === 'random' ? Math.floor(Math.random() * 2 ** 32) : Number(lastStore.get(discovery) ?? 0),
+      noiseScale: q.sort === 'random' ? SHUFFLE_NOISE_SCALE : undefined,
+    });
+    const trials = trialRows.length ? rank(trialRows, 1) : [];
+    const meta = new Map(trials.length ? listTrials(now.getTime()).map((t) => [t.feedId, t]) : []);
+    const order = q.discover ? trials.slice(0, q.limit) : mixReddit(rank(rows, 0), trials, settings?.share ?? 0, q.limit);
+    return { items: order.map(({ row }) => mapItem(row, topicsOf(row), meta.get(row.feedId))), nextCursor: null };
   }
 
   const hasMore = rows.length > q.limit;

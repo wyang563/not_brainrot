@@ -36,6 +36,12 @@ export const YOUTUBE_TOP_SHARE = 0.75;
 export const YOUTUBE_FILL_MAX_PAGES = 400;
 
 export const FETCH_CONCURRENCY = 12;
+export const TRIAL_GROUP_SIZE = 5;
+export const TRIAL_ITEMS = 15;
+export const DEFAULT_TRIAL_COUNT = 10;
+export const DISCOVER_SHARE = 0.5;
+export const TRIAL_DAYS = 14;
+export const DISCOVERY_HISTORY_DAYS = 90;
 export const REDDIT_GROUP_SIZE = 12;
 export const REDDIT_PAUSE_MS = 1000;
 export const REDDIT_EMPTY_LIMIT = 3;

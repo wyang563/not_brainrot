@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { getDb, cuid, toDate } from '../db';
 import { fail, ok, parseJson } from '../lib/api';
+import { finishTrial, listTrials } from '../lib/discovery';
+import { extractRedditPost } from '../lib/embed';
 
 export const hiddenLinksApi = new Hono();
 
@@ -11,17 +13,24 @@ hiddenLinksApi.post('/', async (c) => {
   const parsed = await parseJson(c, CreateHiddenLinkSchema);
   if (!parsed.ok) return parsed.response;
   const db = getDb();
-  db.prepare('INSERT INTO "HiddenLink" ("id", "url", "hiddenAt") VALUES (?, ?, ?) ON CONFLICT ("url") DO NOTHING').run(
-    cuid(),
-    parsed.data.url,
-    Date.now(),
-  );
+  const retiredFeedId = db.transaction(() => {
+    const now = Date.now();
+    const { changes } = db.prepare('INSERT INTO HiddenLink (id, url, hiddenAt) VALUES (?, ?, ?) ON CONFLICT (url) DO NOTHING')
+      .run(cuid(), parsed.data.url, now);
+    const sub = changes && extractRedditPost(parsed.data.url)?.subreddit.toLowerCase();
+    if (!sub) return;
+    const trial = listTrials(now).find((t) => t.sub === sub);
+    if (trial && trial.hides >= 3) {
+      finishTrial(trial.feedId, 'pass');
+      return trial.feedId;
+    }
+  })();
   const row = db.prepare('SELECT * FROM "HiddenLink" WHERE "url" = ?').get(parsed.data.url) as {
     id: string;
     url: string;
     hiddenAt: number;
   };
-  return ok(c, { id: row.id, url: row.url, hiddenAt: toDate(row.hiddenAt).toISOString() }, 201);
+  return ok(c, { id: row.id, url: row.url, hiddenAt: toDate(row.hiddenAt).toISOString(), retiredFeedId }, 201);
 });
 
 hiddenLinksApi.delete('/', (c) => {

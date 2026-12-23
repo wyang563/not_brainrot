@@ -34,6 +34,7 @@ The design is in `documentation/low_level_plan.md` and `documentation/framework_
   the cached pages and reloads once, so a page cached before a deploy never runs new markup with old JS.
 - **Refresh** is manual only (`POST /api/feed-items/refresh`); REDDIT listings run serially in groups of up to 12 by sort and subscriber tier, and a YOUTUBE refresh may start a detached archive fill. rss-parser is imported lazily to keep it off the cold path.
 - **Reddit sidebars:** `scanFollowedSubreddit` stores moderator community lists and subscriber counts on explicit add. Existing subscriptions stay in the unknown-size tier until a separate, manual Fly backfill. Never schedule work based on null `relatedScannedAt`.
+- **Discovery:** trial feeds (`discovery=1`) are separate from subscriptions. Refresh groups of five with weekly Top, keep 15 each. `src/lib/discovery.ts` scores moderator links and counts distinct saves/hides by permalink. Hot replaces only Reddit slots with trial posts. New and Shuffle show followed feeds only. Persisted settings override `DISCOVER_SHARE` (initial fraction, 0 disables).
 - **Reddit (Redlib):** subreddit feeds (sourceKind REDDIT) are refreshed from a self-hosted Redlib (`src/redlib.ts` proxies it
   same-origin): its RSS output for text and every image/video, its HTML listing for link, score and comments
   (`src/lib/reddit-feeds.ts`), stored as normal cards with `FeedItem.media` (JSON). Card images go through `/_img/…`

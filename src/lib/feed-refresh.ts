@@ -11,6 +11,8 @@ import {
   RYM_FEED_URL,
   RYM_ITEMS_PER_REFRESH,
   STALE_SOURCE_RANK,
+  TRIAL_GROUP_SIZE,
+  TRIAL_ITEMS,
 } from './constants';
 import {
   getLocalFeedProvider,
@@ -20,6 +22,7 @@ import {
 import { defaultPageFetcher, fetchSubredditItems, parseSubredditFeedUrl, type PageFetcher, type SubredditFeed } from './reddit-feeds';
 import type { FeedSourceKind } from './types';
 import { HttpStatusError } from './utils';
+import { readDiscoverySettings, reconcileTrials } from './discovery';
 import { redlibUrl } from '../redlib';
 import { extractYouTubeId } from './embed';
 import { parseYouTubeFeedUrl, type JsonFetcher } from './youtube-api';
@@ -55,6 +58,7 @@ interface FeedRecord {
   isActive: number;
   fetchErrorCount: number;
   lastFetched: number | null;
+  discovery: number;
   subscribers: number | null;
   emptyStreak: number;
   lastSoloAttempt: number | null;
@@ -118,7 +122,8 @@ function pruneFeed(feedId: string, keep: number): void {
     .run(feedId, feedId, keep);
 }
 
-function pruneLimitForFeed(feed: { url: string }): number {
+function pruneLimitForFeed(feed: FeedRecord): number {
+  if (feed.discovery) return TRIAL_ITEMS;
   return feed.url === RYM_FEED_URL ? RYM_ITEMS_PER_REFRESH : MAX_ITEMS_PER_FEED;
 }
 
@@ -207,6 +212,7 @@ function storeItems(feed: FeedRecord, items: NormalizedItem[], combined = false)
     if (feed.sourceKind === 'REDDIT') {
       const current = loadFeed(feed.id);
       if (!current || current.url !== feed.url || (feed.isActive && !current.isActive)) return 0;
+      if (current.discovery !== feed.discovery || (current.discovery && !readDiscoverySettings().enabled)) return 0;
       const streak = combined && !items.length ? current.emptyStreak + 1 : 0;
       db.prepare('UPDATE Feed SET emptyStreak = ? WHERE id = ?').run(streak, feed.id);
     }
@@ -254,7 +260,7 @@ async function refreshLoadedFeed(feed: FeedRecord, options: RefreshOptions): Pro
 
 export async function refreshSingleFeed(feedId: string, options: RefreshOptions = {}): Promise<FeedRefreshResult> {
   const feed = loadFeed(feedId);
-  if (!feed) return { newItems: 0, ok: false };
+  if (!feed || feed.discovery) return { newItems: 0, ok: false };
   return refreshLoadedFeed(feed, options);
 }
 
@@ -291,8 +297,9 @@ async function fetchGroup(group: RedditFeed[], options: RefreshOptions): Promise
   const base = redlibUrl();
   if (!base) throw new Error('REDLIB_URL is not set');
   const { defaultFetcher } = await import('./rss-fetcher');
-  const listing = { subreddit: group.map((f) => f.subreddit).join('+'), sort: group[0].sort };
-  const query = group.length > 1 ? '?limit=100' : '';
+  const trial = group[0].discovery;
+  const listing = { subreddit: group.map((f) => f.subreddit).join('+'), sort: trial ? 'top' : group[0].sort };
+  const query = trial ? '?t=week&limit=100' : group.length > 1 ? '?limit=100' : '';
   const items = await fetchSubredditItems(listing, base, options.fetcher ?? defaultFetcher,
     options.pageFetcher ?? defaultPageFetcher, new Date(), query);
   const split = new Map<string, NormalizedItem[]>(group.map((f) => [f.subreddit, []]));
@@ -301,7 +308,7 @@ async function fetchGroup(group: RedditFeed[], options: RefreshOptions): Promise
     const match = /^\/r\/(\w+)\/comments\/(\w+)/i.exec(item.guid);
     if (!match || seen.has(match[2])) continue;
     const posts = split.get(match[1].toLowerCase());
-    if (!posts) continue;
+    if (!posts || (trial && posts.length >= TRIAL_ITEMS)) continue;
     seen.add(match[2]);
     posts.push({ ...item, sourceRank: posts.length });
   }
@@ -319,15 +326,16 @@ async function refreshReddit(feeds: FeedRecord[], options: RefreshOptions): Prom
   }
   let blocked = false;
   let started = false;
-  for (const group of redditGroups(valid)) {
+  async function refreshGroup(group: RedditFeed[]) {
     if (blocked) {
       for (const _ of group) results.push({ ok: false, newItems: 0 });
-      continue;
+      return;
     }
     if (started && redlibUrl()) await new Promise((resolve) => setTimeout(resolve, REDDIT_PAUSE_MS));
     started = true;
     const first = group[0];
-    if (group.length === 1 && first.emptyStreak >= REDDIT_EMPTY_LIMIT) {
+    if (first.discovery && !readDiscoverySettings().enabled) return;
+    if (!first.discovery && group.length === 1 && first.emptyStreak >= REDDIT_EMPTY_LIMIT) {
       getDb().prepare('UPDATE Feed SET lastSoloAttempt = ? WHERE id = ?').run(Date.now(), first.id);
     }
     try {
@@ -345,6 +353,13 @@ async function refreshReddit(feeds: FeedRecord[], options: RefreshOptions): Prom
       for (const feed of group) results.push(recordFailure(feed, err));
     }
   }
+  for (const group of redditGroups(valid)) await refreshGroup(group);
+  if (readDiscoverySettings().enabled) {
+    reconcileTrials(Date.now());
+    const trials = getDb().prepare('SELECT * FROM Feed WHERE discovery=1 AND isActive=1 ORDER BY url').all() as FeedRecord[];
+    const pending = trials.map((feed) => ({ ...feed, ...parseSubredditFeedUrl(feed.url)! }));
+    for (let i = 0; i < pending.length; i += TRIAL_GROUP_SIZE) await refreshGroup(pending.slice(i, i + TRIAL_GROUP_SIZE));
+  }
   return results;
 }
 
@@ -353,7 +368,7 @@ let redditRun: Promise<FeedRefreshResult[]> | undefined;
 
 export async function refreshAllFeeds(options: RefreshOptions = {}): Promise<RefreshResult> {
   const limit = pLimit(options.concurrency ?? FETCH_CONCURRENCY);
-  const feeds = getDb().prepare('SELECT * FROM "Feed" WHERE "isActive" = 1 ORDER BY url').all() as FeedRecord[];
+  const feeds = getDb().prepare('SELECT * FROM "Feed" WHERE "isActive" = 1 AND discovery=0 ORDER BY url').all() as FeedRecord[];
   const reddit = feeds.filter((feed) => feed.sourceKind === 'REDDIT');
   redditRun ??= refreshReddit(reddit, options).finally(() => { redditRun = undefined; });
   const others = feeds.filter((feed) => feed.sourceKind !== 'REDDIT').map((feed) => limit(() => refreshLoadedFeed(feed, options)));

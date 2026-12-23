@@ -160,6 +160,8 @@ model YouTubeChannel {                 // §7.2: a channel's one-time back catal
 
 Reddit feeds add nullable `subscribers`, `relatedScannedAt` and `lastSoloAttempt` (timestamps in ms), plus `emptyStreak` (default 0). `RelatedSubreddit` stores lowercase `(fromSub,toSub)` as its primary key, `displayName`, nullable `members`, `listTitle` and `scannedAt` (ms). Rows survive unfollow.
 
+`Feed.discovery` defaults to false. `SubredditCandidate` stores lowercase `sub` (primary key), `status` (TRIAL, PASSED, BLOCKED) and `decidedAt` (ms). The singleton `DiscoverySettings` stores `enabled`, `share` (integer percent) and `breadth` (1–20).
+
 ### Constants (`lib/constants.ts`)
 | Name | Value |
 |---|---|
@@ -266,6 +268,10 @@ Build shared helpers `ok(data, status)`, `fail(message, code, status)`, `parseJs
 **`POST /api/feed-items/refresh`** `{feedId?}`
 - With `feedId`: 404 `"Feed not found"` if missing. Otherwise call `refreshSingleFeed`. This runs even if the feed is inactive. Returns `{ refreshed: 0|1, newItems, failed: 0|1 }`.
 - Without `feedId`: call `refreshAllFeeds()` and return `{ refreshed, newItems, failed }`.
+
+**Discovery.** `GET /api/feed-items?discover=1` returns ranked trials exclusively. It rejects other sorts, cursors, specific topics and feed IDs. Normal Hot mixes trials into Reddit positions (§6). New, Shuffle, feed pickers, direct feed requests, edits, deletes and single refreshes exclude trials. Trial cards include `discovery: {via: string[], saves: number}`. Both pools apply the same SQL URL exclusions before their separate 300-item limits.
+
+`PUT /api/discovery/settings` takes `{enabled, share, breadth}`. Zero share disables discovery. Off keeps existing trials but hides their posts and skips trial refreshes. Lowering breadth keeps the most saved then oldest trials and releases excess slots without a cooldown. `POST /api/discovery/actions` takes `{action: 'try'|'block', sub}` or `{action: 'follow'|'dismiss', feedId}`. It returns `{sub,feedId}` (null ID for queue blocks). Stale or ineligible actions return 409; unavailable metadata returns 502. A third distinct hide returns `retiredFeedId`.
 
 ### 4.5 Saved links
 - **`GET /api/saved-links?topic=`**: optional topic filter (`ALL` means none). Ordered by `savedAt desc`.
@@ -386,6 +392,10 @@ This is a pure function, `recommendItems(items, opts)`. Each item has `{id, feed
     - `target[b] = 0.3×observed[b] + 0.7×uniform`, so a bucket with few feeds (one RSS topic next to many YouTube channels) still gets close to an equal share of the front.
     - `projectedShare = (selectedCount[b]+1)/position`. Subtract `1 × max(0, projectedShare − target[b])`.
   - Pick the highest `adjusted`. Ties go to the earlier item under `compareItems`.
+
+**Reddit discovery.** Rank trial items separately. At Reddit position n, target `round(n × share / 100)` trial posts so far. Take the next ranked trial if below target and available; otherwise the next followed Reddit post. Preserve all other positions, including RSS topics named REDDIT. Without a Reddit slot, trials remain accessible in Discover.
+
+Sum one vote per active linking subreddit: `(1 + ln(1 + distinct saved posts in 90 days))` times 1 for related/similar/sister/recommended/friends/adjacent lists or 0.5 otherwise. Exclude subscriptions (including paused), trials, permanent blocks, passes under 90 days old, unknown or under 2,000 members, marketplaces and circlejerks. Validate live membership and adult gate before admission. Assign the most common linking primary topic (tie: lowest slug). Trial feeds use canonical Hot URLs but fetch weekly Top in groups of five, keeping 15 posts each. A trial passes after three hides or 14 days without saves. Count distinct Reddit post IDs from saved and hidden URLs since trial start, even after pruning. Follow preserves feed ID, items and topic and scans that subscription. Dismiss permanently blocks it. Deleting a trial's sole topic releases it without penalty.
 
 ## 7. Embeds and URL helpers
 
@@ -614,6 +624,8 @@ media-src 'self' https:
 - No Referrer-Policy header is set, so browsers send our origin to YouTube's player, which requires it (error 153 otherwise). Never add `no-referrer` or `same-origin`.
 
 ## 10. Environment
+
+`DISCOVER_SHARE` sets the initial fraction of Reddit positions for trial posts (0–1, default 0.5, 0 disables). The first Settings save supersedes it. Default breadth: 10.
 - `DATABASE_URL`: `file:./dev.db` locally (relative to `prisma/`). In production it is `file:///data/sqlite.db`.
 - `RYM_MUSIC_RECS_DB_PATH` and `RYM_MUSIC_RECS_PREFS_PATH`: optional overrides.
 - `REDLIB_URL`: optional base URL of the Redlib container (e.g. `http://127.0.0.1:8180`). Unset makes REDDIT refreshes fail and turns the Redlib sheet off (§7.1). The container needs `REDLIB_ENABLE_RSS=on`.

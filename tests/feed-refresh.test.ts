@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { refreshSingleFeed, refreshAllFeeds } from '../src/lib/feed-refresh';
 import type { ParsedFeed } from '../src/lib/rss-fetcher';
-import { resetDb, createFeed, itemsOf, itemByGuid, countItems, feedRow } from './helpers';
+import { resetDb, createFeed, createTrial, itemsOf, itemByGuid, countItems, feedRow } from './helpers';
 import { MAX_ITEMS_PER_FEED } from '../src/lib/constants';
 import { LISTING_HTML, RSS_ITEMS } from './fixtures/redlib';
 import { CHANNEL_ID, CHANNEL_URL, playlistPage, rssItem, seedVideos, statsAnswer, video } from './fixtures/youtube';
@@ -85,6 +85,29 @@ it('stops after a blocked group, without counting skipped feeds as backend failu
   expect(await refreshAllFeeds({ fetcher })).toEqual({ refreshed: 1, newItems: 0, failed: 13 });
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(getDb().prepare('SELECT count(*) AS n FROM Feed WHERE fetchErrorCount=1').get()).toEqual({ n: 12 });
+});
+
+it('refreshes ten trials in two weekly groups and suspends them when disabled', async () => {
+  process.env.REDLIB_URL = REDLIB;
+  const trials = Array.from({ length: 10 }, (_, i) => createTrial(`sub${i}`));
+  const fetcher = vi.fn(async (url: string) => ({ items: url.split('/r/')[1].split('/')[0].split('+').flatMap((name) =>
+    Array.from({ length: 18 }, (_, i) => ({ link: `/r/${name}/comments/${name}post${i}/title/` }))) }));
+  const pageFetcher = vi.fn(async (_url: string) => '');
+  vi.useFakeTimers();
+  try {
+    const pending = refreshAllFeeds({ fetcher, pageFetcher });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await pending).toEqual({ refreshed: 10, newItems: 150, failed: 0 });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher.mock.calls[0][0]).toBe(`${REDLIB}/r/sub0+sub1+sub2+sub3+sub4/top.rss?t=week&limit=100`);
+    expect(pageFetcher.mock.calls[1][0]).toBe(`${REDLIB}/r/sub5+sub6+sub7+sub8+sub9/top?t=week&limit=100`);
+    expect(trials.every((id) => countItems(id) === 15)).toBe(true);
+    getDb().exec('INSERT INTO DiscoverySettings VALUES (1,0,50,10)');
+    expect(await refreshAllFeeds({ fetcher, pageFetcher })).toEqual({ refreshed: 0, newItems: 0, failed: 0 });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe('refreshSingleFeed', () => {

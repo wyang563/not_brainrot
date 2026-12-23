@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { cuid, getDb } from '../src/db';
-import { createFeed, json, request, resetDb, seedItems } from './helpers';
+import { createFeed, createTrial, json, request, resetDb, seedItems } from './helpers';
 
 beforeEach(() => {
   resetDb();
@@ -21,6 +21,28 @@ function insertItem(
 const GET = (qs = '') => request(`/api/feed-items${qs}`);
 
 describe('GET /api/feed-items', () => {
+  it('reserves a separate trial pool without leaking into New, Shuffle or a single feed', async () => {
+    const followed = createFeed({ sourceKind: 'REDDIT', topic: 'NEWS', url: 'https://www.reddit.com/r/film/' });
+    const trial = createTrial('analog');
+    seedItems(followed.id, 305);
+    seedItems(trial, 3);
+    await json('PUT', '/api/discovery/settings', { enabled: true, share: 50, breadth: 10 });
+    const items = async (q: string) => (await (await GET(q)).json()).data.items as { feedId: string; link: string; discovery?: unknown }[];
+    const hot = await items('?limit=4');
+    expect(hot.map((i) => i.feedId)).toEqual([trial, followed.id, trial, followed.id]);
+    expect(hot[0].discovery).toEqual({ saves: 0, via: [] });
+    await json('POST', '/api/hidden-links', { url: hot[0].link });
+    await json('POST', '/api/saved-links', { url: hot[2].link, title: 'saved', topic: 'NEWS' });
+    expect(await items('?discover=1')).toHaveLength(1);
+    expect(await items('?topic=MUSIC')).toHaveLength(0);
+    for (const q of ['?sort=new', '?sort=random', `?feedId=${followed.id}`]) {
+      expect((await items(q)).some((i) => i.feedId === trial)).toBe(false);
+    }
+    expect((await GET('?discover=1&sort=new')).status).toBe(400);
+    await json('PUT', '/api/discovery/settings', { enabled: false, share: 50, breadth: 10 });
+    expect(await items('?discover=1')).toHaveLength(0);
+    expect((await items('')).some((i) => i.discovery)).toBe(false);
+  });
   it("returns a Reddit post's media parsed, and null for other items", async () => {
     const feed = createFeed({ url: 'https://www.reddit.com/r/x/', sourceKind: 'REDDIT' });
     const media = { images: ['/preview/pre/a.jpg?s=1'], video: null, url: null, score: '5', comments: 2 };
