@@ -192,6 +192,9 @@ export function FeedCard({ item: raw, now }: { item: FeedItemDTO; now: Date }) {
   const meta = (sourceName: Child) => (
     <div class="meta">
       {sourceName}
+      {!!item.discovery?.via.length && (
+        <span class="via">via r/{item.discovery.via[0]}{item.discovery.via.length > 1 && ` (+${item.discovery.via.length - 1})`}</span>
+      )}
       <time datetime={item.publishedAt}>
         {formatRelativeTime(item.publishedAt, now)}
         {item.uploadedAt && ` · uploaded ${formatUploadDate(item.uploadedAt)}`}
@@ -209,7 +212,8 @@ export function FeedCard({ item: raw, now }: { item: FeedItemDTO; now: Date }) {
       data-topic={topic}
       data-title={raw.title !== shownTitle ? raw.title : undefined}
       data-href={safeHref(item.link) ? undefined : item.link}
-      class={youTubeId || media?.images.length || media?.video ? 'card fc embed' : 'card fc'}
+      data-trial={item.discovery ? item.feedId : undefined}
+      class={`card fc${youTubeId || media?.images.length || media?.video ? ' embed' : ''}${item.discovery ? ' dc' : ''}`}
       style={`border-color:${topicColor(topic)}`}
     >
       {media &&
@@ -255,6 +259,7 @@ export function FeedCard({ item: raw, now }: { item: FeedItemDTO; now: Date }) {
       )}
       {media?.url && !youTubeId && <LinkOut url={media.url} />}
       <div class="badges">
+        {item.discovery && <span class="dbadge">Discover</span>}
         {topic && <TopicBadge topic={topic} />}
         {media?.score && <span class="score">↑ {media.score}</span>}
       </div>
@@ -271,6 +276,12 @@ export function FeedCard({ item: raw, now }: { item: FeedItemDTO; now: Date }) {
           <button data-sheet={thread} data-testid="comments-btn">
             {media?.comments == null ? 'Comments' : `${media.comments} ${media.comments === 1 ? 'comment' : 'comments'}`}
           </button>
+        )}
+        {item.discovery && (
+          <>
+            <button data-act="follow">{item.discovery.saves >= 2 ? `Follow ${name}?` : 'Follow'}</button>
+            <button data-act="dismiss" class="m">Not for me</button>
+          </>
         )}
         {rym ? (
           <a

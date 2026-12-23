@@ -65,6 +65,12 @@ export type PageFetcher = (url: string, cookie?: string) => Promise<string>;
 export async function defaultPageFetcher(url: string, cookie?: string): Promise<string> {
   const res = await fetch(url, { headers: cookie ? { Cookie: cookie } : undefined, signal: AbortSignal.timeout(10_000) });
   if (res.ok) return res.text();
+  // Redlib renders upstream failures as 404 pages, including a refused combined listing.
+  if (res.status === 404) {
+    const html = await res.text();
+    if (/Reddit refused this (?:request|combined feed)|Reddit error 403/i.test(html)) throw new HttpStatusError(403);
+    if (/Reddit error 429|too many requests|rate limit/i.test(html)) throw new HttpStatusError(429);
+  }
   // Redlib returns its community age gate as a 403 too. Only a sidebar request expects this page.
   if (cookie && res.status === 403) {
     const html = await res.text();
@@ -72,6 +78,12 @@ export async function defaultPageFetcher(url: string, cookie?: string): Promise<
   }
   throw new HttpStatusError(res.status);
 }
+
+/** Use the same Redlib error handling for RSS as for HTML; keep rss-parser off the cold path. */
+export const fetchRedlibRss: FeedFetcher = async (url) => {
+  const { parser } = await import('./rss-fetcher');
+  return parser.parseString(await defaultPageFetcher(url));
+};
 
 type ListingExtras = Pick<RedditMedia, 'url' | 'score' | 'comments'>;
 

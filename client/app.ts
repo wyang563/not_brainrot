@@ -5,6 +5,8 @@
 import { holdAutoplay, initYouTube, playerLive, scheduleAutoplay, stopPlayer, stopPlayerIn, tapVideo, toggleAutoplay, watchVideos } from './youtube';
 import { maybeBackgroundSyncLocation, syncLedPage } from './led';
 import { cleanUrl } from '../src/lib/archive';
+import { TRIAL_GROUP_SIZE } from '../src/lib/constants';
+import type { DiscoverySettings } from '../src/lib/validations';
 
 type Sort = 'recommended' | 'new' | 'random';
 type Kind = 'feed' | 'saved' | 'manage' | 'led';
@@ -68,14 +70,14 @@ function redirectToLogin(): void {
 // ---------- view cache ----------
 
 function kindOf(path: string): Kind {
-  return path === '/saved' ? 'saved' : path === '/manage' ? 'manage' : path === '/led' ? 'led' : 'feed';
+  return path === '/saved' ? 'saved' : path.startsWith('/manage') ? 'manage' : path === '/led' ? 'led' : 'feed';
 }
 
 /** Cache key = the URL the server renders; "/" carries the client-only sort. */
 function keyFor(url: URL): string {
   if (url.pathname !== '/') return url.pathname + url.search;
   const sp = new URLSearchParams(url.search);
-  sp.set('sort', sort);
+  sp.set('sort', sp.get('discover') === '1' ? 'recommended' : sort);
   return `/?${sp}`;
 }
 
@@ -167,7 +169,9 @@ function markPills(url: URL) {
   const topic = url.searchParams.get('topic') || 'ALL';
   const feedId = url.searchParams.get('feedId') || 'ALL';
   for (const a of $$('[data-testid^="type-pill-"]')) a.toggleAttribute('aria-current', a.dataset.testid === `type-pill-${type}`);
-  for (const a of $$('[data-testid^="topic-pill-"]')) a.toggleAttribute('aria-current', a.dataset.testid === `topic-pill-${topic}`);
+  const discover = url.searchParams.get('discover') === '1';
+  $('[data-testid="discover-pill"]')?.toggleAttribute('aria-current', discover);
+  for (const a of $$('[data-testid^="topic-pill-"]')) a.toggleAttribute('aria-current', !discover && a.dataset.testid === `topic-pill-${topic}`);
   for (const a of $$('[data-testid^="feed-pill-"]')) a.toggleAttribute('aria-current', a.dataset.testid === `feed-pill-${feedId}`);
 }
 
@@ -360,10 +364,13 @@ async function cardMutation(btn: HTMLButtonElement, card: HTMLElement, kind: 'sa
     if (kind === 'save') {
       const title = card.dataset.title ?? $('h3', card)!.textContent;
       await api('POST', '/api/saved-links', { url: link, title, topic: card.dataset.topic });
-      invalidate('feed', 'saved');
+      invalidate('feed', 'saved', 'manage');
     } else {
-      await api('POST', '/api/hidden-links', { url: link });
-      invalidate('feed');
+      const { retiredFeedId } = await api<{ retiredFeedId?: string }>('POST', '/api/hidden-links', { url: link });
+      if (retiredFeedId && token === navToken) {
+        for (const other of trialCards(retiredFeedId)) markers.push(detachCard(other));
+      }
+      invalidate('feed', 'manage');
     }
     settleList(markers, token);
   } catch (e) {
@@ -457,7 +464,7 @@ async function refreshAll(btn: HTMLButtonElement) {
       : r.failed > 0
         ? `Refreshed ${r.refreshed}, ${r.newItems} new, ${r.failed} failed`
         : `Refreshed ${r.refreshed} · ${r.newItems} new`;
-    invalidate('feed');
+    invalidate('feed', 'manage');
     await reload();
   } catch {
     refreshStatus = 'Refresh failed';
@@ -695,11 +702,96 @@ const PENDING: Record<string, [string, string]> = {
   'add-saved-link': ['Saving…', 'Save'],
 };
 
+function trialCards(feedId: string) {
+  return $$('article[data-trial]', app).filter((card) => card.dataset.trial === feedId);
+}
+
+async function discoveryAction(btn: HTMLButtonElement, action: 'try' | 'block' | 'follow' | 'dismiss') {
+  const row = btn.closest<HTMLElement>('[data-trial],[data-sub]')!;
+  const { trial: feedId, sub } = row.dataset;
+  const token = navToken;
+  const err = $('.err', row)!;
+  if (row.hasAttribute('aria-busy')) return;
+  row.setAttribute('aria-busy', 'true');
+  err.hidden = true;
+  const cards = feedId ? trialCards(feedId) : [];
+  const markers = cards.map(detachCard);
+  try {
+    await api('POST', '/api/discovery/actions', { action, feedId, sub });
+    invalidate('feed', 'manage');
+    if (token !== navToken) return;
+    if (cards.length && action === 'dismiss') {
+      settleList(markers, token);
+    } else {
+      const expanded = $('[data-testid="discovery-manager"] details[open]');
+      await reload();
+      if (navToken !== token + 1) return;
+      if (expanded) $('[data-testid="discovery-manager"] details')?.setAttribute('open', '');
+      const status = $('[data-trial-status]');
+      if (action === 'try' && status) status.textContent = `Trying r/${sub}. Refresh feeds to load posts.`;
+    }
+  } catch (error) {
+    markers.forEach((marker, i) => marker.replaceWith(cards[i]));
+    err.textContent = errMsg(error, 'Could not update this recommendation.');
+    err.hidden = false;
+  } finally {
+    row.removeAttribute('aria-busy');
+  }
+}
+
+function discoveryInputs(form: HTMLFormElement) {
+  return {
+    enabled: $<HTMLInputElement>('[name="enabled"]', form)!,
+    share: $<HTMLInputElement>('[name="share"]', form)!,
+    breadth: $<HTMLInputElement>('[name="breadth"]', form)!,
+  };
+}
+
+function showDiscoveryValues(form: HTMLFormElement) {
+  const { enabled, share, breadth } = discoveryInputs(form);
+  $<HTMLFieldSetElement>('fieldset', form)!.disabled = !enabled.checked;
+  $('[data-following]', form)!.textContent = `${100 - share.valueAsNumber}%`;
+  $('[data-share]', form)!.textContent = `${share.value}%`;
+  for (const btn of $$('[data-act="share"]', form)) btn.setAttribute('aria-pressed', String(btn.dataset.value === share.value));
+  const count = enabled.checked && share.valueAsNumber ? Math.ceil(Number(breadth.value) / TRIAL_GROUP_SIZE) : 0;
+  $('[data-listings]', form)!.textContent = String(count);
+  $('[role="status"]', form)!.textContent = '';
+}
+
 async function submitForm(form: HTMLFormElement) {
   const name = form.dataset.form!;
   const fd = new FormData(form);
   const str = (k: string) => String(fd.get(k) ?? '');
 
+  if (name === 'discovery') {
+    const submit = $<HTMLButtonElement>('button[type="submit"]', form)!;
+    const status = $('[role="status"]', form)!;
+    const token = navToken;
+    const { enabled, share, breadth } = discoveryInputs(form);
+    if (submit.disabled) return;
+    submit.disabled = true;
+    enabled.disabled = true;
+    const controls = $<HTMLFieldSetElement>('fieldset', form)!;
+    controls.disabled = true;
+    status.textContent = 'Saving…';
+    try {
+      const saved = await api<DiscoverySettings>('PUT', '/api/discovery/settings', {
+        enabled: enabled.checked, share: share.valueAsNumber, breadth: breadth.valueAsNumber,
+      });
+      invalidate('feed', 'manage');
+      if (navToken !== token) return;
+      enabled.checked = saved.enabled;
+      showDiscoveryValues(form);
+      status.textContent = 'Saved';
+    } catch (err) {
+      status.textContent = errMsg(err, 'Could not save settings.');
+    } finally {
+      enabled.disabled = false;
+      controls.disabled = !enabled.checked;
+      submit.disabled = false;
+    }
+    return;
+  }
   if (name === 'add-topic') {
     const err = form.parentElement!.querySelector('.form-error');
     const label = str('label').trim();
@@ -748,7 +840,7 @@ async function submitForm(form: HTMLFormElement) {
         topic: str('topic'),
         notes: str('notes') || undefined,
       });
-      invalidate('saved');
+      invalidate('saved', 'feed', 'manage');
     }
     form.reset();
     if (name === 'add-feed') setYouTubeFields(modal, false);
@@ -819,6 +911,20 @@ document.addEventListener('click', (e) => {
   const act = btn.dataset.act!;
   const card = btn.closest<HTMLElement>('article');
   switch (act) {
+    case 'try':
+    case 'block':
+    case 'follow':
+    case 'dismiss':
+      return void discoveryAction(btn, act);
+    case 'share':
+    case 'breadth': {
+      const form = btn.form!;
+      const { share, breadth } = discoveryInputs(form);
+      if (act === 'share') share.value = btn.dataset.value!;
+      else breadth.stepUp(Number(btn.dataset.step));
+      showDiscoveryValues(form);
+      return;
+    }
     case 'save':
     case 'hide':
       return void cardMutation(btn, card!, act);
@@ -860,7 +966,7 @@ document.addEventListener('click', (e) => {
       const token = navToken;
       api('DELETE', `/api/saved-links/${card!.dataset.id}`)
         .then(() => {
-          invalidate('saved');
+          invalidate('saved', 'feed', 'manage');
           settleList([marker], token);
         })
         .catch(() => marker.replaceWith(card!));
@@ -877,7 +983,13 @@ document.addEventListener('click', (e) => {
 
 document.addEventListener('input', (e) => {
   const input = e.target;
-  if (!(input instanceof HTMLInputElement) || input.name !== 'url') return;
+  if (!(input instanceof HTMLInputElement)) return;
+  if (input.form?.dataset.form === 'discovery') {
+    const { share } = discoveryInputs(input.form);
+    if (input.name === 'enabled' && input.checked && !share.valueAsNumber) share.value = '50';
+    return showDiscoveryValues(input.form);
+  }
+  if (input.name !== 'url') return;
   const modal = input.closest<HTMLElement>('[data-modal="add-feed"]');
   if (modal) setYouTubeFields(modal, isYouTubeUrl(input.value));
 });

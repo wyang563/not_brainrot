@@ -24,6 +24,9 @@ it('reads moderator lists including folded entries, not text links or duplicates
     { toSub: 'film', displayName: 'Film', members: 2300, listTitle: 'Related & friends' },
     { toSub: 'camera', displayName: 'Camera', members: 2300, listTitle: 'Related & friends' },
   ] });
+  const untitled = `<div class="widget"><ul class="widget_communities">${entry('Lens')}</ul></div>`;
+  expect(parseSidebar(html.replace('</aside>', untitled + '</aside>'), 'analog')?.related.at(-1))
+    .toMatchObject({ toSub: 'lens', listTitle: '' });
   expect(parseSidebar(html, 'wrong')).toBeNull();
   expect(parseSidebar('<div id="nsfw_landing">', 'analog')?.nsfw).toBe(true);
   expect(parseSidebar(html.slice(0, -8), 'analog')).toBeNull();

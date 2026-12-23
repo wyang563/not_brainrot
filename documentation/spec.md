@@ -258,7 +258,7 @@ Build shared helpers `ok(data, status)`, `fail(message, code, status)`, `parseJs
   2. Give each item a "primary topic": the first entry of its feed's topics. In practice that is the lowest slug alphabetically, because the join rows come back in PK order. Give it a **bucket** too: `YOUTUBE` or `REDDIT` for those source kinds; for any other feed, the topic filter if one is set, else the primary topic.
   3. Run the recommender (§6). Pass `topicCounts` (the number of SavedLinks per topic) and `seed`: the largest `lastFetched` of the active feeds, or 0. Any successful feed store changes it (a Refresh, a per-feed refresh, an added feed, a finished archive fill), so the order reshuffles then and stays the same across reloads. Bucket balance is on for every tab.
   4. Slice to `limit`. `nextCursor` is always `null`.
-- **`random` (shown as "Shuffle"):** the same as `recommended` (same pool, buckets and recommender), except that `seed` is a new random 32-bit integer on every request and `noiseScale` is `SHUFFLE_NOISE_SCALE` (0.15). Each tap is a fresh Hot order: about 7 of two taps' top 30 match, while strong and recent posts still lean toward the top. `nextCursor` is always `null`.
+- **`random` (shown as "Shuffle"):** the followed pool and recommender from `recommended`, without trial substitutions. Its `seed` is a new random 32-bit integer on every request and `noiseScale` is `SHUFFLE_NOISE_SCALE` (0.15). Each tap is a fresh Hot order: about 7 of two taps' top 30 match, while strong and recent posts still lean toward the top. `nextCursor` is always `null`.
 - **`new`:**
   - If `cursor` is given (ISO datetime; invalid gives 400 `"Invalid cursor"`), add `publishedAt < cursor`.
   - Fetch `limit+1` items ordered by `publishedAt desc`.
@@ -304,7 +304,7 @@ Make the fetcher, the local provider registry and the concurrency injectable thr
    - For each item, upsert on `(feedId, guid)`. On create, set all fields. On update, overwrite title, link, summary, author, publishedAt and sourceRank. Count only the rows that are actually new.
    - Then set `sourceRank = 10000` on every item in this feed whose guid was **not** in this fetch. These are "stale" items.
 4. Set `lastFetched = now` and `fetchErrorCount = 0`.
-5. **Prune:** keep the top N items ordered by `sourceRank asc, publishedAt desc` and delete the rest. N is **30** for every feed (`MAX_ITEMS_PER_FEED`; for `local/rym_music_recs` it is `RYM_ITEMS_PER_REFRESH`, one batch, also 30). A YOUTUBE feed keeps exactly this refresh's batch (at most 15), and its videos' `lastShownAt` is set in the same transaction.
+5. **Prune:** keep the top N items ordered by `sourceRank asc, publishedAt desc` and delete the rest. N is **15** for trial feeds and **30** for followed Reddit and RSS feeds (`MAX_ITEMS_PER_FEED`; for `local/rym_music_recs` it is `RYM_ITEMS_PER_REFRESH`, one batch, also 30). A YOUTUBE feed keeps exactly this refresh's batch (at most 15), and its videos' `lastShownAt` is set in the same transaction.
 6. Return `{newItems, ok:true}`.
 7. **If any step throws:** increment `fetchErrorCount`. The feed stays active; only the user pauses feeds. Log `[feed-refresh] failed feed=<id> url=<url>:` and the error. Return `{newItems:0, ok:false}`.
 
@@ -420,7 +420,7 @@ Sum one vote per active linking subreddit: `(1 + ln(1 + distinct saved posts in 
 ### 7.1 Reddit posts (Redlib)
 Reddit ended RSS support on 2026-11-13, and its thread JSON needs a login. Subreddits are therefore read through a self-hosted [Redlib](https://github.com/Nachtalb/redlib) (`ghcr.io/nachtalb/redlib`), with no account. Nothing on the feed loads Reddit: posts are stored at refresh, and a post or subreddit opens on tap.
 - **Subreddit feeds:** a feed whose URL is a subreddit page on a Reddit host, with no query string, has `sourceKind = REDDIT`. The path is `/r/<sub>`, `/r/<sub>/` or `/r/<sub>/<sort>` (sort: hot, new, rising, top, controversial; default hot). The URL is stored as `https://www.reddit.com/r/<sub>/` (lowercase, `/<sort>/` added unless hot), so every form of one subreddit is the same feed (409 on a second one). Any other Reddit URL, the old subreddit RSS feeds (`.rss`) included, is rejected with 400 `Reddit feeds must be a subreddit URL, like https://www.reddit.com/r/listentothis/`. At boot, feeds still holding an old subreddit RSS URL (`/r/<sub>.rss`, `/r/<sub>/.rss`, `/r/<sub>/<sort>.rss`, `/r/<sub>/<sort>/.rss`) become `REDDIT` page-URL feeds and lose their stored items; one whose page URL another feed already has is folded into the oldest, topics merged.
-- **Combined refresh:** group by sort and subscriber tier (unknown, under 100k, 100k to under 1M, 1M+). Join up to 12 names with `+` and append `?limit=100` to both requests for a group. Split by permalink and restart ranks at zero per subreddit. Keep previous posts on empty results. After three consecutive empty combined results, try a solo refresh at most once per day. Singletons and direct per-feed refreshes use the original paths. Pause one second between groups; on 403/429 stop Reddit work and count skipped feeds as failed without increasing their error counters.
+- **Combined refresh:** group by sort and subscriber tier (unknown, under 100k, 100k to under 1M, 1M+). Join up to 12 names with `+` and append `?limit=100` to both requests for a group. Split by permalink and restart ranks at zero per subreddit. Keep previous posts on empty results. After three consecutive empty combined results, try a solo refresh at most once per day. Followed singletons, r/all, r/popular and direct per-feed refreshes use the original paths. Pause one second between groups; on 403/429 stop Reddit work and count skipped feeds as failed without increasing their error counters.
 - **Sidebar:** on add, request `/r/<sub>/hot` with the matching `filters` cookie and `show_nsfw=off`. Parse moderator community widgets only. Ignore failures without failing the subscription. Existing feeds wait for a separate Fly backfill; neither migration nor refresh scans them.
 - **Refresh:** two requests to Redlib per group, the RSS first and then the listing, so the listing reuses Redlib's 30 s cache of Reddit's answers. Redlib asks Reddit for the listing the same way for both; RSS is only the format of the first (the container needs `REDLIB_ENABLE_RSS=on`; Reddit's own RSS is not used).
   - `GET <REDLIB_URL>/r/<sub>/<sort>.rss`: per post the title, permalink, author, date, and `<content:encoded>` with the text, every image (`<img>`, a gallery's in order) and the video (`<video poster><source>`).
@@ -483,6 +483,7 @@ All pages are `force-dynamic`. The root layout wraps the page in the React Query
 - **Clicking a pill** changes only that dimension and keeps the other one. The type picks the path: SAVED goes to `/saved`, anything else goes to `/`. The only query param is `topic`, set unless it is ALL. Navigate with `router.push`.
 
 ### 8.3 Feed page (`/`)
+The Discover pill (`/?discover=1`) shows ranked trials only. Keep the previous sort when leaving it. Omit sort controls on Discover. A full refresh validates up to two weighted random candidates without replacement to fill free slots, then refreshes current trials. Skip validation when disabled, blocked, full or out of candidates.
 - **Toolbar** (one row):
   - **"Refresh feeds"** button (rounded-full outline). It shows "Refreshing…" and is disabled while pending. It calls `POST /api/feed-items/refresh {}`.
     - On success, the status text reads `Refreshed N · M new`, or `Refreshed N, M new, F failed` if any feed failed. Then it invalidates `['feed-items']`.
@@ -497,6 +498,7 @@ All pages are `force-dynamic`. The root layout wraps the page in the React Query
 - **Empty, loading and error states** use a centered muted message: `Failed to load feed.`, `Loading…`, or `No items match these filters yet.`.
 
 ### 8.4 FeedCard (standard)
+Trial cards use a dashed topic border, Discover badge, and `via r/source (+N)` when available. Follow and Not for me act on the whole subreddit; restore all removed cards on error. At two saves prompt to follow by name.
 - **Container:** `rounded-lg border-2 bg-card p-4`, with the border color from the first feed topic (§7).
 - **Link area:** the whole top section is an `<a target=_blank rel="noopener noreferrer">` to `item.link`. It contains:
   - Header row: the feed name (truncated, or `Unknown`) and the relative time; for an item with `uploadedAt` (a YouTube video), ` · uploaded <d Mon yyyy>` after it (UTC, fixed English month abbreviations, e.g. `4 Sep 2014`).
@@ -542,6 +544,7 @@ An item uses this variant when `feedUrl === 'local/rym_music_recs'` or its guid 
   - Creating or deleting a link invalidates `['saved-links']`.
 
 ### 8.8 Manage page (`/manage`)
+Trying shows trial sources, days remaining, saves, hides and decisions. Suggested next lists up to ten candidates with Try now (posts arrive next refresh) and Block. Settings (`/manage/settings`) provides an enable switch, percentage slider, presets and trial count. Save reranks locally stored posts without a Reddit request.
 1. **Topics section** (a card):
    - The header "Topics" and the topic count.
    - An inline form: a text input (placeholder `New topic (e.g. Gaming)`) and an **Add** button.

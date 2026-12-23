@@ -19,10 +19,11 @@ import {
   parseLocalFeedUrl,
   type LocalFeedProviderRegistry,
 } from './local-feeds/registry';
-import { defaultPageFetcher, fetchSubredditItems, parseSubredditFeedUrl, type PageFetcher, type SubredditFeed } from './reddit-feeds';
+import { defaultPageFetcher, fetchRedlibRss, fetchSubredditItems, parseSubredditFeedUrl, type PageFetcher, type SubredditFeed } from './reddit-feeds';
 import type { FeedSourceKind } from './types';
 import { HttpStatusError } from './utils';
-import { readDiscoverySettings, reconcileTrials } from './discovery';
+import { DiscoveryConflict, drawCandidates, freeTrialSlots, listCandidates, readDiscoverySettings, reconcileTrials, startTrial } from './discovery';
+import { SidebarUnavailable } from './reddit-sidebar';
 import { redlibUrl } from '../redlib';
 import { extractYouTubeId } from './embed';
 import { parseYouTubeFeedUrl, type JsonFetcher } from './youtube-api';
@@ -185,7 +186,7 @@ async function fetchNormalizedItems(feed: FeedRecord, options: RefreshOptions): 
     if (!base) throw new Error('REDLIB_URL is not set');
     const sub = parseSubredditFeedUrl(feed.url);
     if (!sub) throw new Error(`Invalid subreddit URL: ${feed.url}`);
-    return fetchSubredditItems(sub, base, fetcher, options.pageFetcher ?? defaultPageFetcher, now);
+    return fetchSubredditItems(sub, base, options.fetcher ?? fetchRedlibRss, options.pageFetcher ?? defaultPageFetcher, now);
   }
 
   const parsed = await fetcher(feed.url);
@@ -272,6 +273,11 @@ function redditGroups(feeds: RedditFeed[]): RedditFeed[][] {
   const groups: RedditFeed[][] = [];
   const cutoff = Date.now() - REDDIT_SOLO_INTERVAL_MS;
   for (const feed of feeds) {
+    // Aggregate listings contain permalinks from many communities and cannot be split by name.
+    if (feed.subreddit === 'all' || feed.subreddit === 'popular') {
+      groups.push([feed]);
+      continue;
+    }
     const n = feed.subscribers;
     const tier = n === null ? 'unknown' : n >= 1_000_000 ? 'large' : n >= 100_000 ? 'medium' : 'small';
     const key = `${feed.sort}:${tier}`;
@@ -296,12 +302,12 @@ function redditGroups(feeds: RedditFeed[]): RedditFeed[][] {
 async function fetchGroup(group: RedditFeed[], options: RefreshOptions): Promise<Map<string, NormalizedItem[]>> {
   const base = redlibUrl();
   if (!base) throw new Error('REDLIB_URL is not set');
-  const { defaultFetcher } = await import('./rss-fetcher');
   const trial = group[0].discovery;
   const listing = { subreddit: group.map((f) => f.subreddit).join('+'), sort: trial ? 'top' : group[0].sort };
   const query = trial ? '?t=week&limit=100' : group.length > 1 ? '?limit=100' : '';
-  const items = await fetchSubredditItems(listing, base, options.fetcher ?? defaultFetcher,
+  const items = await fetchSubredditItems(listing, base, options.fetcher ?? fetchRedlibRss,
     options.pageFetcher ?? defaultPageFetcher, new Date(), query);
+  if (!trial && group.length === 1) return new Map([[listing.subreddit, items]]);
   const split = new Map<string, NormalizedItem[]>(group.map((f) => [f.subreddit, []]));
   const seen = new Set<string>();
   for (const item of items) {
@@ -326,15 +332,23 @@ async function refreshReddit(feeds: FeedRecord[], options: RefreshOptions): Prom
   }
   let blocked = false;
   let started = false;
+  async function pace() {
+    if (started && redlibUrl()) await new Promise((resolve) => setTimeout(resolve, REDDIT_PAUSE_MS));
+    started = true;
+  }
   async function refreshGroup(group: RedditFeed[]) {
     if (blocked) {
       for (const _ of group) results.push({ ok: false, newItems: 0 });
       return;
     }
-    if (started && redlibUrl()) await new Promise((resolve) => setTimeout(resolve, REDDIT_PAUSE_MS));
-    started = true;
+    await pace();
+    if (group[0].discovery) {
+      if (!readDiscoverySettings().enabled) return;
+      // A user can dismiss or follow a trial while the previous group is in flight.
+      group = group.filter((feed) => loadFeed(feed.id)?.discovery);
+      if (!group.length) return;
+    }
     const first = group[0];
-    if (first.discovery && !readDiscoverySettings().enabled) return;
     if (!first.discovery && group.length === 1 && first.emptyStreak >= REDDIT_EMPTY_LIMIT) {
       getDb().prepare('UPDATE Feed SET lastSoloAttempt = ? WHERE id = ?').run(Date.now(), first.id);
     }
@@ -356,6 +370,24 @@ async function refreshReddit(feeds: FeedRecord[], options: RefreshOptions): Prom
   for (const group of redditGroups(valid)) await refreshGroup(group);
   if (readDiscoverySettings().enabled) {
     reconcileTrials(Date.now());
+    // Validate at most two candidates per full refresh. No graph means no extra Redlib calls.
+    const slots = !blocked && redlibUrl() ? freeTrialSlots() : 0;
+    if (slots) {
+      const picks = drawCandidates(listCandidates(Date.now()), Math.min(2, slots));
+      for (const { sub } of picks) {
+        await pace();
+        try {
+          await startTrial(sub, options.pageFetcher);
+        } catch (err) {
+          if (err instanceof DiscoveryConflict) continue;
+          if (!(err instanceof SidebarUnavailable)) throw err;
+          if (err.cause instanceof HttpStatusError && [403, 429].includes(err.cause.status)) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+    }
     const trials = getDb().prepare('SELECT * FROM Feed WHERE discovery=1 AND isActive=1 ORDER BY url').all() as FeedRecord[];
     const pending = trials.map((feed) => ({ ...feed, ...parseSubredditFeedUrl(feed.url)! }));
     for (let i = 0; i < pending.length; i += TRIAL_GROUP_SIZE) await refreshGroup(pending.slice(i, i + TRIAL_GROUP_SIZE));
