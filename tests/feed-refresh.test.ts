@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { refreshSingleFeed, refreshAllFeeds } from '../src/lib/feed-refresh';
 import type { ParsedFeed } from '../src/lib/rss-fetcher';
 import { resetDb, createFeed, createTrial, itemsOf, itemByGuid, countItems, feedRow } from './helpers';
-import { MAX_ITEMS_PER_FEED } from '../src/lib/constants';
+import { MAX_ITEMS_PER_FEED, REDDIT_GROUP_SIZE } from '../src/lib/constants';
 import { LISTING_HTML, RSS_ITEMS } from './fixtures/redlib';
 import { CHANNEL_ID, CHANNEL_URL, playlistPage, rssItem, seedVideos, statsAnswer, video } from './fixtures/youtube';
 import { getDb } from '../src/db';
@@ -76,15 +76,15 @@ it('paces tiers and gives a repeatedly missed feed one solo attempt per day', as
 
 it('stops after a blocked group, without counting skipped feeds as backend failures', async () => {
   process.env.REDLIB_URL = REDLIB;
-  for (let i = 0; i < 13; i++) createFeed({ sourceKind: 'REDDIT', url: `https://www.reddit.com/r/sub${i}/` });
+  for (let i = 0; i < REDDIT_GROUP_SIZE + 1; i++) createFeed({ sourceKind: 'REDDIT', url: `https://www.reddit.com/r/sub${i}/` });
   createFeed({ url: 'https://example.com/rss' });
   const fetcher = vi.fn(async (url: string) => {
     if (url.startsWith(REDLIB)) throw new HttpStatusError(429);
     return { items: [] };
   });
-  expect(await refreshAllFeeds({ fetcher })).toEqual({ refreshed: 1, newItems: 0, failed: 13 });
+  expect(await refreshAllFeeds({ fetcher })).toEqual({ refreshed: 1, newItems: 0, failed: REDDIT_GROUP_SIZE + 1 });
   expect(fetcher).toHaveBeenCalledTimes(2);
-  expect(getDb().prepare('SELECT count(*) AS n FROM Feed WHERE fetchErrorCount=1').get()).toEqual({ n: 12 });
+  expect(getDb().prepare('SELECT count(*) AS n FROM Feed WHERE fetchErrorCount=1').get()).toEqual({ n: REDDIT_GROUP_SIZE });
 });
 
 it('keeps aggregate listings separate because their posts belong to other subreddits', async () => {
