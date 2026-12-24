@@ -187,7 +187,10 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
   const youTubeId = kind === 'youtube' ? extractYouTubeId(item.link) : media?.url ? extractYouTubeId(media.url) : null;
   const rym = isRym ? parseRymMusicRec(item) : null;
   const shownTitle = rym ? rym.albumTitle : item.title;
-  const summary = !rym && item.summary ? summaryExcerpt(item.summary) : null;
+  // For direct YouTube links the summary is a video description. A Reddit embed has its own post text.
+  const text = rym ? null : item.summary?.trim();
+  const videoDescription = kind === 'youtube' && !!youTubeId && !!text;
+  const summary = text && !videoDescription ? summaryExcerpt(text) : null;
   const name = item.feedName || (isRym ? 'Rate Your Music' : 'Unknown');
   const meta = (sourceName: Child) => (
     <div class="meta">
@@ -267,6 +270,11 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
           <RedditImages images={media.images} />
         ) : (
           youTubeId && <YouTubeFacade id={youTubeId} title={item.title} />
+        )}
+        {videoDescription && (
+          <button data-act="more" data-id={item.id} aria-expanded="false" class="more">
+            Show description
+          </button>
         )}
         {media?.url && !youTubeId && <LinkOut url={media.url} />}
         <div class="acts">

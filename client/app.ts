@@ -417,21 +417,20 @@ async function cardMutation(btn: HTMLButtonElement, card: HTMLElement, kind: 'sa
   }
 }
 
-// A card carries a summary excerpt. "More" fetches the whole text once (kept per item) and shows it in place of the
-// excerpt, in a panel that scrolls on its own once the card would pass 3× its collapsed height, so the next card
-// is always a short swipe away. The panel sits outside the card's link, so reading it never opens the article.
-// "Less" puts the excerpt back and scrolls the card's top into view if it went under the nav.
+// Fetch the whole text once per item. Article excerpts are replaced in place; YouTube descriptions
+// start fully collapsed and open below the player. Both panels stay outside the card's link.
 const fullSummaries = new Map<string, string>();
 const EXPANDED_CARD_FACTOR = 3;
 
 async function toggleSummary(btn: HTMLButtonElement, card: HTMLElement) {
-  const excerpt = $('.sum', card)!;
+  const excerpt = $('.sum', card);
   let full = $('.sum-full', card);
-  if (btn.getAttribute('aria-expanded') === 'true') {
-    excerpt.hidden = false;
-    full!.hidden = true;
+  if (full && !full.hidden) {
+    full.hidden = true;
     btn.setAttribute('aria-expanded', 'false');
-    btn.textContent = 'More';
+    btn.textContent = excerpt ? 'More' : 'Show description';
+    if (!excerpt) return;
+    excerpt.hidden = false;
     const navBottom = $('[data-testid="nav-bar"]')?.getBoundingClientRect().bottom ?? 0;
     const top = card.getBoundingClientRect().top;
     if (top < navBottom) window.scrollBy(0, top - navBottom - 8);
@@ -451,12 +450,13 @@ async function toggleSummary(btn: HTMLButtonElement, card: HTMLElement) {
       }
       // The excerpt's space plus (factor − 1) collapsed cards, so the expanded card is at most factor × as tall.
       const height = (el: HTMLElement) => el.getBoundingClientRect().height;
-      const cap = height(excerpt) + (EXPANDED_CARD_FACTOR - 1) * height(card);
+      const cap = (excerpt ? height(excerpt) : 0) + (EXPANDED_CARD_FACTOR - 1) * height(card);
       full = document.createElement('div');
       full.className = 'sum-full';
       full.style.maxHeight = `${cap}px`;
       full.textContent = text;
-      $('a.cl', card)!.after(full);
+      if (excerpt) btn.before(full);
+      else btn.after(full);
     } catch {
       btn.textContent = 'Retry';
       return;
@@ -467,9 +467,9 @@ async function toggleSummary(btn: HTMLButtonElement, card: HTMLElement) {
     full.hidden = false;
     full.scrollTop = 0;
   }
-  excerpt.hidden = true;
+  if (excerpt) excerpt.hidden = true;
   btn.setAttribute('aria-expanded', 'true');
-  btn.textContent = 'Less';
+  btn.textContent = excerpt ? 'Less' : 'Hide description';
 }
 
 /** Move the sort highlight right away: Hot/New in the segmented control, Random on the Shuffle button. */

@@ -156,7 +156,7 @@ pagesRouter.get('/_f/items', (c) => {
   return c.html(<FeedItemsChunk {...data} query={sp} now={new Date()} topics={listTopics()} />);
 });
 
-/** A card's whole summary, as plain text, for its More button (cards only carry an excerpt). */
+/** Full article summary or video description, fetched as plain text on expansion. */
 pagesRouter.get('/_f/summary/:id', (c) => {
   const summary = getItemSummary(c.req.param('id'));
   if (summary === undefined) return c.text('Not found', 404);

@@ -292,6 +292,8 @@ describe('Reddit cards', () => {
 
   it("gives a YouTube link post the YouTube player, and another link post a link to its site", async () => {
     let body = await redditPost({ url: 'https://youtu.be/OpG_9PRNzOA' });
+    expect(body).toContain('<p class="sum">Post text</p>');
+    expect(body).not.toContain('Show description');
     expect(body).toMatch(/<div class="yt-box [^"]*"><button type="button" data-act="yt" data-id="OpG_9PRNzOA"/);
     resetDb();
     body = await redditPost({ url: 'https://www.example.org/article' });
@@ -483,6 +485,23 @@ describe('summaries', () => {
     getDb().prepare('UPDATE "FeedItem" SET "summary" = ? WHERE "id" = ?').run('Short one.', ids[1].id);
     return ids.map((r) => r.id);
   };
+
+  it('starts short and long YouTube descriptions collapsed, with no toggle for empty descriptions', async () => {
+    const feed = createFeed({ url: 'https://www.youtube.com/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw', sourceKind: 'YOUTUBE' });
+    seedItems(feed.id, 4);
+    const update = getDb().prepare('UPDATE FeedItem SET link = ?, summary = ? WHERE guid = ?');
+    [long, 'Short one.', '  ', null].forEach((summary, i) => {
+      update.run(`https://www.youtube.com/watch?v=e2eVideo00${i}`, summary, `item-${feed.id}-${i}`);
+    });
+    const { body } = await html('/?sort=new');
+    expect(body.match(/data-act="yt"/g)).toHaveLength(4);
+    expect(body).not.toContain('Short one.');
+    expect(body).not.toContain('w0 w1');
+    const buttons = [...body.matchAll(/data-act="more" data-id="([^"]+)" aria-expanded="false"[^>]*>Show description</g)];
+    expect(buttons).toHaveLength(2);
+    expect((await html(`/_f/summary/${buttons[0][1]}`)).body).toContain('w119');
+    expect((await html(`/_f/summary/${buttons[1][1]}`)).body).toBe('Short one.');
+  });
 
   it('cards carry a 60-word excerpt, and a cut one gets a More button with the item id', async () => {
     const [longId] = await seedSummaries();

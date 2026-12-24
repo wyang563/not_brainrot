@@ -261,7 +261,7 @@ export function listFeedItems(q: FeedItemsQuery): FeedItemsPage {
   };
 }
 
-/** The whole stored summary of one item; cards only carry an excerpt. `undefined` if there is no such item. */
+/** Full text for an expandable summary or description. `undefined` if there is no such item. */
 export function getItemSummary(id: string): string | null | undefined {
   const row = getDb().prepare('SELECT "summary" FROM "FeedItem" WHERE "id" = ?').get(id) as { summary: string | null } | undefined;
   return row && row.summary;
