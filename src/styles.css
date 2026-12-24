@@ -171,9 +171,48 @@ button { -webkit-user-select: none; user-select: none; }
 .yt:active .yt-play, .yt:hover .yt-play { background: #f00; }
 /* YouTube's minimum player size is 200×200 (an iPhone card's 16:9 box is ~187 px tall); the thumbnail crops. */
 .yt-box { min-height: 200px; }
-/* The one layer player, laid over the playing card's .yt-box by client/youtube.ts; under the sticky nav (z-40). */
-.yt-layer { position: absolute; z-index: 30; overflow: hidden; border-radius: .375rem; }
-.yt-layer iframe { display: block; border: 0; }
+.yt-actions { @apply flex flex-wrap items-center gap-x-3 font-pixel text-lg text-primary; }
+.yt-actions button { min-height: 40px; }
+.yt-actions [data-act='landscape'] { @apply ml-auto inline-flex items-center gap-2; }
+.yt-actions [data-act='landscape']::before {
+  content: ''; width: 16px; height: 12px; border: 2px solid currentColor;
+  --corners: linear-gradient(90deg, #000 5px, transparent 5px 11px, #000 11px),
+             linear-gradient(#000 4px, transparent 4px 8px, #000 8px);
+  -webkit-mask: var(--corners);
+  -webkit-mask-composite: source-in;
+  mask: var(--corners);
+  mask-composite: intersect;
+}
+/* Both players stay mounted outside the clipped card. Only the stage changes geometry. */
+.yt-stage { position: absolute; z-index: 30; display: flex; overflow: hidden; background: black; }
+.yt-layer, .yt-fallback { flex: 1; min-width: 0; height: 100%; }
+.yt-rail button:focus-visible { @apply outline outline-1 outline-primary; outline-offset: -3px; }
+.yt-stage iframe { display: block; border: 0; width: 100%; height: 100%; }
+.yt-rail { display: none; }
+html.yt-wide, .yt-wide body { overflow: hidden; overscroll-behavior: none; }
+.yt-wide .yt-stage {
+  position: fixed; z-index: 65; top: 50%; left: 50%; width: 100vw; height: 100vh; height: 100dvh;
+  transform: translate(-50%, -50%);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+/* Keep Close and Flip beside the iframe, clear of YouTube's own controls. */
+.yt-wide .yt-rail { display: flex; flex-direction: column; justify-content: space-between; flex: 0 0 46px; }
+.yt-rail button { @apply flex items-center justify-center h-14 active:text-primary; }
+.yt-rail svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; }
+@media (orientation: portrait) {
+  .yt-wide .yt-stage {
+    width: 100vh; width: 100dvh; height: 100vw;
+    transform: translate(-50%, -50%) rotate(90deg);
+    padding: env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) env(safe-area-inset-top);
+  }
+  .yt-wide .yt-stage.flipped {
+    transform: translate(-50%, -50%) rotate(-90deg);
+    padding: env(safe-area-inset-left) env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom);
+  }
+}
+@media (orientation: landscape) {
+  .yt-rail [data-act='flip-landscape'] { display: none; }
+}
 
 /* The Redlib sheet (a post with its comments, or a live subreddit): full screen, above the nav. */
 .viewer { position: fixed; inset: 0; z-index: 55; display: flex; flex-direction: column; @apply bg-background; padding-top: env(safe-area-inset-top); overscroll-behavior: contain; }

@@ -2,7 +2,10 @@
 // swaps views in place (with a small cache standing in for React Query), runs card actions, infinite scroll and the
 // forms.
 
-import { holdAutoplay, initYouTube, playerLive, scheduleAutoplay, stopPlayer, stopPlayerIn, tapVideo, toggleAutoplay, watchVideos } from './youtube';
+import {
+  closeLandscape, flipLandscape, holdAutoplay, initYouTube, openLandscape, playerLive, scheduleAutoplay,
+  stopPlayer, stopPlayerIn, tapVideo, toggleAutoplay, watchVideos,
+} from './youtube';
 import { maybeBackgroundSyncLocation } from './led-location';
 import { cleanUrl } from '../src/lib/archive';
 import { parseYouTubeChannelUrl } from '../src/lib/youtube-api';
@@ -158,6 +161,8 @@ function prefetch(href: string) {
 const openManageSections = new Set<string>();
 
 function swap(html: string, scroll: number | null) {
+  // A pending feed request can finish after the user enters Landscape.
+  requestCloseLandscape();
   const rows = $$('.pill-row').map((r) => r.scrollLeft);
   const sections = $$<HTMLDetailsElement>('[data-manage-section]', app);
   if (sections.length) {
@@ -240,8 +245,11 @@ async function navigate(href: string, opts: { push?: boolean; scroll?: number | 
   } catch {
     if (token !== navToken) return;
     const list = $('.feed-items');
-    if (list) list.innerHTML = emptyState('Failed to load feed.');
-    else location.href = url.pathname + url.search;
+    if (list) {
+      requestCloseLandscape();
+      stopPlayerIn(list);
+      list.innerHTML = emptyState('Failed to load feed.');
+    } else location.href = url.pathname + url.search;
   } finally {
     if (token === navToken) loading(false);
   }
@@ -362,6 +370,8 @@ function openTab(url: string) {
 
 /** Take a card out of the list right away, leaving a marker so it can be put back on failure. */
 function detachCard(card: HTMLElement): Comment {
+  // A pending trial dismissal can retire another card while its video is open.
+  requestCloseLandscape(card);
   // A card that comes back after a failure shows its thumbnail, not a reloading player.
   stopPlayerIn(card);
   const marker = document.createComment('card');
@@ -456,7 +466,7 @@ async function toggleSummary(btn: HTMLButtonElement, card: HTMLElement) {
       full.style.maxHeight = `${cap}px`;
       full.textContent = text;
       if (excerpt) btn.before(full);
-      else btn.after(full);
+      else btn.closest('.yt-actions')!.after(full);
     } catch {
       btn.textContent = 'Retry';
       return;
@@ -655,6 +665,14 @@ function openModal(name: string): HTMLElement {
 function closeModal(modal: HTMLElement) {
   modal.hidden = true;
   document.documentElement.style.overflow = '';
+}
+
+// One history entry lets a swipe back close the landscape player without swapping the feed.
+let landscapePushed = false;
+
+function requestCloseLandscape(container?: HTMLElement) {
+  if (!landscapePushed || !closeLandscape(container)) return;
+  history.back();
 }
 
 // ---------- Redlib sheet ----------
@@ -965,6 +983,16 @@ document.addEventListener('click', (e) => {
       return;
     case 'yt':
       return tapVideo(btn);
+    case 'landscape':
+      if (!landscapePushed && openLandscape(btn)) {
+        history.pushState({ ...history.state, landscape: true }, '');
+        landscapePushed = true;
+      }
+      return;
+    case 'flip-landscape':
+      return flipLandscape();
+    case 'close-landscape':
+      return requestCloseLandscape();
     case 'autoplay':
       return toggleAutoplay();
     case 'more':
@@ -1038,6 +1066,7 @@ document.addEventListener('submit', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  if (landscapePushed) return requestCloseLandscape();
   if (viewerOpen()) return requestCloseViewer();
   const open = $$<HTMLElement>('[data-modal]').find((m) => !m.hidden);
   if (open) return closeModal(open);
@@ -1063,14 +1092,19 @@ document.addEventListener(
 );
 
 window.addEventListener('popstate', (e) => {
+  if (landscapePushed) {
+    landscapePushed = false;
+    closeLandscape();
+    return;
+  }
   // Back from the sheet: close it and leave the feed (and its scroll position) alone.
   if (viewerPushed) {
     viewerPushed = false;
     closeViewer();
     return;
   }
-  // Forward (or a reload) onto the sheet's old entry: nothing to show.
-  if ((e.state as { viewer?: boolean } | null)?.viewer) return;
+  // Forward onto an old overlay entry should not reload the feed.
+  if (e.state?.viewer || e.state?.landscape) return;
   void navigate(location.href, { push: false, scroll: (e.state as { y?: number } | null)?.y ?? 0 });
 });
 
@@ -1090,7 +1124,7 @@ if (Date.now() - renderedAt > 5_000) {
   const before = app.innerHTML;
   holdAutoplay(
     load(bootKey, true).then((html) => {
-      if (app.innerHTML === before && window.scrollY < 40 && !viewerOpen()) swap(html, null);
+      if (app.innerHTML === before && window.scrollY < 40 && !viewerOpen() && !playerLive()) swap(html, null);
     }),
   );
 }

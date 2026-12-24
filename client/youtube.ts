@@ -35,6 +35,7 @@ declare global {
   }
 }
 
+const FLIP_KEY = 'nr-yt-flip';
 const AUTOPLAY_KEY = 'nr-autoplay'; // localStorage: 'off' when switched off; absent means on
 const AUTOPLAY_SETTLE_MS = 100; // scrolling must rest this long before a video starts (or fire scrollend)
 // A glide after the finger lifts that has slowed below GLIDE_PX_PER_MS for GLIDE_MS picks before it fully stops.
@@ -45,18 +46,22 @@ const PLAYER_TIMEOUT_MS = 5_000; // the API and its player must be ready by then
 let autoplayOn = localStorage.getItem(AUTOPLAY_KEY) !== 'off';
 /**
  * The one video, set before it starts (so a video waiting for the API is already "the" video, and stopping it
- * cancels the wait): its box, its ID, how it started, and (per-card) its button and frame.
+ * cancels the wait): its box, its ID, how it started, and its temporary fallback frame, if any.
  */
 let current: {
   box: HTMLElement;
   id: string;
   autoplayed: boolean;
-  card?: { btn: HTMLElement; frame: HTMLIFrameElement };
+  fallback?: HTMLIFrameElement;
 } | null = null;
 let mode: 'idle' | 'loading' | 'api' | 'frames' = 'idle';
 let yt: YTPlayer | null = null;
 let ytReady = false; // the player's onReady fired; before it, its methods don't exist
+let stage: HTMLElement | null = null;
 let layer: HTMLElement | null = null;
+let landscape: { opener: HTMLButtonElement; top: number } | null = null;
+// Resize/IntersectionObserver callbacks after exit must not replace the user's choice.
+let resumedAtY: number | null = null;
 const resumeAt = new Map<string, number>(); // video ID → whole seconds
 const failed = new Set<string>(); // video IDs that errored in the layer player; they use per-card players
 /**
@@ -76,6 +81,82 @@ let slowSince = 0; // when the glide went below GLIDE_PX_PER_MS (0: it hasn't)
 let timing: { id: string; at: number; wait: number } | null = null;
 
 const navBar = () => document.querySelector<HTMLElement>('[data-testid="nav-bar"]');
+
+// The API host and temporary iframe are siblings. Moving a live iframe between the feed
+// and a fullscreen container would reload it, and a card's clip-path would crop it.
+function playerStage(): HTMLElement {
+  if (stage) return stage;
+  stage = document.createElement('div');
+  stage.className = 'yt-stage';
+  stage.hidden = true;
+  stage.classList.toggle('flipped', localStorage.getItem(FLIP_KEY) === '1');
+  stage.innerHTML = `
+    <div class="yt-layer" hidden></div>
+    <div class="yt-rail">
+      <button data-act="close-landscape" aria-label="Close landscape" title="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M5 19L19 5"/></svg>
+      </button>
+      <button data-act="flip-landscape" aria-label="Flip landscape" title="Flip">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M21 20v-6h-6M4 10a8 8 0 0 1 15-2M20 14A8 8 0 0 1 5 16"/></svg>
+      </button>
+    </div>`;
+  layer = stage.querySelector('.yt-layer');
+  document.body.appendChild(stage);
+  return stage;
+}
+
+/** Expand the playing frame in place, or start this thumbnail in the tap gesture. */
+export function openLandscape(opener: HTMLButtonElement): boolean {
+  const box = opener.closest('article')?.querySelector<HTMLElement>('.yt-box');
+  if (!box || landscape || blocked()) return false;
+  clearTimeout(settleTimer);
+  if (current?.box !== box) play(box, false);
+  if (!current || current.box !== box) return false;
+  // An autoplay pick may still be waiting on the API, with no iframe to show yet.
+  if (!current.fallback && mode === 'loading') {
+    current.autoplayed = false;
+    playInCard();
+  }
+  const el = playerStage();
+  landscape = { opener, top: box.getBoundingClientRect().top };
+  el.removeAttribute('style');
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-label', 'Landscape video');
+  document.documentElement.classList.add('yt-wide');
+  document.getElementById('app')!.inert = true;
+  el.querySelector<HTMLButtonElement>('[data-act="close-landscape"]')!.focus({ preventScroll: true });
+  return true;
+}
+
+export function flipLandscape(): void {
+  if (!landscape || !stage) return;
+  const flipped = stage.classList.toggle('flipped');
+  try {
+    localStorage.setItem(FLIP_KEY, flipped ? '1' : '0');
+  } catch {
+    // Storage can be unavailable in private browsing. The current rotation still works.
+  }
+}
+
+/** Restore the card's viewport position even if media above it loaded while watching. */
+export function closeLandscape(container?: HTMLElement): boolean {
+  if (!landscape || !stage || (container && !container.contains(landscape.opener))) return false;
+  const { opener, top } = landscape;
+  landscape = null;
+  document.documentElement.classList.remove('yt-wide');
+  document.getElementById('app')!.inert = false;
+  stage.removeAttribute('role');
+  stage.removeAttribute('aria-modal');
+  stage.removeAttribute('aria-label');
+  if (current?.box.isConnected) {
+    window.scrollBy(0, current.box.getBoundingClientRect().top - top);
+    resumedAtY = window.scrollY;
+    placeLayer();
+    opener.focus({ preventScroll: true });
+  }
+  return true;
+}
 
 // ---------- exports (called from app.ts) ----------
 
@@ -137,6 +218,8 @@ export function watchVideos(): void {
  * GLIDE_MS: on iPhone the last stretch of a glide creeps for a long time before it stops.
  */
 function onScroll(): void {
+  if (landscape) return;
+  if (resumedAtY !== null && window.scrollY !== resumedAtY) resumedAtY = null;
   const now = performance.now();
   const speed = Math.abs(window.scrollY - lastScroll.y) / Math.max(now - lastScroll.at, 1);
   lastScroll = { y: window.scrollY, at: now };
@@ -193,13 +276,15 @@ export function tapVideo(btn: HTMLElement): void {
  */
 export function stopPlayer(): void {
   if (!current) return;
-  if (current.card) {
-    current.card.frame.replaceWith(current.card.btn);
+  if (current.fallback) {
+    current.fallback.remove();
   } else {
     savePosition();
     if (yt && ytReady) yt.pauseVideo();
     if (layer) layer.hidden = true;
   }
+  if (stage) stage.hidden = true;
+  resumedAtY = null;
   current = null;
 }
 
@@ -223,7 +308,7 @@ export function playerLive(): boolean {
  */
 function autoplayPick(): void {
   placeLayer();
-  if (!autoplayOn || autoplayHolds > 0 || document.hidden || blocked()) return;
+  if (landscape || resumedAtY !== null || !autoplayOn || autoplayHolds > 0 || document.hidden || blocked()) return;
   const top = navBar()?.getBoundingClientRect().bottom ?? 0;
   const bottom = window.innerHeight;
   let best: HTMLElement | null = null;
@@ -258,7 +343,7 @@ function play(box: HTMLElement, autoplayed: boolean): void {
 
 // ---------- the per-card player (fallback) ----------
 
-/** The old player for `current`: an iframe in place of its thumbnail button (`mute=1` when autoplayed). */
+/** A temporary iframe over this card's thumbnail (`mute=1` when autoplayed). */
 function playInCard(): void {
   const btn = current?.box.querySelector<HTMLElement>('[data-act="yt"]');
   if (!current || !btn) return;
@@ -267,9 +352,12 @@ function playInCard(): void {
   iframe.title = btn.getAttribute('aria-label') ?? 'YouTube video';
   iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
   iframe.allowFullscreen = true;
-  iframe.className = 'absolute inset-0 w-full h-full border-0';
-  btn.replaceWith(iframe);
-  current.card = { btn, frame: iframe };
+  iframe.className = 'yt-fallback';
+  const el = playerStage();
+  current.fallback = iframe;
+  el.prepend(iframe);
+  el.hidden = false;
+  placeLayer();
 }
 
 // ---------- the layer player ----------
@@ -280,12 +368,8 @@ function playInCard(): void {
  */
 function playInLayer(): void {
   if (!current) return;
-  if (!layer) {
-    layer = document.createElement('div');
-    layer.className = 'yt-layer';
-    document.body.appendChild(layer);
-  }
-  layer.hidden = false;
+  playerStage().hidden = false;
+  layer!.hidden = false;
   placeLayer();
   const start = resumeAt.get(current.id) ?? 0;
   if (!yt) createPlayer(start);
@@ -303,7 +387,7 @@ function loadApi(): void {
   window.onYouTubeIframeAPIReady = () => {
     if (mode !== 'loading') return;
     mode = 'api';
-    if (current && !current.card) playInLayer();
+    if (current && !current.fallback) playInLayer();
   };
   const script = document.createElement('script');
   script.src = 'https://www.youtube.com/iframe_api';
@@ -324,7 +408,7 @@ function fallBack(): void {
   if (mode === 'frames') return;
   mode = 'frames';
   if (layer) layer.hidden = true;
-  if (current && !current.card) playInCard();
+  if (current && !current.fallback) playInCard();
 }
 
 /**
@@ -346,13 +430,13 @@ function createPlayer(start: number): void {
       onReady: () => {
         ytReady = true;
         if (mode === 'frames') return player.pauseVideo(); // timed out meanwhile
-        if (!current || current.card) return player.pauseVideo();
+        if (!current || current.fallback) return player.pauseVideo();
         if (current.id !== created) player.loadVideoById({ videoId: current.id, startSeconds: resumeAt.get(current.id) ?? 0 });
       },
       onError: onPlayerError,
       onStateChange: (e) => {
         // 1: playing. Read with Safari's Web Inspector: is the lag our wait or YouTube's start?
-        if (e.data !== 1 || !current || current.card || timing?.id !== current.id) return;
+        if (e.data !== 1 || !current || current.fallback || timing?.id !== current.id) return;
         console.info(`[yt] ${current.id}: ${timing.wait} ms after the last scroll, playing ${Math.round(performance.now() - timing.at)} ms later`);
         timing = null;
       },
@@ -368,7 +452,7 @@ function createPlayer(start: number): void {
  * arrive after the next load), remember it and play it per-card instead, with YouTube's own error screen and link.
  */
 function onPlayerError(): void {
-  if (!current || current.card || !yt || yt.getVideoData().video_id !== current.id) return;
+  if (!current || current.fallback || !yt || yt.getVideoData().video_id !== current.id) return;
   failed.add(current.id);
   play(current.box, current.autoplayed);
 }
@@ -386,18 +470,18 @@ function onAutoplayBlocked(): void {
 
 /** Put the layer exactly over the playing box, in page coordinates, so it scrolls with the page natively. */
 function placeLayer(): void {
-  if (!layer || layer.hidden || !current || current.card) return;
+  if (!stage || stage.hidden || !current || landscape) return;
   const r = current.box.getBoundingClientRect();
   if (!r.width) return; // a card skipped by content-visibility: keep the last place
-  layer.style.top = `${r.top + window.scrollY}px`;
-  layer.style.left = `${r.left + window.scrollX}px`;
-  layer.style.width = `${r.width}px`;
-  layer.style.height = `${r.height}px`;
+  stage.style.top = `${r.top + window.scrollY}px`;
+  stage.style.left = `${r.left + window.scrollX}px`;
+  stage.style.width = `${r.width}px`;
+  stage.style.height = `${r.height}px`;
 }
 
 /** Remember where the layer video is, in whole seconds (an ended video starts over). */
 function savePosition(): void {
-  if (!yt || !ytReady || !current || current.card) return;
+  if (!yt || !ytReady || !current || current.fallback) return;
   if (yt.getPlayerState() === 0) resumeAt.delete(current.id);
   else resumeAt.set(current.id, Math.floor(yt.getCurrentTime()));
 }

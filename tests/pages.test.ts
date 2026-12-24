@@ -293,10 +293,12 @@ describe('Reddit cards', () => {
   it("gives a YouTube link post the YouTube player, and another link post a link to its site", async () => {
     let body = await redditPost({ url: 'https://youtu.be/OpG_9PRNzOA' });
     expect(body).toContain('<p class="sum">Post text</p>');
+    expect(body).toContain('data-act="landscape"');
     expect(body).not.toContain('Show description');
     expect(body).toMatch(/<div class="yt-box [^"]*"><button type="button" data-act="yt" data-id="OpG_9PRNzOA"/);
     resetDb();
     body = await redditPost({ url: 'https://www.example.org/article' });
+    expect(body).not.toContain('data-act="landscape"');
     expect(body).toContain('<a class="ext" href="https://www.example.org/article" target="_blank" rel="noopener noreferrer">example.org ↗</a>');
   });
 
@@ -495,6 +497,7 @@ describe('summaries', () => {
     });
     const { body } = await html('/?sort=new');
     expect(body.match(/data-act="yt"/g)).toHaveLength(4);
+    expect(body.match(/data-act="landscape"/g)).toHaveLength(4);
     expect(body).not.toContain('Short one.');
     expect(body).not.toContain('w0 w1');
     const buttons = [...body.matchAll(/data-act="more" data-id="([^"]+)" aria-expanded="false"[^>]*>Show description</g)];

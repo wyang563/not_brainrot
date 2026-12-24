@@ -126,26 +126,36 @@ function youtubeMusicSearchUrl(albumTitle: string): string {
   return `https://music.youtube.com/search?q=${albumTitle.trim().split(/\s+/).map(encodeURIComponent).join('+')}`;
 }
 
-function YouTubeFacade({ id, title }: { id: string; title: string }) {
+function YouTubeFacade({ id, title, descriptionId }: { id: string; title: string; descriptionId?: string }) {
   return (
-    <div class="yt-box mt-2 aspect-video w-full overflow-hidden bg-muted relative">
-      <button
-        type="button"
-        data-act="yt"
-        data-id={id}
-        aria-label={`Play: ${title}`}
-        class="yt absolute inset-0 w-full h-full"
-      >
-        <img
-          src={`https://i.ytimg.com/vi/${id}/hqdefault.jpg`}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          class="absolute inset-0 w-full h-full object-cover"
-        />
-        <span class="yt-play" aria-hidden="true"></span>
-      </button>
-    </div>
+    <>
+      <div class="yt-box mt-2 aspect-video w-full overflow-hidden bg-muted relative">
+        <button
+          type="button"
+          data-act="yt"
+          data-id={id}
+          aria-label={`Play: ${title}`}
+          class="yt absolute inset-0 w-full h-full"
+        >
+          <img
+            src={`https://i.ytimg.com/vi/${id}/hqdefault.jpg`}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            class="absolute inset-0 w-full h-full object-cover"
+          />
+          <span class="yt-play" aria-hidden="true"></span>
+        </button>
+      </div>
+      <div class="yt-actions">
+        {descriptionId && (
+          <button data-act="more" data-id={descriptionId} aria-expanded="false" class="more">
+            Show description
+          </button>
+        )}
+        <button data-act="landscape" aria-haspopup="dialog">Landscape</button>
+      </div>
+    </>
   );
 }
 
@@ -269,12 +279,7 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
         ) : media?.images.length ? (
           <RedditImages images={media.images} />
         ) : (
-          youTubeId && <YouTubeFacade id={youTubeId} title={item.title} />
-        )}
-        {videoDescription && (
-          <button data-act="more" data-id={item.id} aria-expanded="false" class="more">
-            Show description
-          </button>
+          youTubeId && <YouTubeFacade id={youTubeId} title={item.title} descriptionId={videoDescription ? item.id : undefined} />
         )}
         {media?.url && !youTubeId && <LinkOut url={media.url} />}
         <div class="acts">

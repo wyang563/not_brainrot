@@ -484,17 +484,48 @@ INSERT INTO FeedItem (id,feedId,guid,title,link,publishedAt,sourceRank,fetchedAt
   const tap = (p, i) => p.evaluate((i) => document.querySelectorAll('.yt-box')[i].querySelector('button').click(), i);
   const calls = (p) => p.evaluate(() => window.__yt?.calls ?? []);
   const last = async (p) => (await calls(p)).at(-1);
-  const cardFrames = (p) => p.$$eval('.yt-box iframe', (fs) => fs.map((f) => f.src));
+  const cardFrames = (p) => p.$$eval('.yt-stage .yt-fallback', (fs) => fs.map((f) => f.src));
   /** Whether the layer shows, and how far it is from box i (max of the four edges, px). */
   const layerOn = (p, i) =>
     p.evaluate((i) => {
       const l = document.querySelector('.yt-layer');
-      if (!l || l.hidden) return { shown: false };
+      if (!l || l.hidden || l.closest('[hidden]')) return { shown: false };
       const a = l.getBoundingClientRect();
       const b = document.querySelectorAll('.yt-box')[i].getBoundingClientRect();
       return { shown: true, off: Math.max(...['top', 'left', 'width', 'height'].map((k) => Math.abs(a[k] - b[k]))), frames: l.querySelectorAll('iframe').length };
     }, i);
   const fire = (p, event, arg) => p.evaluate(([event, arg]) => window.__yt.player.o.events[event](arg), [event, arg]);
+
+  // Landscape keeps the iframe in its original parent, so neither player should navigate or restart.
+  async function checkLandscape(p, index, selector, back) {
+    const open = p.locator('[data-act=landscape]').nth(index);
+    const frame = p.locator(selector);
+    const before = await p.evaluate(() => scrollY);
+    const player = await frame.evaluateHandle((el) => el.contentWindow);
+    const previous = await calls(p);
+    await open.tap();
+    const stage = p.getByRole('dialog', { name: 'Landscape video' });
+    await stage.waitFor();
+    assert.equal(await p.locator('#app').evaluate((el) => el.inert), true);
+    const bounds = await frame.boundingBox();
+    assert.ok(bounds.height > bounds.width && bounds.width >= 200, JSON.stringify(bounds));
+    const flip = stage.getByRole('button', { name: 'Flip landscape' });
+    const flipped = await stage.evaluate((el) => el.classList.contains('flipped'));
+    await flip.tap();
+    assert.equal(await stage.evaluate((el) => el.classList.contains('flipped')), !flipped);
+    assert.equal(await p.evaluate(() => localStorage.getItem('nr-yt-flip')), flipped ? '0' : '1');
+    await settle(p, 200);
+    if (back) await p.goBack();
+    else await stage.getByRole('button', { name: 'Close landscape' }).tap();
+    await stage.waitFor({ state: 'hidden' });
+    await settle(p, 200);
+    assert.equal(await frame.evaluate((el, win) => el.contentWindow === win, player), true);
+    assert.deepEqual(await calls(p), previous);
+    assert.equal(await p.locator('#app').evaluate((el) => el.inert), false);
+    assert.ok(Math.abs((await p.evaluate(() => scrollY)) - before) < 2);
+    assert.equal(await open.evaluate((el) => el === document.activeElement), true);
+    await player.dispose();
+  }
 
   let vp = await videoPage();
   await centre(vp, 0);
@@ -509,6 +540,9 @@ INSERT INTO FeedItem (id,feedId,guid,title,link,publishedAt,sourceRank,fetchedAt
   on = await layerOn(vp, 1);
   assert.ok(on.shown && on.off <= 1 && on.frames === 1, JSON.stringify(on));
   assert.deepEqual(await cardFrames(vp), []);
+  await checkLandscape(vp, 1, '.yt-layer iframe', false);
+  assert.ok((await layerOn(vp, 1)).off <= 1);
+  ok('Landscape and Flip reuse the API player; Close restores the same card');
   await toBottom(vp);
   await settle(vp);
   assert.deepEqual(await last(vp), ['pause']);
@@ -612,16 +646,17 @@ INSERT INTO FeedItem (id,feedId,guid,title,link,publishedAt,sourceRank,fetchedAt
   vp = await videoPage({ api: 'abort' });
   await centre(vp, 0);
   await settle(vp);
-  await vp.waitForFunction(() => document.querySelector('.yt-box iframe'));
+  await vp.waitForFunction(() => document.querySelector('.yt-stage .yt-fallback'));
   frames = await cardFrames(vp);
   assert.ok(frames.length === 1 && frames[0].includes(vids[0]) && frames[0].includes('mute=1'), String(frames));
-  ok('without the IFrame API, videos play in per-card players');
+  await checkLandscape(vp, 0, '.yt-fallback', true);
+  ok('without the IFrame API, Back restores the original inline fallback frame');
 
   vp = await videoPage({ noReady: true });
   await centre(vp, 0);
   await settle(vp);
   assert.equal((await layerOn(vp, 0)).shown, true);
-  await vp.waitForFunction(() => document.querySelector('.yt-box iframe'), null, { timeout: 7000 });
+  await vp.waitForFunction(() => document.querySelector('.yt-stage .yt-fallback'), null, { timeout: 7000 });
   assert.equal((await layerOn(vp, 0)).shown, false);
   ok('a player that is not ready in 5 s gives way to a per-card player');
 
@@ -634,10 +669,21 @@ INSERT INTO FeedItem (id,feedId,guid,title,link,publishedAt,sourceRank,fetchedAt
   await settle(vp, 300);
   assert.deepEqual(await calls(vp), []);
   assert.deepEqual(await cardFrames(vp), []);
+  ok('a video that scrolled away while the API loaded never starts');
   vp = await videoPage({ delay: 2000 });
   await tap(vp, 0);
   assert.equal((await cardFrames(vp)).length, 1);
-  ok('a video that scrolled away while the API loaded never starts; a tap while it loads plays in the card at once');
+  ok('a tap during API loading starts the inline fallback immediately');
+  vp = await videoPage({ delay: 2000 });
+  await vp.locator('[data-act=landscape]').first().tap();
+  const started = await cardFrames(vp);
+  assert.equal(started.length, 1);
+  assert.ok(started[0].includes(vids[0]), 'Landscape starts the selected video');
+  await vp.getByRole('dialog', { name: 'Landscape video' }).waitFor();
+  await vp.keyboard.press('Escape');
+  await vp.locator('html:not(.yt-wide)').waitFor();
+  assert.equal((await cardFrames(vp)).length, 1);
+  ok('Landscape starts a fallback immediately and Escape returns to the feed');
 
   // A slow glide (finger up, under 0.25 px/ms) toward video 1 switches to it before the scrolling stops; the settle
   // timer alone would wait for the end, since scroll events keep coming.
