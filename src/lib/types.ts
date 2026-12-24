@@ -94,6 +94,30 @@ export interface RedditMedia {
   comments: number | null;
 }
 
+export type MusicRecSource = 'weekly_exploration' | 'bridge' | 'similar' | 'deep_cut';
+
+/** Metadata for a ListenBrainz album recommendation card. Stored as JSON in FeedItem.media. */
+export interface MusicMedia {
+  kind: 'music';
+  releaseGroupMbid: string;
+  artistMbid: string;
+  releaseDate: string | null;
+  coverUrl: string | null;
+  reason: string;
+  source: MusicRecSource;
+  tags?: string[];
+}
+
+export type FeedItemMedia = RedditMedia | MusicMedia;
+
+export function isMusicMedia(media: FeedItemMedia | null | undefined): media is MusicMedia {
+  return Boolean(media && 'kind' in media && media.kind === 'music');
+}
+
+export function isRedditMedia(media: FeedItemMedia | null | undefined): media is RedditMedia {
+  return Boolean(media && !('kind' in media));
+}
+
 export interface FeedItem {
   id: string;
   feedId: string;
@@ -106,7 +130,7 @@ export interface FeedItem {
   feedName?: string;
   feedUrl?: string;
   feedTopics?: Topic[];
-  media?: RedditMedia | null;
+  media?: FeedItemMedia | null;
   /** A YouTube video's upload date (ISO), shown beside the card's time; null otherwise. */
   uploadedAt?: string | null;
 }

@@ -169,6 +169,21 @@ CREATE TABLE IF NOT EXISTS "LedSetting" (
   "value" TEXT NOT NULL,
   "updatedAt" INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS "MusicRecHistory" (
+  "releaseGroupMbid" TEXT NOT NULL PRIMARY KEY,
+  "artistMbid" TEXT NOT NULL,
+  "artistName" TEXT NOT NULL,
+  "albumTitle" TEXT NOT NULL,
+  "shownAt" INTEGER NOT NULL,
+  "source" TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "MusicRecHistory_artistMbid_shownAt_idx" ON "MusicRecHistory"("artistMbid", "shownAt");
+CREATE INDEX IF NOT EXISTS "MusicRecHistory_shownAt_idx" ON "MusicRecHistory"("shownAt");
+CREATE TABLE IF NOT EXISTS "ListenBrainzCache" (
+  "cacheKey" TEXT NOT NULL PRIMARY KEY,
+  "payload" TEXT NOT NULL,
+  "fetchedAt" INTEGER NOT NULL
+);
 `);
   dropLegacyFeedType(conn);
   addTopicPosition(conn);

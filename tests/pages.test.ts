@@ -239,6 +239,36 @@ describe('GET /', () => {
     expect(body).toContain('Radiohead');
     expect(body).toContain('RYM 4.30');
   });
+
+  it('renders the ListenBrainz card variant with cover art, reason and artist+album YouTube Music search', async () => {
+    const feed = createFeed({ name: 'ListenBrainz', url: 'local/listenbrainz_recs', sourceKind: 'LOCAL', topic: 'MUSIC' });
+    const { getDb, cuid } = await import('../src/db');
+    const media = JSON.stringify({
+      kind: 'music',
+      releaseGroupMbid: 'rg-123',
+      artistMbid: 'art-123',
+      releaseDate: '2013-04-08',
+      coverUrl: 'https://coverartarchive.org/release/rel-123/999-250.jpg',
+      reason: 'Connects La Femme & LCD Soundsystem',
+      source: 'bridge',
+      tags: ['coldwave', 'psychedelic'],
+    });
+    getDb()
+      .prepare(
+        `INSERT INTO "FeedItem" ("id", "feedId", "guid", "title", "link", "summary", "author", "publishedAt", "sourceRank", "fetchedAt", "media")
+         VALUES (?, ?, 'lb-rg-rg-123', 'Psycho Tropical Berlin', 'https://musicbrainz.org/release-group/rg-123', 'Connects La Femme & LCD Soundsystem', 'La Femme', ?, 0, ?, ?)`,
+      )
+      .run(cuid(), feed.id, Date.now(), Date.now(), media);
+    const { body } = await html('/');
+    expect(body).toContain('https://coverartarchive.org/release/rel-123/999-250.jpg');
+    expect(body).toContain('Connects La Femme &amp; LCD Soundsystem');
+    expect(body).toContain('coldwave, psychedelic · 2013');
+    expect(body).toContain('data-title="La Femme - Psycho Tropical Berlin"');
+    expect(body).not.toContain('data-testid="rym-search-feed-item-link"');
+    expect(body).toContain('data-testid="youtube-music-feed-item-link"');
+    expect(body).toContain('https://music.youtube.com/search?q=La+Femme+Psycho+Tropical+Berlin');
+    expect(body).not.toContain('data-testid="archive-feed-item-btn"');
+  });
 });
 
 describe('Reddit cards', () => {

@@ -49,4 +49,6 @@ export const REDDIT_SOLO_INTERVAL_MS = 86_400_000;
 
 export const RYM_FEED_URL = 'local/rym_music_recs';
 export const RYM_ITEMS_PER_REFRESH = 30;
+export const LISTENBRAINZ_FEED_URL = 'local/listenbrainz_recs';
+export const LISTENBRAINZ_ITEMS_PER_REFRESH = 30;
 export const STALE_SOURCE_RANK = 10_000;

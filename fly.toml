@@ -8,7 +8,10 @@ primary_region = 'sjc'
 # are Redlib's default settings for every visitor. For a throwaway account's session, use
 # `fly secrets set REDLIB_REDDIT_COOKIE=...` (never put it here).
 # YouTube: `fly secrets set YOUTUBE_API_KEY=...` (never put it here); used for @handle lookups and archive fills.
+# ListenBrainz: `fly secrets set LISTENBRAINZ_TOKEN=...` (never put it here); used for top-release-groups lookups.
 [env]
+  LISTENBRAINZ_USER = 'levelstudios'
+  LISTENBRAINZ_SEEDS_PATH = '/data/listenbrainz_seeds.json'
   REDLIB_URL = 'http://127.0.0.1:8080'
   REDLIB_DEFAULT_THEME = 'black'
   REDLIB_DEFAULT_LAYOUT = 'card'

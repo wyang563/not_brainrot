@@ -4,7 +4,7 @@ import { ensureDefaultTopics } from '../src/lib/topics';
 
 export function resetDb() {
   const db = getDb();
-  db.exec('DELETE FROM DiscoverySettings; DELETE FROM SubredditCandidate; DELETE FROM "RelatedSubreddit"; DELETE FROM "FeedItem"; DELETE FROM "FeedTopic"; DELETE FROM "Feed"; DELETE FROM "SavedLink"; DELETE FROM "HiddenLink"; DELETE FROM "Topic"; DELETE FROM "YouTubeVideo"; DELETE FROM "YouTubeChannel";');
+  db.exec('DELETE FROM DiscoverySettings; DELETE FROM SubredditCandidate; DELETE FROM "RelatedSubreddit"; DELETE FROM "FeedItem"; DELETE FROM "FeedTopic"; DELETE FROM "Feed"; DELETE FROM "SavedLink"; DELETE FROM "HiddenLink"; DELETE FROM "Topic"; DELETE FROM "YouTubeVideo"; DELETE FROM "YouTubeChannel"; DELETE FROM "MusicRecHistory"; DELETE FROM "ListenBrainzCache";');
   ensureDefaultTopics();
 }
 

@@ -2,6 +2,7 @@ import { LOCAL_FEED_PREFIX } from '../constants';
 import { parseSubredditFeedUrl } from '../reddit-feeds';
 import type { FeedSourceKind } from '../types';
 import { parseYouTubeFeedUrl } from '../youtube-api';
+import { listenbrainzRecsProvider } from './listenbrainz-recs';
 import { rymMusicRecsProvider } from './rym-music-recs';
 
 export interface LocalFeedRecord {
@@ -24,6 +25,7 @@ export interface LocalFeedItemInput {
   author?: string | null;
   publishedAt?: Date | string | null;
   sourceRank?: number | null;
+  media?: string | null;
 }
 
 export type LocalFeedProvider = (
@@ -36,6 +38,7 @@ const LOCAL_FEED_PROVIDER_ID_RE = /^[a-z0-9_]+$/;
 
 export const LOCAL_FEED_PROVIDERS: LocalFeedProviderRegistry = {
   rym_music_recs: rymMusicRecsProvider,
+  listenbrainz_recs: listenbrainzRecsProvider,
 };
 
 export function parseLocalFeedUrl(url: string): string | null {

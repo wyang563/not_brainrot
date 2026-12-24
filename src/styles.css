@@ -130,13 +130,18 @@ button { -webkit-user-select: none; user-select: none; }
   .artist { @apply mt-0.5 text-sm text-muted-foreground leading-snug; }
   .rym { @apply mt-2.5 space-y-0.5 text-sm leading-snug; }
   .rym .m { @apply text-muted-foreground; }
+  .mcard { @apply flex items-start gap-3; }
+  .mcover { @apply h-[68px] w-[68px] shrink-0 rounded bg-muted object-cover mt-0.5; }
+  .minfo { @apply min-w-0 flex-1; }
+  .mreason { @apply mt-1.5 text-xs text-primary leading-snug; }
+  .mmeta { @apply mt-0.5 text-xs text-muted-foreground leading-snug; }
   .notes { @apply mt-2 text-sm text-muted-foreground whitespace-pre-line; }
   .tb { @apply inline-flex items-center h-5 px-2 rounded-full font-bold uppercase tracking-wide text-black; font-size: 10px; }
   .acts, .tools, .replies, .trial-actions { @apply flex flex-wrap items-center gap-x-3.5; }
   .acts { @apply font-pixel text-muted-foreground leading-none; margin-top: 3px; font-size: 17px; }
-  .acts button, .acts .ytm { @apply inline-flex items-center gap-1.5; min-height: 33px; }
+  .acts button, .acts a { @apply inline-flex items-center gap-1.5; min-height: 33px; }
   .acts button:disabled { @apply opacity-50; }
-  .acts button:active, .acts .ytm:active { opacity: .6; }
+  .acts button:active, .acts a:active { opacity: .6; }
   .acts [data-act='save'], .acts [data-act='follow'] { @apply text-primary; }
   .tools, .replies, .ytm { @apply ml-auto; }
   .tools { color: #b9bbc3; }

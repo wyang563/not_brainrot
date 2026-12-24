@@ -11,6 +11,7 @@ dist/
 *.sqlite
 *.sqlite3
 !data/rym_data.db
+data/listenbrainz_seeds.json
 data/nes-roms/
 data/img-cache/
 coverage/

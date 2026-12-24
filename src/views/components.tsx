@@ -1,11 +1,11 @@
 import type { Child } from 'hono/jsx';
-import { RYM_FEED_URL } from '../lib/constants';
+import { LISTENBRAINZ_FEED_URL, RYM_FEED_URL } from '../lib/constants';
 import { detectEmbedKind, extractRedditPost, extractYouTubeId } from '../lib/embed';
 import type { FeedItemDTO, SavedLinkDTO } from '../lib/queries';
 import { redlibThreadPath } from '../lib/reddit-feeds';
 import { shrunkImageSrc } from '../image-cache';
 import { redlibUrl } from '../redlib';
-import type { TopicRecord } from '../lib/types';
+import { isMusicMedia, isRedditMedia, type TopicRecord } from '../lib/types';
 import { decodeEntities, formatRelativeTime, formatUploadDate, reflowText, topicColor } from '../lib/utils';
 
 export function EmptyState({ message }: { message: string }) {
@@ -122,8 +122,12 @@ function parseRymMusicRec(item: FeedItemDTO) {
   };
 }
 
-function youtubeMusicSearchUrl(albumTitle: string): string {
-  return `https://music.youtube.com/search?q=${albumTitle.trim().split(/\s+/).map(encodeURIComponent).join('+')}`;
+function youtubeMusicSearchUrl(query: string): string {
+  return `https://music.youtube.com/search?q=${query.trim().split(/\s+/).map(encodeURIComponent).join('+')}`;
+}
+
+function formatMusicYear(releaseDate: string | null): string | null {
+  return releaseDate?.match(/\b(1[89]\d{2}|20\d{2})\b/)?.[1] ?? releaseDate ?? null;
 }
 
 function YouTubeFacade({ id, title, descriptionId }: { id: string; title: string; descriptionId?: string }) {
@@ -189,19 +193,22 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
   const item = { ...raw, title: decodeEntities(raw.title), summary: raw.summary && decodeEntities(raw.summary) };
   const topic = item.feedTopics[0];
   const isRym = item.feedUrl === RYM_FEED_URL || item.guid.startsWith('rym-album-');
-  const kind = isRym ? null : detectEmbedKind(item.link);
+  const music = isMusicMedia(item.media) ? item.media : null;
+  const isMusicCard = isRym || Boolean(music) || item.feedUrl === LISTENBRAINZ_FEED_URL;
+  const kind = isMusicCard ? null : detectEmbedKind(item.link);
   // A reddit.com thread opens in the Redlib sheet (needs Redlib); a subreddit feed's post also carries its media.
   const reddit = kind === 'reddit' && redlibUrl() ? extractRedditPost(item.link) : null;
   const thread = reddit && redlibThreadPath(reddit);
-  const media = reddit ? item.media : null;
+  const media = reddit && isRedditMedia(item.media) ? item.media : null;
   const youTubeId = kind === 'youtube' ? extractYouTubeId(item.link) : media?.url ? extractYouTubeId(media.url) : null;
   const rym = isRym ? parseRymMusicRec(item) : null;
   const shownTitle = rym ? rym.albumTitle : item.title;
   // For direct YouTube links the summary is a video description. A Reddit embed has its own post text.
-  const text = rym ? null : item.summary?.trim();
+  const text = isMusicCard ? null : item.summary?.trim();
   const videoDescription = kind === 'youtube' && !!youTubeId && !!text;
   const summary = text && !videoDescription ? summaryExcerpt(text) : null;
-  const name = item.feedName || (isRym ? 'Rate Your Music' : 'Unknown');
+  const name = item.feedName || (isRym ? 'Rate Your Music' : music ? 'ListenBrainz' : 'Unknown');
+  const savedTitle = music && item.author ? `${item.author} - ${shownTitle}` : raw.title !== shownTitle ? raw.title : undefined;
   const meta = (sourceName: Child) => (
     <div class="meta">
       {sourceName}
@@ -232,7 +239,7 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
     <article
       data-testid="feed-card"
       data-topic={topic}
-      data-title={raw.title !== shownTitle ? raw.title : undefined}
+      data-title={savedTitle}
       data-href={safeHref(item.link) ? undefined : item.link}
       data-trial={item.discovery ? item.feedId : undefined}
       class={`card fc${youTubeId || media?.images.length || media?.video ? ' embed' : ''}${item.discovery ? ' dc' : ''}`}
@@ -248,18 +255,46 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
           )}
         <a href={safeHref(item.link)} target="_blank" rel="noopener noreferrer" data-sheet={media ? thread : undefined} class="cl">
           {!media && meta(<b>{name}</b>)}
-          <h3>{shownTitle}</h3>
-          {rym ? (
-            <>
-              {rym.artistName && <p class="artist">{rym.artistName}</p>}
-              <div class="rym">
-                {rym.genres && <p>{rym.genres}</p>}
-                {rym.releaseDate && <p class="m">{rym.releaseDate}</p>}
-                {rym.rating && <p class="m">{rym.rating}</p>}
+          {music ? (
+            <div class="mcard">
+              {music.coverUrl && safeHref(music.coverUrl) && (
+                <img
+                  class="mcover"
+                  src={safeHref(music.coverUrl)}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  width="68"
+                  height="68"
+                />
+              )}
+              <div class="minfo">
+                <h3>{shownTitle}</h3>
+                {item.author && <p class="artist">{item.author}</p>}
+                <p class="mreason">{music.reason}</p>
+                {(music.tags?.length || music.releaseDate) && (
+                  <p class="mmeta">
+                    {[music.tags?.join(', ') || null, formatMusicYear(music.releaseDate)].filter(Boolean).join(' · ')}
+                  </p>
+                )}
               </div>
-            </>
+            </div>
           ) : (
-            summary && <p class="sum">{summary.text}</p>
+            <>
+              <h3>{shownTitle}</h3>
+              {rym ? (
+                <>
+                  {rym.artistName && <p class="artist">{rym.artistName}</p>}
+                  <div class="rym">
+                    {rym.genres && <p>{rym.genres}</p>}
+                    {rym.releaseDate && <p class="m">{rym.releaseDate}</p>}
+                    {rym.rating && <p class="m">{rym.rating}</p>}
+                  </div>
+                </>
+              ) : (
+                summary && <p class="sum">{summary.text}</p>
+              )}
+            </>
           )}
         </a>
         {summary?.cut && (
@@ -298,6 +333,17 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
           {rym ? (
             <a
               href={youtubeMusicSearchUrl(rym.albumTitle)}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="youtube-music-feed-item-link"
+              class="ytm"
+            >
+              <img src="/youtube_music_icon.png" alt="" aria-hidden="true" width="16" height="16" />
+              YouTube Music
+            </a>
+          ) : music ? (
+            <a
+              href={youtubeMusicSearchUrl(`${item.author ?? ''} ${shownTitle}`)}
               target="_blank"
               rel="noopener noreferrer"
               data-testid="youtube-music-feed-item-link"

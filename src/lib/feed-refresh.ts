@@ -3,6 +3,8 @@ import { getDb, cuid } from '../db';
 import type { FeedFetcher, NormalizedItem } from './rss-fetcher';
 import {
   FETCH_CONCURRENCY,
+  LISTENBRAINZ_FEED_URL,
+  LISTENBRAINZ_ITEMS_PER_REFRESH,
   MAX_ITEMS_PER_FEED,
   REDDIT_EMPTY_LIMIT,
   REDDIT_GROUP_SIZE,
@@ -14,6 +16,7 @@ import {
   TRIAL_GROUP_SIZE,
   TRIAL_ITEMS,
 } from './constants';
+import { recordMusicRecsShown } from './local-feeds/listenbrainz-recs';
 import {
   getLocalFeedProvider,
   parseLocalFeedUrl,
@@ -101,7 +104,9 @@ function pruneFeed(feedId: string, keep: number): void {
 
 function pruneLimitForFeed(feed: FeedRow): number {
   if (feed.discovery) return TRIAL_ITEMS;
-  return feed.url === RYM_FEED_URL ? RYM_ITEMS_PER_REFRESH : MAX_ITEMS_PER_FEED;
+  if (feed.url === RYM_FEED_URL) return RYM_ITEMS_PER_REFRESH;
+  if (feed.url === LISTENBRAINZ_FEED_URL) return LISTENBRAINZ_ITEMS_PER_REFRESH;
+  return MAX_ITEMS_PER_FEED;
 }
 
 function resolveFeedSourceKind(sourceKind: string): FeedSourceKind {
@@ -134,6 +139,7 @@ async function fetchNormalizedItems(feed: FeedRow, options: RefreshOptions): Pro
         author: item.author?.trim() || null,
         publishedAt,
         sourceRank: item.sourceRank === undefined ? index : item.sourceRank,
+        media: item.media ?? null,
       };
     });
   }
@@ -212,6 +218,9 @@ function storeItems(feed: FeedRow, items: NormalizedItem[], combined = false): n
       );
     } else {
       pruneFeed(feed.id, pruneLimitForFeed(feed));
+      if (feed.url === LISTENBRAINZ_FEED_URL) {
+        recordMusicRecsShown(items, now);
+      }
     }
     return n;
   })();

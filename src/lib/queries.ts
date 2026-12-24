@@ -5,7 +5,7 @@ import { listTrials, readDiscoverySettings, type Trial } from './discovery';
 import { parseYouTubeFeedUrl } from './youtube-api';
 import { archiveInfo, type ArchiveInfo } from './youtube-archive';
 import { youTubeOptionsFromRow, youTubeSettingsFromOptions } from './youtube-feeds';
-import type { Feed, FeedItem, FeedRow, RedditMedia, SavedLink, SortOrder } from './types';
+import type { Feed, FeedItem, FeedItemMedia, FeedRow, SavedLink, SortOrder } from './types';
 
 // ---------- feeds ----------
 
@@ -136,11 +136,11 @@ interface ItemRow {
 const ITEM_COLUMNS = `i."id", i."feedId", i."guid", i."title", i."link", i."summary", i."author",
   i."publishedAt", i."sourceRank", f."name" AS feedName, f."url" AS feedUrl, i."media", i."uploadedAt", f."sourceKind"`;
 
-/** A Reddit post's stored media, or null (other feeds, or JSON that no longer parses). */
-function parseMedia(json: string | null): RedditMedia | null {
+/** Stored card media (Reddit images/video or ListenBrainz album metadata), or null. */
+function parseMedia(json: string | null): FeedItemMedia | null {
   if (!json) return null;
   try {
-    return JSON.parse(json) as RedditMedia;
+    return JSON.parse(json) as FeedItemMedia;
   } catch {
     return null;
   }
