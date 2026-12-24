@@ -5,9 +5,9 @@ The design is in `documentation/low_level_plan.md` and `documentation/framework_
 
 ## Commands
 - `pnpm build`: Tailwind (inlined into pages), the browser bundles `dist/public/app.<hash>.js` and `dist/public/led.<hash>.js`, `sw.js`, and `dist/server.mjs`
-- `pnpm start`: `node dist/server.mjs` (PORT, default 3000; DATABASE_URL, default `file:./data/dev.db`). Migrates at boot.
+- `pnpm start`: `node dist/server.mjs` (PORT, default 3000). Uses `DATABASE_URL`, then an existing `data/dev.db`, then an existing `~/Library/Application Support/not-brainrot/dev.db` on macOS. Otherwise creates `data/dev.db`. Migrates at boot. The shared Mac DB is a one-time local fill, not a live production sync.
 - `pnpm test`: Vitest (forks, single fork). `pnpm lint` is `tsc --noEmit`.
-- `./scripts/restart.sh`: rebuild, start (or reuse) the `nr-redlib` Docker container on :8180 (with `REDLIB_ENABLE_RSS=on`), then serve on :3100 against `/tmp/nr-dev.db` with `REDLIB_URL` set. `docker rm -f nr-redlib` applies changed Redlib settings. The server inherits `YOUTUBE_API_KEY` from the shell.
+- `./scripts/restart.sh`: rebuild, start (or reuse) the `nr-redlib` Docker container on :8180 (with `REDLIB_ENABLE_RSS=on`), then serve on :3100 with the same database selection as `pnpm start` and `REDLIB_URL` set. `docker rm -f nr-redlib` applies changed Redlib settings. The server inherits `YOUTUBE_API_KEY` from the shell.
 - `node scripts/e2e.mjs [db]`: browser pass over every UI flow on a copy of a DB. `node scripts/ui-check.mjs`: screenshots and timings.
 - Deploy (Fly): the image bundles the Redlib binary and sharp (its Linux binary only); `scripts/fly-start.sh` runs Redlib on 127.0.0.1:8080 and then the server. `fly.toml` `[env]` has `REDLIB_URL`, `REDLIB_ENABLE_RSS=on` and Redlib's defaults. `YOUTUBE_API_KEY` is a Fly secret, never in `fly.toml`.
 - With a broken `NODE_OPTIONS` preload in the shell, prefix commands with `unset NODE_OPTIONS;`.

@@ -24,6 +24,8 @@ it('renders discovery cards, attribution, settings and separate management contr
   expect(body).toContain(`data-trial="${trial}"`);
   expect(body).toContain('via r/photos');
   expect(body).toContain('Follow r/film?');
+  expect(body).toContain('Not for me');
+  expect(body).not.toContain('>Discover<');
   expect(body).not.toContain('discover-pill');
   expect((await html('/?sort=new')).body).not.toContain('data-trial=');
   const manage = (await html('/manage')).body;
@@ -41,6 +43,25 @@ it('renders discovery cards, attribution, settings and separate management contr
   expect(partial).not.toContain('<!doctype');
   expect(partial).toContain('value="75"');
   expect(partial).toContain('value="7"');
+});
+
+it('shows the primary topic label on full, partial, appended and saved cards while keeping the Save slug', async () => {
+  getDb().prepare('UPDATE Topic SET label = ? WHERE slug = ?').run('Audio gear', 'MUSIC');
+  const feed = createFeed({ topics: ['TECHNOLOGY', 'MUSIC'] });
+  seedItems(feed.id, 1);
+  const query = '?topic=TECHNOLOGY&sort=new';
+  const pages = [
+    await html('/' + query),
+    await html('/' + query, { headers: { 'X-Partial': '1' } }),
+    await html('/_f/items' + query),
+  ];
+  for (const { body } of pages) {
+    const article = body.match(/<article\b.*?<\/article>/s)?.[0];
+    expect(article).toContain('data-topic="MUSIC"');
+    expect(article).toContain('>Audio gear<');
+  }
+  await json('POST', '/api/saved-links', { url: 'https://example.com/album', title: 'Album', topic: 'MUSIC' });
+  expect((await html('/saved')).body.match(/<article\b.*?<\/article>/s)?.[0]).toContain('>Audio gear<');
 });
 
 describe('GET /', () => {

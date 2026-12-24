@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parseLegacySubredditRssUrl, parseSubredditFeedUrl, subredditFeedUrl } from './lib/reddit-feeds';
@@ -7,11 +8,22 @@ import { parseYouTubeChannelUrl, youTubeFeedUrl } from './lib/youtube-api';
 
 export type DB = Database.Database;
 
+/** A new Mac worktree can reuse the local feed snapshot without fetching anything at boot. */
+function defaultDbPath(): string {
+  const local = path.resolve('data/dev.db');
+  if (existsSync(local)) return realpathSync(local);
+  if (process.platform === 'darwin') {
+    const shared = path.join(homedir(), 'Library', 'Application Support', 'not-brainrot', 'dev.db');
+    if (existsSync(shared)) return shared;
+  }
+  return local;
+}
+
 /** Turn a Prisma-style `file:` URL into a filesystem path. Relative paths resolve against cwd. */
-export function resolveDbPath(url = process.env.DATABASE_URL ?? 'file:./data/dev.db'): string {
-  let p = url.replace(/^file:(\/\/)?/, '');
-  if (p === ':memory:') return p;
-  return path.resolve(process.cwd(), p);
+export function resolveDbPath(url = process.env.DATABASE_URL): string {
+  if (url === undefined) return defaultDbPath();
+  const p = url.replace(/^file:(\/\/)?/, '');
+  return p === ':memory:' ? p : path.resolve(p);
 }
 
 let db: DB | null = null;

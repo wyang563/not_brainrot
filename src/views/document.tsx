@@ -14,7 +14,7 @@ export function PageDocument({
   children: Child;
 }) {
   const { css, js, build } = assets();
-  const baseClass = 'bg-background text-foreground min-h-screen font-rambla antialiased';
+  const baseClass = 'bg-background text-foreground min-h-screen font-sans antialiased';
   return (
     <>
       {raw('<!doctype html>')}
@@ -22,7 +22,7 @@ export function PageDocument({
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-          <meta name="theme-color" content="#0a0a0a" />
+          <meta name="theme-color" content="#111214" />
           <title>{title}</title>
           <meta name="description" content="Personal RSS feed compiler" />
           <link rel="manifest" href="/manifest.json" />
@@ -32,8 +32,9 @@ export function PageDocument({
           <meta name="apple-mobile-web-app-title" content="not-brainrot" />
           <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
           <link rel="icon" href="/favicon.ico" sizes="any" />
-          <link rel="preload" href="/fonts/rambla-400.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
-          <link rel="preload" href="/fonts/rambla-700.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+          <link rel="preload" href="/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+          <link rel="preload" href="/fonts/jersey-10.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
+          <link rel="preload" href="/fonts/vt323.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
           <style>{raw(css)}</style>
           {includeAppScript && <script src={js} defer></script>}
         </head>

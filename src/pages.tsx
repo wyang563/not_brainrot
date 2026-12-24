@@ -34,10 +34,10 @@ export const pagesRouter = new Hono();
  * Full document on a normal load; only the #app contents (nav + main) when the client
  * swaps views itself (header X-Partial: 1).
  */
-function render(c: Context, path: string, topic: string, body: Child): Response | Promise<Response> {
+function render(c: Context, path: string, topic: string, body: Child, topics = listTopics()): Response | Promise<Response> {
   const app = (
     <>
-      <NavBar path={path} topic={topic} topics={listTopics()} />
+      <NavBar path={path} topic={topic} topics={topics} />
       <Main>{body}</Main>
     </>
   );
@@ -55,12 +55,14 @@ pagesRouter.get('/', (c) => {
   const q = parseFeedItemsQuery({ topic, feedId, sort });
   const data = 'error' in q ? q : listFeedItems(q);
   const feeds = topic !== 'ALL' && !('error' in q) ? listActiveFeedsForTopic(topic) : [];
-  return render(c, '/', topic, <FeedPage topic={topic} feedId={feedId} feeds={feeds} sort={sort} data={data} />);
+  const topics = listTopics();
+  return render(c, '/', topic, <FeedPage topic={topic} feedId={feedId} feeds={feeds} sort={sort} data={data} topics={topics} />, topics);
 });
 
 pagesRouter.get('/saved', (c) => {
   const topic = c.req.query('topic') || 'ALL';
-  return render(c, '/saved', topic, <SavedPage links={listSavedLinks(topic)} topics={listTopics()} />);
+  const topics = listTopics();
+  return render(c, '/saved', topic, <SavedPage links={listSavedLinks(topic)} topics={topics} />, topics);
 });
 
 pagesRouter.get('/login', (c) => {
@@ -151,7 +153,7 @@ pagesRouter.get('/_f/items', (c) => {
   sp.delete('cursorId');
   c.header('Cache-Control', 'no-store');
   c.header('X-Build', assets().build);
-  return c.html(<FeedItemsChunk {...data} query={sp} now={new Date()} />);
+  return c.html(<FeedItemsChunk {...data} query={sp} now={new Date()} topics={listTopics()} />);
 });
 
 /** A card's whole summary, as plain text, for its More button (cards only carry an excerpt). */

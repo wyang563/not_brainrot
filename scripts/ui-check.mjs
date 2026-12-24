@@ -40,7 +40,7 @@ for (const slug of [topicB, 'ALL', topicB, topicA, 'ALL']) {
 const hide = await t(async () => {
   const link = await page.$eval('[data-testid=feed-card] a', (e) => e.getAttribute('href'));
   await page.click('[data-testid=feed-card] [data-testid=hide-feed-item-btn]');
-  await page.waitForFunction((l) => ![...document.querySelectorAll('[data-testid=feed-card] > a')].some((a) => a.getAttribute('href') === l), link);
+  await page.waitForFunction((l) => ![...document.querySelectorAll('[data-testid=feed-card] a.cl')].some((a) => a.getAttribute('href') === l), link);
 });
 await page.click('[data-testid=sort-new]');
 await page.waitForTimeout(400);

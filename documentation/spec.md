@@ -50,7 +50,7 @@ Do **not** assume that you must keep the current stack (§2.2). Before you write
 
 ### 2.2 Current stack (reference)
 - Next.js 14 App Router, React 18, TypeScript (strict). Path alias `@/*` points to the repo root.
-- Tailwind CSS (dark palette in §9.1). The `Rambla` Google font (400/700, normal and italic) through `next/font/google`.
+- Tailwind CSS and self-hosted fonts (Compact Bit theme in §9.1).
 - Prisma 5 on SQLite. Zod for validation. TanStack React Query 5. `rss-parser`. `p-limit`.
 - `@next/third-parties/google` `YouTubeEmbed` (lite-youtube) for video embeds.
 - Vitest (`pool: 'forks'`, `singleFork: true`, timeout 20s). Tests use a real SQLite test DB at `prisma/test.db`. A setup file deletes it, runs `prisma migrate deploy` and seeds the default topics.
@@ -415,7 +415,7 @@ Sum one vote per active linking subreddit: `(1 + ln(1 + distinct saved posts in 
 - **`cleanUrl(url)`** (`lib/archive.ts`): removes the query string and the fragment.
 - **`formatRelativeTime`:** `just now` (<60s), `Nm ago`, `Nh ago`, `Nd ago` (<30d), `Nmo ago` (<12mo, months = 30 days), `Ny ago`.
 - **`truncate(str,max)`:** adds an ellipsis `…`. **`cn(...)`:** joins classes, skipping falsy ones.
-- **Topic color:** a djb2-xor hash of the slug (`h=5381; h = ((h<<5)+h) ^ charCode`), then `hsl(|h|%360, 70%, 60%)`. The card border and the topic badge both use it. With no topic, the border is `hsl(220,10%,40%)`.
+- **Topic color:** a djb2-xor hash of the slug (`h=5381; h = ((h<<5)+h) ^ charCode`), then `hsl(|h|%360, 70%, 60%)`. The card frame and Manage topic badge both use it. With no topic, the border is `hsl(220,10%,40%)`.
 
 ### 7.1 Reddit posts (Redlib)
 Reddit ended RSS support on 2026-11-13, and its thread JSON needs a login. Subreddits are therefore read through a self-hosted [Redlib](https://github.com/Nachtalb/redlib) (`ghcr.io/nachtalb/redlib`), with no account. Nothing on the feed loads Reddit: posts are stored at refresh, and a post or subreddit opens on tap.
@@ -472,24 +472,23 @@ All pages are `force-dynamic`. The root layout wraps the page in the React Query
 - `['saved-links', topic]`. Invalidate with the prefix `['saved-links']`.
 
 ### 8.2 NavBar (sticky, on every page)
-- **Header:** sticky, `z-40`, translucent background with backdrop blur, bottom border. Top padding is `env(safe-area-inset-top)`.
-- **Row 1:** the title link **"Not Reels"** (to `/`, `text-2xl` semibold) on the left, and a **"Manage"** link (to `/manage`, small, muted) on the right.
-- **Rows 2 and 3** show only on `/` and `/saved`.
-  - **Type pills:** **Feed** (FEED, `/`) and **Saved** (SAVED, `/saved`). They are horizontally scrollable, with the scrollbar hidden. The active pill is filled with the primary color.
-  - **Topic pills:** **All**, then every topic label in API order. The active pill uses the accent color.
+- **Header:** sticky, `z-40`, solid background, bottom border. Top padding is `env(safe-area-inset-top)`.
+- **Row 1:** text-only **Not Brain Rot** link to `/` on the left and **Manage** on the right.
+- **Type row:** Feed, Saved and LED on `/`, `/saved` and `/led`. The active tab has a blue underline.
+- **Topic row:** On `/` and `/saved`, show All and every topic label in API order. Scroll horizontally and mark the current topic with blue brackets.
 - **Current state:**
-  - The type is `SAVED` when the path is `/saved`, otherwise `FEED`. It never comes from a query param.
+  - The path sets the active tab: `SAVED` for `/saved`, `LED` for `/led`, and `FEED` for `/`.
   - The topic is the `topic` param, defaulting to `ALL`.
-- **Clicking a pill** changes only that dimension and keeps the other one. The type picks the path: SAVED goes to `/saved`, anything else goes to `/`. The only query param is `topic`, set unless it is ALL. Navigate with `router.push`.
+- **Navigation:** Switching between Feed and Saved keeps the topic. The LED tab opens `/led`. A topic selection keeps the current page and clears the single-feed filter. Omit `topic` for All.
 
 ### 8.3 Feed page (`/`)
 A full refresh validates up to two weighted random candidates without replacement to fill free slots, then refreshes current trials. Skip validation when disabled, blocked, full or out of candidates.
-- **Toolbar** (one row):
-  - **"Refresh feeds"** button (rounded-full outline). It shows "Refreshing…" and is disabled while pending. It calls `POST /api/feed-items/refresh {}`.
+- **Toolbar** (wraps for the feed picker and refresh status):
+  - **"Refresh feeds"** button with a pixel refresh icon. It shows "Refreshing…" and is disabled while pending. It calls `POST /api/feed-items/refresh {}`.
     - On success, the status text reads `Refreshed N · M new`, or `Refreshed N, M new, F failed` if any feed failed. Then it invalidates `['feed-items']`.
     - On error, the status text reads `Refresh failed`.
     - The status text clears when a new refresh starts.
-  - **"Shuffle"** button (rounded-full outline, filled while active). It sets the sort to `random` and loads a fresh order on every tap (it skips the view cache).
+  - **"Shuffle"** button with a pixel shuffle icon and a blue active state. It sets the sort to `random` and loads a fresh order on every tap (it skips the view cache).
   - **Sort segmented control:** **Hot** (`recommended`, the default) and **New**. Neither is selected while Shuffle is active; tapping one leaves shuffle. The sort is local component state and is not in the URL.
   - The status text sits right-aligned and muted.
 - **List:** uses `useInfiniteQuery`. `getNextPageParam` is `nextCursor`, so only New mode pages.
@@ -498,8 +497,8 @@ A full refresh validates up to two weighted random candidates without replacemen
 - **Empty, loading and error states** use a centered muted message: `Failed to load feed.`, `Loading…`, or `No items match these filters yet.`.
 
 ### 8.4 FeedCard (standard)
-Trial cards use a dashed topic border, Discover badge, and `via r/source (+N)` when available. Follow and Not for me act on the whole subreddit; restore all removed cards on error. At two saves prompt to follow by name.
-- **Container:** `rounded-lg border-2 bg-card p-4`, with the border color from the first feed topic (§7).
+Trial cards use a dashed topic frame instead of a Discover badge. Show `via r/source (+N)` when available. Follow and Not for me act on the whole subreddit; restore all removed cards on error. At two saves prompt to follow by name.
+- **Container:** a compact dark tile with a 2px stepped frame in the first topic's color (§7). Leave 8px between tiles.
 - **Link area:** the whole top section is an `<a target=_blank rel="noopener noreferrer">` to `item.link`. It contains:
   - Header row: the feed name (truncated, or `Unknown`) and the relative time; for an item with `uploadedAt` (a YouTube video), ` · uploaded <d Mon yyyy>` after it (UTC, fixed English month abbreviations, e.g. `4 Sep 2014`).
   - The title.
@@ -507,7 +506,7 @@ Trial cards use a dashed topic border, Discover badge, and `via r/source (+N)` w
 - **Embeds** below the link area:
   - **YouTube:** a thumbnail with a play button (label `Play: <title>`) in an `aspect-video` box (`.yt-box`, at least 200 px tall: YouTube's minimum player size). There is one player at most. Normally it is a single YouTube IFrame API player (youtube-nocookie, `playsinline`, `rel=0`) laid over the playing box and switched with `loadVideoById` (`client/youtube.ts`); when the API and its player aren't ready 5 s after first asked for, or a video errors in it, videos play in an iframe in their own box (`rel=0&autoplay=1&playsinline=1`, `mute=1` when autoplayed). With Autoplay on, when scrolling rests for 100 ms (or the browser fires `scrollend`), or once a glide after the finger lifts has crept below 0.25 px/ms for 120 ms, the box half visible or more under the nav and nearest the centre plays. Each layer start logs `[yt] <id>: <n> ms after the last scroll, playing <m> ms later` to the console (read it with Safari's Web Inspector). The player starts muted (iOS only autoplays muted video); once unmuted with YouTube's button it stays unmuted for the next videos (muted again if iOS refuses sound). Each video resumes where it stopped, for the session; one that ended starts over. A tap plays that box and cancels a pending pick; while the API isn't ready, a tap plays in the card. An autoplayed video stops when its box leaves the frame, the Redlib sheet opens, the switch goes off or the view changes. A tapped one plays until another starts, it leaves the frame (Autoplay on), its card leaves, the sheet opens or the view changes. A hidden page leaves the player alone (iOS pauses it). A view load or revalidation holds autoplay until it settles.
   - **Reddit:** posts from REDDIT feeds have their own layout, and any reddit.com thread gets a `Comments` button that opens the Redlib sheet (§7.1). No frame loads with the feed.
-- **Badges:** the TopicBadge for the first topic.
+- **Metadata:** show the primary topic’s display label next to the source. Fall back to its slug when the label is unavailable.
 - **Actions** (small text buttons):
   - **Save:** shown only if the item has at least one topic. It runs `POST /api/saved-links {url: link, title, topic: feedTopics[0]}`. The label goes "Saving…", then "Saved!", and the button stays disabled after success. On success it invalidates **both** `['feed-items']` and `['saved-links']`.
   - **Hide:** runs `POST /api/hidden-links {url: link}`. The label goes "Hiding…", then "Hidden", and the button stays disabled. On success it invalidates `['feed-items']`.
@@ -518,7 +517,7 @@ Trial cards use a dashed topic border, Discover badge, and `via r/source (+N)` w
 ### 8.5 FeedCard (RYM music rec variant)
 An item uses this variant when `feedUrl === 'local/rym_music_recs'` or its guid starts with `rym-album-`.
 
-- It uses the same container, border, badges, and Save and Hide buttons as the standard card.
+- It uses the same container, border, topic label, and Save and Hide buttons as the standard card.
 - The link area holds: the feed name (fallback `Rate Your Music`) and the relative time; the **album title**; the **artist** on a muted line; then the genres, release date and rating on separate lines (date and rating muted).
 - **Parsing:**
   - Album title: the item title with a leading `"<author> - "` removed if present.
@@ -526,7 +525,7 @@ An item uses this variant when `feedUrl === 'local/rym_music_recs'` or its guid 
 - **No embeds, no archive.\*, no press released.** Instead there is a **YouTube Music** link: `https://music.youtube.com/search?q=<album title words, each URI-encoded, joined with +>`, with the `/youtube_music_icon.png` icon at 16px. It searches by album title only.
 
 ### 8.6 Badges
-- **TopicBadge:** a pill (`h-5`, 10px, uppercase, tracking-wide, black text) with the background from the topic color. It shows the slug, not the label.
+- Manage uses the colored **TopicBadge** pill for topic slugs. Feed and Saved use inline topic labels and colored frames.
 
 ### 8.7 Saved page (`/saved`)
 - A **"+ Save link"** primary button opens the **Save a link** modal. The fields are:
@@ -537,7 +536,7 @@ An item uses this variant when `feedUrl === 'local/rym_music_recs'` or its guid 
   - Buttons: Cancel and Save ("Saving…" while pending). On success, the form resets and the modal closes. An API error message shows inline.
 - The list comes from `GET /api/saved-links?topic=`. The empty state reads `No saved links yet.`.
 - **SavedLinkCard:**
-  - Header row: the TopicBadge and the relative `savedAt` time on the right.
+  - Header row: the topic label with a matching color square and the relative `savedAt` time on the right. Use the same solid stepped frame as the feed.
   - The title as an external link.
   - The notes, if any.
   - Actions: **Delete** (red, no confirm), **archive.\***, **press released** (both work the same as on FeedCard).
@@ -574,7 +573,7 @@ Reddit recommendations explains where previews appear. Show a preview count only
 **Modal pattern** (shared by all modals):
 - A full-screen `bg-black/60` overlay. The sheet sits at the bottom on mobile (`items-end`) and is centered on `sm` screens and up.
 - Clicking the overlay closes the modal; clicks inside the form do not.
-- The form is a card: `max-w-md`, `rounded-lg`, `p-4`, `gap-3`. Inputs are `h-10`.
+- The sheet has a blue top border, `max-w-md`, `p-4` and `gap-3`. Inputs are `h-10`.
 
 **TopicCheckboxList:** a bordered box that scrolls past `max-h-40`. It has one checkbox row per topic, showing the label. With no topics, it shows "No topics — add one in Manage".
 
@@ -591,28 +590,28 @@ Reddit recommendations explains where previews appear. Show a preview count only
 ### 9.1 Theme (Tailwind `extend.colors`)
 | Token | Value |
 |---|---|
-| `background` | hsl(0 0% 4%) |
-| `foreground` | hsl(0 0% 98%) |
-| `card` | hsl(0 0% 7%) |
-| `card-foreground` | hsl(0 0% 98%) |
-| `muted` | hsl(0 0% 15%) |
-| `muted-foreground` | hsl(0 0% 64%) |
-| `border` | hsl(0 0% 18%) |
-| `primary` | hsl(210 90% 56%) |
-| `primary-foreground` | hsl(0 0% 100%) |
-| `accent` | hsl(210 30% 20%) |
-| `destructive` | hsl(0 70% 50%) |
+| `background` | `#111214` |
+| `foreground` | `#ececef` |
+| `card` | `#1a1b1e` |
+| `card-foreground` | `#ececef` |
+| `muted` | `#292b2f` |
+| `muted-foreground` | `#aaacb3` |
+| `border` | `#36373a` |
+| `primary` | `#28bcff` |
+| `primary-foreground` | `#041828` |
+| `accent` | `#092638` |
+| `destructive` | `#ff9397` |
 
 Global CSS:
 - `html` and `body` are `height: 100%` with `-webkit-tap-highlight-color: transparent`.
 - A `.scrollbar-hide` utility hides scrollbars in WebKit, IE and Firefox.
-- The body uses the Rambla font class.
+- Compact Bit uses DM Sans for reading, Jersey 10 for the title and type tabs, and VT323 for metadata and controls. The app preloads and precaches all three fonts locally.
 
 ### 9.2 PWA and metadata
-- **Metadata:** title `not-reels`, description `Personal RSS feed compiler`, `manifest: /manifest.json`.
-- **appleWebApp:** `capable: true`, `statusBarStyle: 'black-translucent'`, title `not-reels`. The apple icon is `/icons/apple-touch-icon.png`.
-- **Viewport:** `themeColor #0a0a0a`, `width=device-width`, `initialScale 1`, `viewportFit cover`.
-- **`public/manifest.json`:** name and short_name `not-reels`, `start_url /`, `display standalone`, background and theme color `#0a0a0a`, `orientation portrait`. Icons: 192, 512, and 512 maskable.
+- **Metadata:** title `not-brainrot`, description `Personal RSS feed compiler`, `manifest: /manifest.json`.
+- **appleWebApp:** `capable: true`, `statusBarStyle: 'black-translucent'`, title `not-brainrot`. The apple icon is `/icons/apple-touch-icon.png`.
+- **Viewport:** `themeColor #111214`, `width=device-width`, `initialScale 1`, `viewportFit cover`.
+- **`public/manifest.json`:** name and short_name `not-brainrot`, `start_url /`, `display standalone`, background and theme color `#111214`, `orientation portrait`. Icons: 192, 512, and 512 maskable.
 
 ### 9.3 Content-Security-Policy (set on every response that has none; proxied Redlib pages keep Redlib's own, with `frame-ancestors 'self'` (§7.1))
 ```
@@ -631,7 +630,7 @@ media-src 'self' https:
 ## 10. Environment
 
 `DISCOVER_SHARE` sets the initial fraction of Reddit positions for trial posts (0–1, default 0.5, 0 disables). The first Settings save supersedes it. Default breadth: 10.
-- `DATABASE_URL`: `file:./dev.db` locally (relative to `prisma/`). In production it is `file:///data/sqlite.db`.
+- `DATABASE_URL` overrides local defaults. Use an existing `data/dev.db` first. On macOS, reuse `~/Library/Application Support/not-brainrot/dev.db` if present. Otherwise create `data/dev.db`. Production sets `file:///data/sqlite.db`.
 - `RYM_MUSIC_RECS_DB_PATH` and `RYM_MUSIC_RECS_PREFS_PATH`: optional overrides.
 - `REDLIB_URL`: optional base URL of the Redlib container (e.g. `http://127.0.0.1:8180`). Unset makes REDDIT refreshes fail and turns the Redlib sheet off (§7.1). The container needs `REDLIB_ENABLE_RSS=on`.
 - `IMAGE_CACHE_DIR`: optional directory for shrunk Reddit images (default `img-cache` next to the DB).
@@ -696,7 +695,7 @@ Write Vitest suites with the same coverage as these existing files:
 
 ## 13. Known quirks (copy them as they are unless told otherwise)
 - The confirm text for deleting a topic says it "will also delete all feeds". In fact the server **refuses** with 409 if any feed would be left with no topic. It deletes only saved links that have that topic.
-- The "primary topic" of an item (used for Save, the border color, the badge and, for feeds that are not YouTube or Reddit, the Hot bucket) is the first FeedTopic row, which means the lowest slug alphabetically. It is not the first topic the user selected.
+- The "primary topic" of an item (used for Save, the frame color, the topic label and, for feeds that are not YouTube or Reddit, the Hot bucket) is the first FeedTopic row, which means the lowest slug alphabetically. It is not the first topic the user selected.
 - Hot and Shuffle never page (`nextCursor: null`); they show the whole list, up to 300 items.
 - Feed-row Refresh on Manage does not invalidate any query. The UI does not show the result.
 - Hiding an item does not invalidate `['saved-links']`. Saving invalidates both.

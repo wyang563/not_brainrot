@@ -55,29 +55,29 @@ export function NavBar({ path, topic, topics }: { path: string; topic: string; t
       class="nav sticky top-0 z-40 border-b border-border"
       style="padding-top:env(safe-area-inset-top)"
     >
-      <div class="mx-auto max-w-2xl px-3 pt-2.5 pb-2 flex items-center justify-between gap-2">
-        <a href="/" data-nav class="font-bold text-2xl tracking-tight">
+      <div class="mx-auto max-w-2xl px-[9px] h-[42px] flex items-center justify-between gap-2">
+        <a href="/" data-nav class="font-display text-[26px] leading-none py-2">
           Not Brain Rot
         </a>
         <a
           href="/manage"
           data-nav
           data-testid="nav-manage-link"
-          class={`text-sm px-1 py-1 ${path.startsWith('/manage') ? 'text-foreground' : 'text-muted-foreground'}`}
+          class={`font-pixel text-lg py-1 ${path.startsWith('/manage') ? 'text-primary' : 'text-muted-foreground'}`}
         >
           Manage
         </a>
       </div>
       {showTypeRow && (
         <div class="mx-auto max-w-2xl">
-          <div class="pill-row flex gap-2 overflow-x-auto scrollbar-hide px-3 pb-2" data-testid="type-filter-row">
+          <div class="pill-row types scrollbar-hide" data-testid="type-filter-row">
             {TYPE_OPTIONS.map((opt) => (
               <a
                 href={viewHref(opt.value, topic)}
                 data-nav
                 data-testid={`type-pill-${opt.value}`}
                 aria-current={type === opt.value ? 'true' : undefined}
-                class="pill type-pill shrink-0 inline-flex items-center justify-center h-9 min-w-[64px] px-3.5 rounded-full text-sm border"
+                class="pill type-pill"
               >
                 {opt.label}
               </a>
@@ -87,20 +87,20 @@ export function NavBar({ path, topic, topics }: { path: string; topic: string; t
               data-nav
               data-testid="type-pill-LED"
               aria-current={type === 'LED' ? 'true' : undefined}
-              class="pill type-pill shrink-0 inline-flex items-center justify-center h-9 min-w-[64px] px-3.5 rounded-full text-sm border"
+              class="pill type-pill"
             >
               LED
             </a>
           </div>
           {onFeedRoute && (
-            <div class="pill-row flex gap-2 overflow-x-auto scrollbar-hide px-3 pb-2.5" data-testid="topic-filter-row">
+            <div class="pill-row scrollbar-hide" data-testid="topic-filter-row">
               {[{ slug: 'ALL', label: 'All' }, ...topics].map((t) => (
                 <a
                   href={viewHref(type as FilterType, t.slug)}
                   data-nav
                   data-testid={`topic-pill-${t.slug}`}
                   aria-current={topic === t.slug ? 'true' : undefined}
-                  class="pill topic-pill shrink-0 inline-flex items-center h-8 px-3 rounded-full text-xs border"
+                  class="pill topic-pill"
                 >
                   {t.label}
                 </a>
@@ -124,12 +124,14 @@ export function FeedItemsChunk({
   nextCursorId,
   query,
   now,
-}: FeedItemsPage & { query: URLSearchParams; now: Date }) {
+  topics,
+}: FeedItemsPage & { query: URLSearchParams; now: Date; topics: TopicRecord[] }) {
+  const labels = new Map(topics.map((t) => [t.slug, t.label]));
   if (nextCursorId) query.set('cursorId', nextCursorId);
   return (
     <>
       {items.map((item) => (
-        <FeedCard item={item} now={now} />
+        <FeedCard item={item} now={now} topicLabel={labels.get(item.feedTopics[0])} />
       ))}
       <div data-testid="sentinel" class="sentinel h-8" data-cursor={nextCursor ?? undefined} data-q={query.toString()}></div>
     </>
@@ -142,12 +144,14 @@ export function FeedPage({
   feeds = [],
   sort,
   data,
+  topics,
 }: {
   topic: string;
   feedId?: string;
   feeds?: FeedOption[];
   sort: SortOrder;
   data: FeedItemsPage | { error: string };
+  topics: TopicRecord[];
 }) {
   const now = new Date();
   const sp = new URLSearchParams({ sort });
@@ -156,27 +160,15 @@ export function FeedPage({
   const showFeedsMenu = topic !== 'ALL' && feeds.length > 0;
   const selectedFeed = showFeedsMenu && feedId ? feeds.find((f) => f.id === feedId) : undefined;
   return (
-    <div class="flex flex-col gap-3 pt-3" data-testid="feed-list" data-view="feed" data-current-sort={sort}>
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          data-act="refresh"
-          data-testid="refresh-button"
-          data-feed-id={selectedFeed?.id}
-          class="shrink-0 h-9 px-3.5 rounded-full text-sm border border-border bg-transparent active:bg-accent disabled:opacity-50"
-        >
+    <div class="-mx-[3px]" data-testid="feed-list" data-view="feed" data-current-sort={sort}>
+      <div class="toolbar">
+        <button type="button" data-act="refresh" data-testid="refresh-button" data-feed-id={selectedFeed?.id}>
           {selectedFeed ? 'Refresh feed' : 'Refresh feeds'}
         </button>
-        <button
-          type="button"
-          data-act="shuffle"
-          data-testid="shuffle-button"
-          aria-pressed={sort === 'random' ? 'true' : 'false'}
-          class="shuffle shrink-0 h-9 px-3.5 rounded-full text-sm border border-border bg-transparent"
-        >
+        <button type="button" data-act="shuffle" data-testid="shuffle-button" aria-pressed={sort === 'random' ? 'true' : 'false'} class="shuffle">
           Shuffle
         </button>
-        <div class="seg flex shrink-0 rounded-full border border-border overflow-hidden text-sm" role="tablist">
+        <div class="seg" role="tablist" aria-label="Sort">
           {(['recommended', 'new'] as const).map((s) => (
             <button
               type="button"
@@ -184,7 +176,6 @@ export function FeedPage({
               data-sort={s}
               data-testid={`sort-${s}`}
               aria-selected={sort === s ? 'true' : 'false'}
-              class="h-9 px-3.5"
             >
               {SORT_LABELS[s]}
             </button>
@@ -198,27 +189,22 @@ export function FeedPage({
             data-active={selectedFeed ? 'true' : undefined}
             aria-expanded="false"
             aria-controls="feed-picker-menu"
-            class="feeds-btn shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-sm border border-border bg-transparent max-w-[180px]"
+            class="feeds-btn"
           >
             <span class="truncate">{selectedFeed ? selectedFeed.name : 'Feeds'}</span>
             <span class="chev" aria-hidden="true">▾</span>
           </button>
         )}
-        <span class="text-xs text-muted-foreground ml-auto whitespace-nowrap" data-testid="refresh-status" hidden></span>
+        <span class="text-base text-muted-foreground ml-auto" data-testid="refresh-status" hidden></span>
       </div>
       {showFeedsMenu && (
-        <div
-          id="feed-picker-menu"
-          data-testid="feed-picker-menu"
-          hidden
-          class="feed-menu rounded-lg border border-border bg-card p-2.5 flex flex-wrap gap-2 max-h-56 overflow-y-auto"
-        >
+        <div id="feed-picker-menu" data-testid="feed-picker-menu" hidden class="feed-menu">
           <a
             href={viewHref('FEED', topic)}
             data-nav
             data-testid="feed-pill-ALL"
             aria-current={!selectedFeed ? 'true' : undefined}
-            class="pill topic-pill inline-flex items-center h-8 px-3 rounded-full text-xs border"
+            class="pill topic-pill"
           >
             All
           </a>
@@ -228,20 +214,20 @@ export function FeedPage({
               data-nav
               data-testid={`feed-pill-${f.id}`}
               aria-current={selectedFeed?.id === f.id ? 'true' : undefined}
-              class="pill topic-pill inline-flex items-center h-8 px-3 rounded-full text-xs border max-w-full"
+              class="pill topic-pill max-w-full"
             >
               <span class="truncate">{f.name}</span>
             </a>
           ))}
         </div>
       )}
-      <div class="feed-items flex flex-col gap-3">
+      <div class="feed-items flex flex-col gap-2">
         {'error' in data ? (
           <EmptyState message="Failed to load feed." />
         ) : data.items.length === 0 ? (
           <EmptyState message="No items match these filters yet." />
         ) : (
-          <FeedItemsChunk {...data} query={sp} now={now} />
+          <FeedItemsChunk {...data} query={sp} now={now} topics={topics} />
         )}
       </div>
     </div>
@@ -250,32 +236,39 @@ export function FeedPage({
 
 export function SavedPage({ links, topics }: { links: SavedLinkDTO[]; topics: TopicRecord[] }) {
   const now = new Date();
+  const labels = new Map(topics.map((t) => [t.slug, t.label]));
   return (
-    <div class="pt-3 flex flex-col gap-3" data-view="saved">
-      <button
-        type="button"
-        data-open="add-saved-link"
-        data-testid="add-saved-link-btn"
-        class="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm self-start"
-      >
+    <div class="-mx-[3px] flex flex-col gap-2" data-view="saved">
+      <button type="button" data-open="add-saved-link" data-testid="add-saved-link-btn" class="h-9 font-pixel text-lg text-primary self-start">
         + Save link
       </button>
-      {links.length === 0 ? <EmptyState message="No saved links yet." /> : links.map((l) => <SavedLinkCard link={l} now={now} />)}
+      {links.length === 0 ? (
+        <EmptyState message="No saved links yet." />
+      ) : (
+        links.map((link) => <SavedLinkCard link={link} now={now} topicLabel={labels.get(link.topic)} />)
+      )}
       <Modal name="add-saved-link" testId="add-saved-link-modal" title="Save a link">
-        <input type="url" name="url" required placeholder="https://..." class={inputClass} />
-        <input type="text" name="title" required placeholder="Title" class={inputClass} />
-        <select name="topic" disabled={topics.length === 0} class={inputClass}>
-          {topics.length === 0 && <option value="">No topics — add one in Manage</option>}
-          {topics.map((t) => (
-            <option value={t.slug}>{t.label}</option>
-          ))}
-        </select>
-        <textarea
-          name="notes"
-          placeholder="Notes (optional)"
-          rows={2}
-          class="px-3 py-2 rounded-md bg-background border border-border text-base sm:text-sm"
-        ></textarea>
+        <label class="field">
+          URL
+          <input type="url" name="url" required placeholder="https://..." class={inputClass} />
+        </label>
+        <label class="field">
+          Title
+          <input type="text" name="title" required placeholder="Page title" class={inputClass} />
+        </label>
+        <label class="field">
+          Topic
+          <select name="topic" disabled={topics.length === 0} class={inputClass}>
+            {topics.length === 0 && <option value="">No topics — add one in Manage</option>}
+            {topics.map((t) => (
+              <option value={t.slug}>{t.label}</option>
+            ))}
+          </select>
+        </label>
+        <label class="field">
+          Notes
+          <textarea name="notes" placeholder="Optional" rows={2} class="px-3 py-2 bg-background border border-border text-base"></textarea>
+        </label>
       </Modal>
     </div>
   );

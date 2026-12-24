@@ -12,6 +12,7 @@ dist/
 *.sqlite3
 !data/rym_data.db
 data/nes-roms/
+data/img-cache/
 coverage/
 .DS_Store
 .vscode/

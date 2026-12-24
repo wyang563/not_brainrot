@@ -34,17 +34,17 @@ export function Modal({ name, testId, title, children }: { name: string; testId:
       data-testid={testId}
       data-modal={name}
       hidden
-      class="modal fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-3"
+      class="modal fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 sm:p-3"
     >
-      <form data-form={name} class="sheet w-full max-w-md rounded-lg bg-card border border-border p-4 flex flex-col gap-3">
-        <h2 class="text-base font-bold">{title}</h2>
+      <form data-form={name} class="sheet w-full max-w-md bg-card border-t-2 border-primary p-4 flex flex-col gap-3">
+        <h2 class="font-display text-[26px] leading-none">{title}</h2>
         {children}
         <p class="form-error text-xs text-destructive" hidden></p>
-        <div class="flex gap-2 justify-end">
-          <button type="button" data-close class="h-10 px-4 rounded-md border border-border text-sm">
+        <div class="flex gap-3 justify-end font-pixel text-lg">
+          <button type="button" data-close class="h-10 px-4 border border-border">
             Cancel
           </button>
-          <button type="submit" class="h-10 px-4 rounded-md bg-primary text-primary-foreground text-sm disabled:opacity-50">
+          <button type="submit" class="h-10 px-4 bg-primary text-primary-foreground disabled:opacity-50">
             {name === 'add-feed' ? 'Add feed' : 'Save'}
           </button>
         </div>
@@ -53,7 +53,7 @@ export function Modal({ name, testId, title, children }: { name: string; testId:
   );
 }
 
-const inputClass = 'h-10 px-3 rounded-md bg-background border border-border text-base sm:text-sm w-full';
+const inputClass = 'h-10 px-3 bg-background border border-border text-base sm:text-sm w-full';
 export { inputClass };
 
 export function TopicCheckboxList({ topics, selected = [] }: { topics: TopicRecord[]; selected?: string[] }) {
@@ -128,7 +128,7 @@ function youtubeMusicSearchUrl(albumTitle: string): string {
 
 function YouTubeFacade({ id, title }: { id: string; title: string }) {
   return (
-    <div class="yt-box mt-3 aspect-video w-full overflow-hidden rounded-md bg-muted relative">
+    <div class="yt-box mt-2 aspect-video w-full overflow-hidden bg-muted relative">
       <button
         type="button"
         data-act="yt"
@@ -175,7 +175,7 @@ function LinkOut({ url }: { url: string }) {
   );
 }
 
-export function FeedCard({ item: raw, now }: { item: FeedItemDTO; now: Date }) {
+export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; now: Date; topicLabel?: string }) {
   const item = { ...raw, title: decodeEntities(raw.title), summary: raw.summary && decodeEntities(raw.summary) };
   const topic = item.feedTopics[0];
   const isRym = item.feedUrl === RYM_FEED_URL || item.guid.startsWith('rym-album-');
@@ -192,19 +192,28 @@ export function FeedCard({ item: raw, now }: { item: FeedItemDTO; now: Date }) {
   const meta = (sourceName: Child) => (
     <div class="meta">
       {sourceName}
-      {!!item.discovery?.via.length && (
-        <span class="via">via r/{item.discovery.via[0]}{item.discovery.via.length > 1 && ` (+${item.discovery.via.length - 1})`}</span>
-      )}
+      {topic && <span class="tag">{topicLabel ?? topic}</span>}
       <time datetime={item.publishedAt}>
         {formatRelativeTime(item.publishedAt, now)}
         {item.uploadedAt && ` · uploaded ${formatUploadDate(item.uploadedAt)}`}
       </time>
+      {!!item.discovery?.via.length && (
+        <span class="via">via r/{item.discovery.via[0]}{item.discovery.via.length > 1 && ` (+${item.discovery.via.length - 1})`}</span>
+      )}
     </div>
   );
 
-  // Markup is kept terse (short classes from styles.css, no duplicated data) because a page
-  // carries up to 100 of these. The client reads the link from the first <a href> and the
-  // title from the <h3> unless data-title says otherwise. On a subreddit post the meta row sits
+  const replies = thread && (
+    <div class="replies">
+      {media?.score && <span>↑ {media.score}</span>}
+      <button data-sheet={thread} data-testid="comments-btn">
+        {media?.comments == null ? 'Comments' : `${media.comments} ${media.comments === 1 ? 'comment' : 'comments'}`}
+      </button>
+    </div>
+  );
+
+  // The client reads the link from the first <a href> and the title from the <h3>
+  // unless data-title says otherwise. On a subreddit post the meta row sits
   // outside the link, so its subreddit button is not inside an <a>.
   return (
     <article
@@ -214,95 +223,84 @@ export function FeedCard({ item: raw, now }: { item: FeedItemDTO; now: Date }) {
       data-href={safeHref(item.link) ? undefined : item.link}
       data-trial={item.discovery ? item.feedId : undefined}
       class={`card fc${youTubeId || media?.images.length || media?.video ? ' embed' : ''}${item.discovery ? ' dc' : ''}`}
-      style={`border-color:${topicColor(topic)}`}
+      aria-label={item.discovery ? 'Recommended post' : undefined}
+      style={`--topic:${topicColor(topic)}`}
     >
-      {media &&
-        meta(
-          <button data-sheet={`/r/${reddit!.subreddit}`} class="sub">
-            {name}
-          </button>,
+      <div class="tile">
+        {media &&
+          meta(
+            <button data-sheet={`/r/${reddit!.subreddit}`} class="sub">
+              {name}
+            </button>,
+          )}
+        <a href={safeHref(item.link)} target="_blank" rel="noopener noreferrer" data-sheet={media ? thread : undefined} class="cl">
+          {!media && meta(<b>{name}</b>)}
+          <h3>{shownTitle}</h3>
+          {rym ? (
+            <>
+              {rym.artistName && <p class="artist">{rym.artistName}</p>}
+              <div class="rym">
+                {rym.genres && <p>{rym.genres}</p>}
+                {rym.releaseDate && <p class="m">{rym.releaseDate}</p>}
+                {rym.rating && <p class="m">{rym.rating}</p>}
+              </div>
+            </>
+          ) : (
+            summary && <p class="sum">{summary.text}</p>
+          )}
+        </a>
+        {summary?.cut && (
+          <button data-act="more" data-id={item.id} aria-expanded="false" class="more">
+            More
+          </button>
         )}
-      <a href={safeHref(item.link)} target="_blank" rel="noopener noreferrer" data-sheet={media ? thread : undefined} class="cl">
-        {!media && meta(<b>{name}</b>)}
-        <h3>{shownTitle}</h3>
-        {rym ? (
-          <>
-            {rym.artistName && <p class="artist">{rym.artistName}</p>}
-            <div class="rym">
-              {rym.genres && <p>{rym.genres}</p>}
-              {rym.releaseDate && <p class="m">{rym.releaseDate}</p>}
-              {rym.rating && <p class="m">{rym.rating}</p>}
+        {media?.video ? (
+          <video
+            class="rvid"
+            controls
+            playsinline
+            preload="none"
+            poster={media.video.poster ? shrunkImageSrc(media.video.poster) : undefined}
+            src={media.video.src}
+          ></video>
+        ) : media?.images.length ? (
+          <RedditImages images={media.images} />
+        ) : (
+          youTubeId && <YouTubeFacade id={youTubeId} title={item.title} />
+        )}
+        {media?.url && !youTubeId && <LinkOut url={media.url} />}
+        <div class="acts">
+          {item.discovery && (
+            <>
+              {replies}
+              <div class="trial-actions">
+                <button data-act="follow">{item.discovery.saves >= 2 ? `Follow ${name}?` : 'Follow'}</button>
+                <button data-act="dismiss">Not for me</button>
+              </div>
+            </>
+          )}
+          {topic && <button data-act="save" data-testid="save-feed-item-btn">Save</button>}
+          <button data-act="hide" data-testid="hide-feed-item-btn">Hide</button>
+          {!item.discovery && replies}
+          {rym ? (
+            <a
+              href={youtubeMusicSearchUrl(rym.albumTitle)}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="youtube-music-feed-item-link"
+              class="ytm"
+            >
+              <img src="/youtube_music_icon.png" alt="" aria-hidden="true" width="16" height="16" />
+              YouTube Music
+            </a>
+          ) : (
+            <div class="tools">
+              <button data-act="archive" data-testid="archive-feed-item-btn">archive.*</button>
+              <button data-act="press">press released</button>
             </div>
-          </>
-        ) : (
-          summary && <p class="sum">{summary.text}</p>
-        )}
-      </a>
-      {summary?.cut && (
-        <button data-act="more" data-id={item.id} aria-expanded="false" class="more">
-          More
-        </button>
-      )}
-      {media?.video ? (
-        <video
-          class="rvid"
-          controls
-          playsinline
-          preload="none"
-          poster={media.video.poster ? shrunkImageSrc(media.video.poster) : undefined}
-          src={media.video.src}
-        ></video>
-      ) : media?.images.length ? (
-        <RedditImages images={media.images} />
-      ) : (
-        youTubeId && <YouTubeFacade id={youTubeId} title={item.title} />
-      )}
-      {media?.url && !youTubeId && <LinkOut url={media.url} />}
-      <div class="badges">
-        {item.discovery && <span class="dbadge">Discover</span>}
-        {topic && <TopicBadge topic={topic} />}
-        {media?.score && <span class="score">↑ {media.score}</span>}
-      </div>
-      <div class="acts">
-        {topic && (
-          <button data-act="save" data-testid="save-feed-item-btn">
-            Save
-          </button>
-        )}
-        <button data-act="hide" data-testid="hide-feed-item-btn" class="m">
-          Hide
-        </button>
-        {thread && (
-          <button data-sheet={thread} data-testid="comments-btn">
-            {media?.comments == null ? 'Comments' : `${media.comments} ${media.comments === 1 ? 'comment' : 'comments'}`}
-          </button>
-        )}
-        {item.discovery && (
-          <>
-            <button data-act="follow">{item.discovery.saves >= 2 ? `Follow ${name}?` : 'Follow'}</button>
-            <button data-act="dismiss" class="m">Not for me</button>
-          </>
-        )}
-        {rym ? (
-          <a
-            href={youtubeMusicSearchUrl(rym.albumTitle)}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="youtube-music-feed-item-link"
-            class="ytm"
-          >
-            <img src="/youtube_music_icon.png" alt="" aria-hidden="true" width="16" height="16" />
-            YouTube Music
-          </a>
-        ) : (
-          <>
-            <button data-act="archive" data-testid="archive-feed-item-btn">
-              archive.*
-            </button>
-            <button data-act="press">press released</button>
-          </>
-        )}
-        <span class="err" hidden></span>
+          )}
+          <span class="err" hidden></span>
+        </div>
       </div>
     </article>
   );
@@ -322,28 +320,31 @@ export function RedlibViewer() {
   );
 }
 
-export function SavedLinkCard({ link, now }: { link: SavedLinkDTO; now: Date }) {
+export function SavedLinkCard({ link, now, topicLabel }: { link: SavedLinkDTO; now: Date; topicLabel?: string }) {
   return (
     <article
       data-testid="saved-link-card"
       data-id={link.id}
       data-href={safeHref(link.url) ? undefined : link.url}
       class="card sc"
+      style={`--topic:${topicColor(link.topic)}`}
     >
-      <div class="meta">
-        <TopicBadge topic={link.topic} />
-        <time datetime={link.savedAt}>{formatRelativeTime(link.savedAt, now)}</time>
-      </div>
-      <a href={safeHref(link.url)} target="_blank" rel="noopener noreferrer" class="cl">
-        <h3>{decodeEntities(link.title)}</h3>
-      </a>
-      {link.notes && <p class="notes">{link.notes}</p>}
-      <div class="acts">
-        <button data-act="delete-saved" data-testid="saved-link-delete" class="d">
-          Delete
-        </button>
-        <button data-act="archive">archive.*</button>
-        <button data-act="press">press released</button>
+      <div class="tile">
+        <div class="meta">
+          <span class="tag">{topicLabel ?? link.topic}</span>
+          <time datetime={link.savedAt}>{formatRelativeTime(link.savedAt, now)}</time>
+        </div>
+        <a href={safeHref(link.url)} target="_blank" rel="noopener noreferrer" class="cl">
+          <h3>{decodeEntities(link.title)}</h3>
+        </a>
+        {link.notes && <p class="notes">{link.notes}</p>}
+        <div class="acts">
+          <button data-act="delete-saved" data-testid="saved-link-delete" class="d">Delete</button>
+          <div class="tools">
+            <button data-act="archive">archive.*</button>
+            <button data-act="press">press released</button>
+          </div>
+        </div>
       </div>
     </article>
   );

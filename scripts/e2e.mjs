@@ -120,9 +120,9 @@ try {
   await page.waitForSelector('[data-testid=feed-card]');
   const hideHref = await page.getAttribute(`${CARD} a`, 'href');
   await page.click(`${CARD} [data-testid=hide-feed-item-btn]`);
-  await page.waitForFunction((h) => ![...document.querySelectorAll('[data-testid=feed-card] > a')].some((a) => a.getAttribute('href') === h), hideHref);
+  await page.waitForFunction((h) => ![...document.querySelectorAll('[data-testid=feed-card] a.cl')].some((a) => a.getAttribute('href') === h), hideHref);
   await page.reload({ waitUntil: 'networkidle' });
-  assert.equal(await page.$(`[data-testid=feed-card] > a[href="${hideHref}"]`), null);
+  assert.equal(await page.$(`[data-testid=feed-card] a.cl[href="${hideHref}"]`), null);
   ok('hide persists across reload');
 
   // Sort persists across pill changes, resets after leaving "/".
@@ -588,13 +588,23 @@ INSERT INTO FeedItem (id,feedId,guid,title,link,publishedAt,sourceRank,fetchedAt
   await vp.waitForSelector('[data-testid=autoplay-toggle]');
   await vp.click('[data-testid=autoplay-toggle]');
   assert.equal(await vp.getAttribute('[data-testid=autoplay-toggle]', 'aria-pressed'), 'true');
+  // Chrome fires scrollend immediately for programmatic scrolling. Exercise the pending
+  // settle timer instead, as on a device without scrollend support.
+  await vp.addInitScript(() => window.addEventListener('scrollend', (e) => e.stopImmediatePropagation(), true));
   await openVideos(vp);
   await settle(vp);
   await centre(vp, 1);
   await settle(vp);
-  await centre(vp, 0);
-  await vp.waitForTimeout(100);
-  await tap(vp, 2);
+  // Keep video 1 closest to the centre, but bring video 2's play button on screen.
+  const point = await vp.evaluate(async () => {
+    const third = document.querySelectorAll('.yt-box')[2];
+    const r = third.getBoundingClientRect();
+    window.scrollBy(0, (r.top + r.bottom) / 2 - innerHeight + 48);
+    await new Promise(requestAnimationFrame);
+    const box = third.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  });
+  await vp.touchscreen.tap(point.x, point.y);
   await settle(vp);
   assert.deepEqual(await last(vp), ['load', vids[2], 0]);
   ok('the Autoplay switch is kept per device; a tap plays at once and wins over a pending pick');
