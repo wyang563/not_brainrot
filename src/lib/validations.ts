@@ -142,6 +142,64 @@ export const UpdateSavedLinkSchema = z.object({
   notes: z.string().max(1000).optional(),
 });
 
+const OptionalHttpUrlSchema = z
+  .string()
+  .trim()
+  .url()
+  .refine((u) => /^https?:\/\//i.test(u), 'URL must use http or https')
+  .nullable()
+  .optional();
+
+export const SavedMusicKindSchema = z.enum(['track', 'album', 'artist', 'playlist']);
+export const SavedMusicSourceSchema = z.enum(['spotify', 'youtube_music', 'listenbrainz', 'rym', 'shazam', 'manual']);
+
+export const LookupSavedMusicSchema = z
+  .object({
+    input: z.string().trim().max(500).optional(),
+    title: z.string().trim().max(200).optional(),
+    artist: z.string().trim().max(200).optional(),
+    kind: z.enum(['track', 'album']).optional(),
+  })
+  .refine((v) => Boolean(v.input || v.title || v.artist), {
+    message: 'Enter a link, song title, or artist to look up',
+  });
+
+export const CreateSavedMusicSchema = z
+  .object({
+    input: z.string().trim().max(500).optional(),
+    title: z.string().trim().min(1).max(200).optional(),
+    artist: z.string().trim().min(1).max(200).optional(),
+    album: z.string().trim().max(200).nullable().optional(),
+    kind: SavedMusicKindSchema.optional(),
+    source: SavedMusicSourceSchema.optional(),
+    sourceUrl: OptionalHttpUrlSchema,
+    spotifyUrl: OptionalHttpUrlSchema,
+    youtubeMusicUrl: OptionalHttpUrlSchema,
+    musicbrainzUrl: OptionalHttpUrlSchema,
+    releaseGroupMbid: z.string().trim().max(100).nullable().optional(),
+    artistMbid: z.string().trim().max(100).nullable().optional(),
+    coverUrl: OptionalHttpUrlSchema,
+    releaseDate: z.string().trim().max(50).nullable().optional(),
+    tags: z.array(z.string().trim().min(1).max(50)).max(10).optional(),
+    notes: z.string().trim().max(1000).nullable().optional(),
+    topic: TopicSchema.optional(),
+    enrich: z.boolean().optional(),
+  })
+  .refine((v) => Boolean(v.input || (v.title && v.artist)), {
+    message: 'Provide either a music link/query or both title and artist',
+  });
+
+export const UpdateSavedMusicSchema = z.object({
+  title: z.string().trim().min(1).max(200).optional(),
+  artist: z.string().trim().min(1).max(200).optional(),
+  album: z.string().trim().max(200).nullable().optional(),
+  kind: SavedMusicKindSchema.optional(),
+  spotifyUrl: OptionalHttpUrlSchema,
+  youtubeMusicUrl: OptionalHttpUrlSchema,
+  notes: z.string().trim().max(1000).nullable().optional(),
+  topic: TopicSchema.optional(),
+});
+
 export const DiscoverySettingsSchema = z.object({
   enabled: z.boolean(),
   share: z.number().int().min(0).max(100),

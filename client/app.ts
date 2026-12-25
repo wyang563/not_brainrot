@@ -163,6 +163,7 @@ const openManageSections = new Set<string>();
 function swap(html: string, scroll: number | null) {
   // A pending feed request can finish after the user enters Landscape.
   requestCloseLandscape();
+  stopMusicPreview();
   const rows = $$('.pill-row').map((r) => r.scrollLeft);
   const sections = $$<HTMLDetailsElement>('[data-manage-section]', app);
   if (sections.length) {
@@ -403,6 +404,7 @@ async function cardMutation(btn: HTMLButtonElement, card: HTMLElement, kind: 'sa
   err.hidden = true;
   // Every copy of this URL drops out of the stream.
   const cards = $$<HTMLElement>('[data-testid="feed-card"]').filter((c) => linkOf(c) === link);
+  for (const c of cards) stopMusicPreview(c);
   const markers = cards.map(detachCard);
   const token = navToken;
   try {
@@ -480,6 +482,189 @@ async function toggleSummary(btn: HTMLButtonElement, card: HTMLElement) {
   if (excerpt) excerpt.hidden = true;
   btn.setAttribute('aria-expanded', 'true');
   btn.textContent = excerpt ? 'Less' : 'Hide description';
+}
+
+// ---------- music 30s previews (iTunes Search API) ----------
+
+interface PreviewTrack {
+  trackNumber: number;
+  title: string;
+  previewUrl: string;
+  durationMs: number | null;
+}
+
+interface AlbumPreviewsPayload {
+  albumName: string | null;
+  artistName: string | null;
+  tracks: PreviewTrack[];
+}
+
+const musicPreviewsCache = new Map<string, AlbumPreviewsPayload>();
+let previewAudio: HTMLAudioElement | null = null;
+let activePreviewBtn: HTMLButtonElement | null = null;
+
+function formatTrackDuration(ms: number | null): string {
+  if (!ms || ms <= 0) return '0:30';
+  const totalSec = Math.round(ms / 1000);
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${min}:${String(sec).padStart(2, '0')}`;
+}
+
+function setTrackRowState(row: HTMLButtonElement, playing: boolean, resetProgress = false) {
+  row.dataset.playing = String(playing);
+  const icon = $('.mtrack-ic', row);
+  if (icon) icon.textContent = playing ? '❚❚' : '▶';
+  if (resetProgress) row.style.setProperty('--p', '0%');
+}
+
+function stopMusicPreview(onlyInsideCard?: HTMLElement) {
+  if (!activePreviewBtn) return;
+  if (onlyInsideCard && !onlyInsideCard.contains(activePreviewBtn)) return;
+  if (previewAudio) {
+    previewAudio.pause();
+    previewAudio.removeAttribute('src');
+    previewAudio.load();
+  }
+  setTrackRowState(activePreviewBtn, false, true);
+  activePreviewBtn = null;
+}
+
+function ensurePreviewAudio(): HTMLAudioElement {
+  if (previewAudio) return previewAudio;
+  const audio = new Audio();
+  audio.preload = 'none';
+  audio.addEventListener('timeupdate', () => {
+    if (!activePreviewBtn || !audio.duration || !Number.isFinite(audio.duration)) return;
+    const pct = Math.min(100, (audio.currentTime / audio.duration) * 100);
+    activePreviewBtn.style.setProperty('--p', `${pct.toFixed(1)}%`);
+  });
+  audio.addEventListener('ended', () => {
+    const prev = activePreviewBtn;
+    if (!prev) return;
+    setTrackRowState(prev, false, true);
+    const next = prev.nextElementSibling;
+    activePreviewBtn = null;
+    if (next instanceof HTMLButtonElement && next.dataset.act === 'play-preview') {
+      playPreviewTrack(next);
+    }
+  });
+  audio.addEventListener('error', () => {
+    if (!activePreviewBtn) return;
+    setTrackRowState(activePreviewBtn, false, true);
+    activePreviewBtn = null;
+  });
+  previewAudio = audio;
+  return audio;
+}
+
+function playPreviewTrack(row: HTMLButtonElement) {
+  const url = row.dataset.previewUrl;
+  if (!url) return;
+  const audio = ensurePreviewAudio();
+  if (row === activePreviewBtn) {
+    if (!audio.paused) {
+      audio.pause();
+      setTrackRowState(row, false);
+    } else {
+      setTrackRowState(row, true);
+      void audio.play().catch(() => setTrackRowState(row, false));
+    }
+    return;
+  }
+  stopMusicPreview();
+  activePreviewBtn = row;
+  setTrackRowState(row, true, true);
+  audio.src = url;
+  void audio.play().catch(() => {
+    if (activePreviewBtn === row) {
+      setTrackRowState(row, false, true);
+      activePreviewBtn = null;
+    }
+  });
+}
+
+async function toggleMusicPreview(btn: HTMLButtonElement, card: HTMLElement) {
+  const existing = $<HTMLElement>('.mtracks', card);
+  if (existing) {
+    const closing = !existing.hidden;
+    existing.hidden = closing;
+    btn.setAttribute('aria-expanded', String(!closing));
+    if (closing) stopMusicPreview(card);
+    return;
+  }
+
+  const artist = btn.dataset.artist ?? '';
+  const album = btn.dataset.album ?? '';
+  if (!album) return;
+  const cacheKey = `${artist.toLowerCase()}::${album.toLowerCase()}`;
+  const prevText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Loading…';
+
+  try {
+    let data = musicPreviewsCache.get(cacheKey);
+    if (!data) {
+      const qs = new URLSearchParams({ album });
+      if (artist) qs.set('artist', artist);
+      data = await api<AlbumPreviewsPayload>('GET', `/api/music/previews?${qs.toString()}`);
+      musicPreviewsCache.set(cacheKey, data);
+    }
+
+    const panel = document.createElement('div');
+    panel.className = 'mtracks';
+    panel.dataset.testid = 'music-preview-panel';
+
+    if (!data.tracks.length) {
+      const empty = document.createElement('p');
+      empty.className = 'mtracks-empty';
+      empty.textContent = 'No 30s previews found on iTunes.';
+      panel.append(empty);
+    } else {
+      for (const track of data.tracks) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'mtrack';
+        row.dataset.act = 'play-preview';
+        row.dataset.previewUrl = track.previewUrl;
+        row.dataset.playing = 'false';
+
+        const ic = document.createElement('span');
+        ic.className = 'mtrack-ic';
+        ic.setAttribute('aria-hidden', 'true');
+        ic.textContent = '▶';
+
+        const num = document.createElement('span');
+        num.className = 'mtrack-num';
+        num.textContent = String(track.trackNumber);
+
+        const title = document.createElement('span');
+        title.className = 'mtrack-title';
+        title.textContent = track.title;
+
+        const dur = document.createElement('span');
+        dur.className = 'mtrack-dur';
+        dur.textContent = formatTrackDuration(track.durationMs);
+
+        row.append(ic, num, title, dur);
+        panel.append(row);
+      }
+    }
+
+    const acts = $('.acts', card);
+    if (acts) acts.before(panel);
+    else card.append(panel);
+
+    btn.textContent = prevText;
+    btn.setAttribute('aria-expanded', 'true');
+
+    const firstTrack = $<HTMLButtonElement>('.mtrack', panel);
+    if (firstTrack) playPreviewTrack(firstTrack);
+  } catch {
+    btn.textContent = 'Retry';
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 /** Move the sort highlight right away: Hot/New in the segmented control, Random on the Shuffle button. */
@@ -733,7 +918,7 @@ function requestCloseViewer() {
 function syncSubmit(modal: HTMLElement) {
   const submit = $<HTMLButtonElement>('button[type="submit"]', modal)!;
   submit.disabled =
-    modal.dataset.modal === 'add-saved-link'
+    modal.dataset.modal === 'add-saved-link' || modal.dataset.modal === 'add-saved-music'
       ? !!$('select[name="topic"]:disabled', modal)
       : !$('input[name="topics"]:checked', modal);
 }
@@ -742,7 +927,204 @@ const PENDING: Record<string, [string, string]> = {
   'add-feed': ['Adding…', 'Add feed'],
   'edit-feed': ['Saving…', 'Save'],
   'add-saved-link': ['Saving…', 'Save'],
+  'add-saved-music': ['Saving…', 'Save'],
 };
+
+interface MusicCandidateDTO {
+  title: string;
+  artist: string;
+  album: string | null;
+  kind: 'track' | 'album' | 'artist' | 'playlist';
+  source: string;
+  sourceUrl: string;
+  spotifyUrl: string | null;
+  youtubeMusicUrl: string | null;
+  musicbrainzUrl: string | null;
+  coverUrl: string | null;
+  releaseDate: string | null;
+  tags: string[];
+}
+
+interface MusicLookupDTO {
+  primary: MusicCandidateDTO;
+  alternatives: MusicCandidateDTO[];
+  matched: boolean;
+}
+
+let musicLookupToken = 0;
+let musicAlternatives: MusicCandidateDTO[] = [];
+
+function resetMusicModal(modal: HTMLElement) {
+  musicLookupToken++;
+  musicAlternatives = [];
+  const setVal = (name: string, val: string) => {
+    const el = $<HTMLInputElement>(`[name="${name}"]`, modal);
+    if (el) el.value = val;
+  };
+  setVal('source', 'manual');
+  setVal('sourceUrl', '');
+  setVal('spotifyUrl', '');
+  setVal('youtubeMusicUrl', '');
+  setVal('musicbrainzUrl', '');
+  setVal('coverUrl', '');
+  setVal('releaseDate', '');
+  setVal('tags', '[]');
+  setVal('enriched', '0');
+  const status = $<HTMLElement>('[data-music-status]', modal);
+  if (status) {
+    status.textContent = '';
+    status.hidden = true;
+  }
+  const preview = $<HTMLElement>('[data-music-preview]', modal);
+  if (preview) {
+    preview.replaceChildren();
+    preview.hidden = true;
+  }
+  const alts = $<HTMLElement>('[data-music-alts]', modal);
+  if (alts) {
+    alts.replaceChildren();
+    alts.hidden = true;
+  }
+}
+
+function renderMusicPreview(modal: HTMLElement, candidate: MusicCandidateDTO) {
+  const preview = $<HTMLElement>('[data-music-preview]', modal);
+  if (!preview) return;
+  if (!candidate.title && !candidate.artist) {
+    preview.replaceChildren();
+    preview.hidden = true;
+    return;
+  }
+  preview.replaceChildren();
+  if (candidate.coverUrl && /^https?:\/\//i.test(candidate.coverUrl)) {
+    const img = document.createElement('img');
+    img.className = 'mcover';
+    img.src = candidate.coverUrl;
+    img.alt = '';
+    img.width = 48;
+    img.height = 48;
+    preview.appendChild(img);
+  } else {
+    const empty = document.createElement('div');
+    empty.className = 'mcover mcover-empty';
+    empty.textContent = '♪';
+    preview.appendChild(empty);
+  }
+  const info = document.createElement('div');
+  info.className = 'mpreview-info';
+  const titleEl = document.createElement('div');
+  titleEl.className = 'mpreview-title';
+  titleEl.textContent = candidate.title || 'Untitled';
+  const subEl = document.createElement('div');
+  subEl.className = 'mpreview-sub';
+  subEl.textContent = [candidate.artist, candidate.album].filter(Boolean).join(' · ');
+  info.append(titleEl, subEl);
+  const badges = document.createElement('div');
+  badges.className = 'mpreview-badges';
+  if (candidate.spotifyUrl) {
+    const b = document.createElement('span');
+    b.className = 'mpreview-badge sp';
+    b.textContent = 'Spotify';
+    badges.appendChild(b);
+  }
+  if (candidate.youtubeMusicUrl) {
+    const b = document.createElement('span');
+    b.className = 'mpreview-badge yt';
+    b.textContent = 'YouTube Music';
+    badges.appendChild(b);
+  }
+  if (badges.children.length > 0) info.appendChild(badges);
+  preview.appendChild(info);
+  preview.hidden = false;
+}
+
+function applyMusicCandidate(modal: HTMLElement, c: MusicCandidateDTO) {
+  const setVal = (name: string, val: string) => {
+    const el = $<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`, modal);
+    if (el) el.value = val;
+  };
+  if (c.title) setVal('title', c.title);
+  if (c.artist) setVal('artist', c.artist);
+  setVal('album', c.album ?? '');
+  setVal('kind', c.kind || 'track');
+  setVal('source', c.source || 'manual');
+  setVal('sourceUrl', c.sourceUrl || '');
+  setVal('spotifyUrl', c.spotifyUrl ?? '');
+  setVal('youtubeMusicUrl', c.youtubeMusicUrl ?? '');
+  setVal('musicbrainzUrl', c.musicbrainzUrl ?? '');
+  setVal('coverUrl', c.coverUrl ?? '');
+  setVal('releaseDate', c.releaseDate ?? '');
+  setVal('tags', JSON.stringify(c.tags ?? []));
+  setVal('enriched', '1');
+  renderMusicPreview(modal, c);
+}
+
+async function lookupMusic(modal: HTMLElement) {
+  const inputEl = $<HTMLInputElement>('[name="input"]', modal)!;
+  const titleEl = $<HTMLInputElement>('[name="title"]', modal)!;
+  const artistEl = $<HTMLInputElement>('[name="artist"]', modal)!;
+  const kindEl = $<HTMLSelectElement>('[name="kind"]', modal)!;
+  const btn = $<HTMLButtonElement>('[data-act="lookup-music"]', modal)!;
+  const status = $<HTMLElement>('[data-music-status]', modal)!;
+  const altsEl = $<HTMLElement>('[data-music-alts]', modal)!;
+  const err = $('.form-error', modal);
+
+  const rawInput = inputEl.value.trim();
+  const title = titleEl.value.trim();
+  const artist = artistEl.value.trim();
+  if (!rawInput && !title && !artist) {
+    showError(err, 'Paste a Spotify, YouTube Music, or Shazam link — or enter a song title and artist');
+    return;
+  }
+  showError(err, null);
+  const token = ++musicLookupToken;
+  btn.disabled = true;
+  btn.textContent = '…';
+  status.textContent = 'Looking up track metadata…';
+  status.hidden = false;
+  altsEl.replaceChildren();
+  altsEl.hidden = true;
+
+  try {
+    const res = await api<MusicLookupDTO>('POST', '/api/saved-music/lookup', {
+      input: rawInput || undefined,
+      title: !rawInput && title ? title : undefined,
+      artist: !rawInput && artist ? artist : undefined,
+      kind: kindEl.value === 'album' ? 'album' : 'track',
+    });
+    if (token !== musicLookupToken) return;
+    applyMusicCandidate(modal, res.primary);
+    musicAlternatives = res.alternatives ?? [];
+    if (musicAlternatives.length > 0) {
+      musicAlternatives.slice(0, 3).forEach((alt, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'malt-btn';
+        b.dataset.act = 'pick-music-alt';
+        b.dataset.idx = String(idx);
+        const strong = document.createElement('strong');
+        strong.textContent = alt.title;
+        b.append(strong, document.createTextNode(` — ${alt.artist}${alt.album ? ` (${alt.album})` : ''}`));
+        altsEl.appendChild(b);
+      });
+      altsEl.hidden = false;
+    }
+    const platforms = [res.primary.spotifyUrl && 'Spotify', res.primary.youtubeMusicUrl && 'YouTube Music'].filter(Boolean);
+    status.textContent = res.matched
+      ? platforms.length
+        ? `Matched · links found for ${platforms.join(' & ')}`
+        : 'Matched · you can edit any field before saving'
+      : 'Could not auto-fill everything — review or type the title and artist below';
+  } catch (e) {
+    if (token !== musicLookupToken) return;
+    status.textContent = errMsg(e, 'Lookup failed — you can still enter title and artist manually');
+  } finally {
+    if (token === musicLookupToken) {
+      btn.disabled = false;
+      btn.textContent = 'Find';
+    }
+  }
+}
 
 function trialCards(feedId: string) {
   return $$('article[data-trial]', app).filter((card) => card.dataset.trial === feedId);
@@ -862,7 +1244,7 @@ async function submitForm(form: HTMLFormElement) {
   if (ytFields && !ytFields.disabled && !fd.has('recent') && !fd.has('archive')) {
     return showError(err, 'Turn on Recent or Archive');
   }
-  if (name === 'add-saved-link' && !str('topic')) return showError(err, 'Create a topic first');
+  if ((name === 'add-saved-link' || name === 'add-saved-music') && !str('topic')) return showError(err, 'Create a topic first');
 
   showError(err, null);
   submit.disabled = true;
@@ -875,6 +1257,34 @@ async function submitForm(form: HTMLFormElement) {
       const youTube = youTubeBody(modal, fd);
       await api('PATCH', `/api/feeds/${str('id')}`, { topics, ...youTube, ...('includeShorts' in youTube ? { url: str('url') } : {}) });
       invalidate('manage', 'feed');
+    } else if (name === 'add-saved-music') {
+      let tags: string[] = [];
+      try {
+        const parsedTags = JSON.parse(str('tags') || '[]');
+        if (Array.isArray(parsedTags)) tags = parsedTags.map(String);
+      } catch {
+        tags = [];
+      }
+      const enriched = str('enriched') === '1';
+      await api('POST', '/api/saved-music', {
+        input: str('input').trim() || undefined,
+        title: str('title').trim(),
+        artist: str('artist').trim(),
+        album: str('album').trim() || null,
+        kind: str('kind') || 'track',
+        source: str('source') || 'manual',
+        sourceUrl: str('sourceUrl').trim() || null,
+        spotifyUrl: str('spotifyUrl').trim() || null,
+        youtubeMusicUrl: str('youtubeMusicUrl').trim() || null,
+        musicbrainzUrl: str('musicbrainzUrl').trim() || null,
+        coverUrl: str('coverUrl').trim() || null,
+        releaseDate: str('releaseDate').trim() || null,
+        tags,
+        notes: str('notes').trim() || null,
+        topic: str('topic'),
+        enrich: !enriched,
+      });
+      invalidate('saved', 'feed', 'manage');
     } else {
       await api('POST', '/api/saved-links', {
         url: str('url'),
@@ -886,10 +1296,21 @@ async function submitForm(form: HTMLFormElement) {
     }
     form.reset();
     if (name === 'add-feed') setYouTubeFields(modal, false);
+    if (name === 'add-saved-music') resetMusicModal(modal);
     closeModal(modal);
     await reload();
   } catch (e) {
-    showError(err, errMsg(e, name === 'add-saved-link' ? 'Failed to save' : name === 'add-feed' ? 'Failed to add feed' : 'Failed to update feed'));
+    showError(
+      err,
+      errMsg(
+        e,
+        name === 'add-saved-link' || name === 'add-saved-music'
+          ? 'Failed to save'
+          : name === 'add-feed'
+            ? 'Failed to add feed'
+            : 'Failed to update feed',
+      ),
+    );
   } finally {
     submit.textContent = PENDING[name][1];
     syncSubmit(modal);
@@ -935,6 +1356,11 @@ document.addEventListener('click', (e) => {
   const opener = target.closest<HTMLElement>('[data-open]');
   if (opener) {
     const m = openModal(opener.dataset.open!);
+    if (m.dataset.modal === 'add-saved-music') {
+      $<HTMLFormElement>('form', m)?.reset();
+      resetMusicModal(m);
+      $<HTMLInputElement>('[name="input"]', m)?.focus();
+    }
     syncSubmit(m);
     return;
   }
@@ -997,6 +1423,10 @@ document.addEventListener('click', (e) => {
       return toggleAutoplay();
     case 'more':
       return void toggleSummary(btn, card!);
+    case 'preview':
+      return void toggleMusicPreview(btn, card!);
+    case 'play-preview':
+      return playPreviewTrack(btn);
     case 'close-viewer':
       return requestCloseViewer();
     case 'refresh':
@@ -1013,10 +1443,33 @@ document.addEventListener('click', (e) => {
       // Every tap deals a fresh order, so skip the view cache.
       setSort('random');
       return void navigate(location.href, { push: false, force: true });
+    case 'lookup-music': {
+      const m = btn.closest<HTMLElement>('[data-modal="add-saved-music"]');
+      if (m) void lookupMusic(m);
+      return;
+    }
+    case 'pick-music-alt': {
+      const m = btn.closest<HTMLElement>('[data-modal="add-saved-music"]');
+      const alt = musicAlternatives[Number(btn.dataset.idx)];
+      if (m && alt) applyMusicCandidate(m, alt);
+      return;
+    }
     case 'delete-saved': {
       const marker = detachCard(card!); // optimistic, like save/hide
       const token = navToken;
       api('DELETE', `/api/saved-links/${card!.dataset.id}`)
+        .then(() => {
+          invalidate('saved', 'feed', 'manage');
+          settleList([marker], token);
+        })
+        .catch(() => marker.replaceWith(card!));
+      return;
+    }
+    case 'delete-saved-music': {
+      const marker = detachCard(card!);
+      const token = navToken;
+      const musicId = btn.dataset.musicId ?? card!.dataset.musicId;
+      api('DELETE', `/api/saved-music/${musicId}`)
         .then(() => {
           invalidate('saved', 'feed', 'manage');
           settleList([marker], token);
@@ -1064,7 +1517,26 @@ document.addEventListener('submit', (e) => {
   void submitForm(form);
 });
 
+document.addEventListener('paste', (e) => {
+  const input = e.target;
+  if (!(input instanceof HTMLInputElement) || input.name !== 'input') return;
+  const modal = input.closest<HTMLElement>('[data-modal="add-saved-music"]');
+  if (!modal) return;
+  const text = e.clipboardData?.getData('text') ?? '';
+  if (/(?:spotify\.com|spotify\.link|spoti\.fi|spotify:|music\.youtube\.com|youtu\.be|youtube\.com|shazam\.com|shz\.am|\bby\b)/i.test(text)) {
+    setTimeout(() => void lookupMusic(modal), 0);
+  }
+});
+
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.name === 'input') {
+    const modal = e.target.closest<HTMLElement>('[data-modal="add-saved-music"]');
+    if (modal && e.target.value.trim()) {
+      e.preventDefault();
+      void lookupMusic(modal);
+      return;
+    }
+  }
   if (e.key !== 'Escape') return;
   if (landscapePushed) return requestCloseLandscape();
   if (viewerOpen()) return requestCloseViewer();

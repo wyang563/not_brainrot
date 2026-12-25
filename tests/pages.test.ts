@@ -234,6 +234,9 @@ describe('GET /', () => {
       .run(cuid(), feed.id, Date.now(), Date.now());
     const { body } = await html('/');
     expect(body).toContain('data-testid="youtube-music-feed-item-link"');
+    expect(body).toContain('data-testid="preview-music-btn"');
+    expect(body).toContain('data-artist="Radiohead"');
+    expect(body).toContain('data-album="OK Computer"');
     expect(body).toContain('https://music.youtube.com/search?q=OK+Computer');
     expect(body).not.toContain('data-testid="archive-feed-item-btn"');
     expect(body).toContain('Radiohead');
@@ -260,13 +263,16 @@ describe('GET /', () => {
       )
       .run(cuid(), feed.id, Date.now(), Date.now(), media);
     const { body } = await html('/');
-    expect(body).toContain('https://coverartarchive.org/release/rel-123/999-250.jpg');
+    expect(body).toContain('/_img/caa/release/rel-123/999-250.jpg');
     expect(body).toContain('Connects La Femme &amp; LCD Soundsystem');
     expect(body).toContain('coldwave, psychedelic · 2013');
     expect(body).toContain('data-title="La Femme - Psycho Tropical Berlin"');
     expect(body).not.toContain('data-testid="rym-search-feed-item-link"');
     expect(body).toContain('data-testid="youtube-music-feed-item-link"');
     expect(body).toContain('https://music.youtube.com/search?q=La+Femme+Psycho+Tropical+Berlin');
+    expect(body).toContain('data-testid="preview-music-btn"');
+    expect(body).toContain('data-artist="La Femme"');
+    expect(body).toContain('data-album="Psycho Tropical Berlin"');
     expect(body).not.toContain('data-testid="archive-feed-item-btn"');
   });
 
@@ -295,7 +301,7 @@ describe('GET /', () => {
       )
       .run(cuid(), feed.id, Date.now(), Date.now(), media);
     const { body } = await html('/');
-    expect(body).toContain('https://coverartarchive.org/release/rel-fresh-1/555-250.jpg');
+    expect(body).toContain('/_img/caa/release/rel-fresh-1/555-250.jpg');
     expect(body).toContain('Upcoming Album');
     expect(body).toContain('psychedelic rock, garage rock · 15 Jan 2027');
     expect(body).toContain('data-title="King Gizzard - Phantom Island"');

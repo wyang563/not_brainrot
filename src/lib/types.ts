@@ -108,10 +108,36 @@ export interface MusicMedia {
   tags?: string[];
 }
 
-export type FeedItemMedia = RedditMedia | MusicMedia;
+export type SavedMusicKind = 'track' | 'album' | 'artist' | 'playlist';
+export type SavedMusicSource = 'spotify' | 'youtube_music' | 'listenbrainz' | 'rym' | 'shazam' | 'manual';
+
+/** Metadata for a compiled Saved Music feed card. Stored as JSON in FeedItem.media. */
+export interface SavedMusicMedia {
+  kind: 'saved_music';
+  savedMusicId: string;
+  savedLinkId: string;
+  musicKind: SavedMusicKind;
+  source: SavedMusicSource;
+  album: string | null;
+  coverUrl: string | null;
+  spotifyUrl: string | null;
+  youtubeMusicUrl: string | null;
+  musicbrainzUrl: string | null;
+  releaseGroupMbid: string | null;
+  artistMbid: string | null;
+  releaseDate: string | null;
+  tags: string[];
+  notes: string | null;
+}
+
+export type FeedItemMedia = RedditMedia | MusicMedia | SavedMusicMedia;
 
 export function isMusicMedia(media: FeedItemMedia | null | undefined): media is MusicMedia {
   return Boolean(media && 'kind' in media && media.kind === 'music');
+}
+
+export function isSavedMusicMedia(media: FeedItemMedia | null | undefined): media is SavedMusicMedia {
+  return Boolean(media && 'kind' in media && media.kind === 'saved_music');
 }
 
 export function isRedditMedia(media: FeedItemMedia | null | undefined): media is RedditMedia {
@@ -135,6 +161,29 @@ export interface FeedItem {
   uploadedAt?: string | null;
 }
 
+export interface SavedMusic {
+  id: string;
+  savedLinkId: string;
+  title: string;
+  artist: string;
+  album: string | null;
+  kind: SavedMusicKind;
+  source: SavedMusicSource;
+  sourceUrl: string;
+  spotifyUrl: string | null;
+  youtubeMusicUrl: string | null;
+  musicbrainzUrl: string | null;
+  releaseGroupMbid: string | null;
+  artistMbid: string | null;
+  coverUrl: string | null;
+  releaseDate: string | null;
+  tags: string[];
+  notes: string | null;
+  topic: Topic;
+  savedAt: string;
+  updatedAt: string;
+}
+
 export interface SavedLink {
   id: string;
   url: string;
@@ -142,4 +191,5 @@ export interface SavedLink {
   topic: Topic;
   notes: string | null;
   savedAt: string;
+  music?: SavedMusic | null;
 }

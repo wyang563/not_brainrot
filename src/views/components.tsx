@@ -1,11 +1,23 @@
 import type { Child } from 'hono/jsx';
-import { LISTENBRAINZ_FEED_URL, LISTENBRAINZ_FRESH_RELEASES_URL, RYM_FEED_URL } from '../lib/constants';
+import {
+  LISTENBRAINZ_FEED_URL,
+  LISTENBRAINZ_FRESH_RELEASES_URL,
+  RYM_FEED_URL,
+  SAVED_MUSIC_FEED_URL,
+} from '../lib/constants';
 import { detectEmbedKind, extractRedditPost, extractYouTubeId } from '../lib/embed';
+import { youtubeMusicSearchUrl } from '../lib/music-resolver';
 import type { FeedItemDTO, SavedLinkDTO } from '../lib/queries';
 import { redlibThreadPath } from '../lib/reddit-feeds';
-import { shrunkImageSrc } from '../image-cache';
+import { cachedCoverSrc, shrunkImageSrc } from '../image-cache';
 import { redlibUrl } from '../redlib';
-import { isMusicMedia, isRedditMedia, type TopicRecord } from '../lib/types';
+import {
+  isMusicMedia,
+  isRedditMedia,
+  isSavedMusicMedia,
+  type SavedMusicSource,
+  type TopicRecord,
+} from '../lib/types';
 import { decodeEntities, formatRelativeTime, formatUploadDate, reflowText, topicColor } from '../lib/utils';
 
 export function EmptyState({ message }: { message: string }) {
@@ -122,15 +134,153 @@ function parseRymMusicRec(item: FeedItemDTO) {
   };
 }
 
-function youtubeMusicSearchUrl(query: string): string {
-  return `https://music.youtube.com/search?q=${query.trim().split(/\s+/).map(encodeURIComponent).join('+')}`;
+const MUSIC_SOURCE_LABELS: Record<SavedMusicSource, string> = {
+  spotify: 'Spotify',
+  youtube_music: 'YouTube Music',
+  listenbrainz: 'ListenBrainz',
+  rym: 'RYM',
+  shazam: 'Shazam',
+  manual: 'Music',
+};
+
+function formatMusicYear(releaseDate: string | null): string | null {
+  return releaseDate?.match(/\b(1[89]\d{2}|20\d{2})\b/)?.[1] ?? releaseDate ?? null;
 }
 
 function formatMusicDate(source: string, releaseDate: string | null): string | null {
   if (source === 'fresh_release' && releaseDate && /^\d{4}-\d{2}-\d{2}$/.test(releaseDate)) {
     return formatUploadDate(`${releaseDate}T00:00:00Z`);
   }
-  return releaseDate?.match(/\b(1[89]\d{2}|20\d{2})\b/)?.[1] ?? releaseDate ?? null;
+  return formatMusicYear(releaseDate);
+}
+
+function MusicCover({ coverUrl }: { coverUrl: string | null }) {
+  const safe = coverUrl ? safeHref(coverUrl) : undefined;
+  const src = safe ? (cachedCoverSrc(safe) ?? safe) : undefined;
+  if (src) {
+    return <img class="mcover" src={src} alt="" loading="lazy" decoding="async" width="68" height="68" />;
+  }
+  return (
+    <div class="mcover mcover-empty" aria-hidden="true">
+      ♪
+    </div>
+  );
+}
+
+function MusicActionLinks({
+  title,
+  artist,
+  spotifyUrl,
+  youtubeMusicUrl,
+}: {
+  title: string;
+  artist: string;
+  spotifyUrl: string | null;
+  youtubeMusicUrl: string | null;
+}) {
+  const spHref = spotifyUrl ? safeHref(spotifyUrl) : undefined;
+  const ytmHref = (youtubeMusicUrl ? safeHref(youtubeMusicUrl) : undefined) ?? youtubeMusicSearchUrl(`${artist} ${title}`);
+  return (
+    <div class="music-links">
+      {spHref && (
+        <a href={spHref} target="_blank" rel="noopener noreferrer" data-testid="spotify-music-link" class="spl">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.6 14.4a.75.75 0 0 1-1.03.25c-2.83-1.73-6.39-2.12-10.59-1.16a.75.75 0 1 1-.33-1.46c4.59-1.05 8.53-.6 11.7 1.34.35.22.46.68.25 1.03zm1.23-2.73a.94.94 0 0 1-1.29.31c-3.24-1.99-8.17-2.57-12-1.4a.94.94 0 1 1-.55-1.8c4.37-1.33 9.8-.69 13.53 1.6.44.27.58.85.31 1.29zm.11-2.85c-3.88-2.3-10.28-2.52-13.99-1.39a1.12 1.12 0 1 1-.65-2.15c4.26-1.29 11.33-1.04 15.8 1.61a1.12 1.12 0 0 1-1.16 1.93z" />
+          </svg>
+          Spotify
+        </a>
+      )}
+      <a
+        href={ytmHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-testid="youtube-music-feed-item-link"
+        class="ytm"
+      >
+        <img src="/youtube_music_icon.png" alt="" aria-hidden="true" width="16" height="16" />
+        YouTube Music
+      </a>
+    </div>
+  );
+}
+
+export function SaveMusicModal({ topics }: { topics: TopicRecord[] }) {
+  const defaultTopic = topics.some((t) => t.slug === 'MUSIC') ? 'MUSIC' : (topics[0]?.slug ?? '');
+  return (
+    <Modal name="add-saved-music" testId="add-saved-music-modal" title="Save music">
+      <label class="field">
+        Paste link or Shazam text
+        <div class="flex gap-2">
+          <input
+            type="text"
+            name="input"
+            autocomplete="off"
+            data-testid="music-lookup-input"
+            placeholder="Spotify, YouTube Music, Shazam link, or 'Song by Artist'"
+            class={`${inputClass} flex-1 min-w-0`}
+          />
+          <button
+            type="button"
+            data-act="lookup-music"
+            data-testid="music-lookup-btn"
+            class="h-10 px-3 shrink-0 border border-primary text-primary font-pixel text-lg disabled:opacity-50"
+          >
+            Find
+          </button>
+        </div>
+      </label>
+      <p class="text-xs text-muted-foreground" data-music-status hidden></p>
+      <div class="mpreview" data-music-preview hidden></div>
+      <div class="malts" data-music-alts hidden></div>
+      <label class="field">
+        Song or album
+        <input type="text" name="title" required placeholder="Track or album title" class={inputClass} />
+      </label>
+      <label class="field">
+        Artist
+        <input type="text" name="artist" required placeholder="Artist name" class={inputClass} />
+      </label>
+      <div class="flex gap-2">
+        <label class="field flex-1 min-w-0">
+          Album
+          <input type="text" name="album" placeholder="Optional" class={inputClass} />
+        </label>
+        <label class="field w-28 shrink-0">
+          Type
+          <select name="kind" class={inputClass}>
+            <option value="track">Song</option>
+            <option value="album">Album</option>
+            <option value="artist">Artist</option>
+            <option value="playlist">Playlist</option>
+          </select>
+        </label>
+      </div>
+      <label class="field">
+        Topic
+        <select name="topic" disabled={topics.length === 0} class={inputClass}>
+          {topics.length === 0 && <option value="">No topics — add one in Manage</option>}
+          {topics.map((t) => (
+            <option value={t.slug} selected={t.slug === defaultTopic}>
+              {t.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label class="field">
+        Notes
+        <textarea name="notes" placeholder="Optional" rows={2} class="px-3 py-2 bg-background border border-border text-base"></textarea>
+      </label>
+      <input type="hidden" name="source" value="manual" />
+      <input type="hidden" name="sourceUrl" value="" />
+      <input type="hidden" name="spotifyUrl" value="" />
+      <input type="hidden" name="youtubeMusicUrl" value="" />
+      <input type="hidden" name="musicbrainzUrl" value="" />
+      <input type="hidden" name="coverUrl" value="" />
+      <input type="hidden" name="releaseDate" value="" />
+      <input type="hidden" name="tags" value="[]" />
+      <input type="hidden" name="enriched" value="0" />
+    </Modal>
+  );
 }
 
 function YouTubeFacade({ id, title, descriptionId }: { id: string; title: string; descriptionId?: string }) {
@@ -197,8 +347,14 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
   const topic = item.feedTopics[0];
   const isRym = item.feedUrl === RYM_FEED_URL || item.guid.startsWith('rym-album-');
   const music = isMusicMedia(item.media) ? item.media : null;
+  const savedMusic = isSavedMusicMedia(item.media) ? item.media : null;
   const isMusicCard =
-    isRym || Boolean(music) || item.feedUrl === LISTENBRAINZ_FEED_URL || item.feedUrl === LISTENBRAINZ_FRESH_RELEASES_URL;
+    isRym ||
+    Boolean(music) ||
+    Boolean(savedMusic) ||
+    item.feedUrl === LISTENBRAINZ_FEED_URL ||
+    item.feedUrl === LISTENBRAINZ_FRESH_RELEASES_URL ||
+    item.feedUrl === SAVED_MUSIC_FEED_URL;
   const kind = isMusicCard ? null : detectEmbedKind(item.link);
   // A reddit.com thread opens in the Redlib sheet (needs Redlib); a subreddit feed's post also carries its media.
   const reddit = kind === 'reddit' && redlibUrl() ? extractRedditPost(item.link) : null;
@@ -211,12 +367,22 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
   const text = isMusicCard ? null : item.summary?.trim();
   const videoDescription = kind === 'youtube' && !!youTubeId && !!text;
   const summary = text && !videoDescription ? summaryExcerpt(text) : null;
-  const name = item.feedName || (isRym ? 'Rate Your Music' : music ? 'ListenBrainz' : 'Unknown');
+  const name = item.feedName || (isRym ? 'Rate Your Music' : music ? 'ListenBrainz' : savedMusic ? 'Saved Music' : 'Unknown');
   const savedTitle = music && item.author ? `${item.author} - ${shownTitle}` : raw.title !== shownTitle ? raw.title : undefined;
+  const savedMusicSubtitle = savedMusic
+    ? [
+        savedMusic.album && savedMusic.album.toLowerCase() !== shownTitle.toLowerCase() ? savedMusic.album : null,
+        savedMusic.tags.length ? savedMusic.tags.join(', ') : null,
+        formatMusicYear(savedMusic.releaseDate),
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : null;
   const meta = (sourceName: Child) => (
     <div class="meta">
       {sourceName}
       {topic && <span class="tag">{topicLabel ?? topic}</span>}
+      {savedMusic && <span class="msrc">{MUSIC_SOURCE_LABELS[savedMusic.source]}</span>}
       <time datetime={item.publishedAt}>
         {formatRelativeTime(item.publishedAt, now)}
         {item.uploadedAt && ` · uploaded ${formatUploadDate(item.uploadedAt)}`}
@@ -246,7 +412,9 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
       data-title={savedTitle}
       data-href={safeHref(item.link) ? undefined : item.link}
       data-trial={item.discovery ? item.feedId : undefined}
-      class={`card fc${youTubeId || media?.images.length || media?.video ? ' embed' : ''}${item.discovery ? ' dc' : ''}`}
+      data-saved-music-card={savedMusic ? '1' : undefined}
+      data-music-id={savedMusic?.savedMusicId}
+      class={`card fc${savedMusic ? ' smc' : ''}${youTubeId || media?.images.length || media?.video ? ' embed' : ''}${item.discovery ? ' dc' : ''}`}
       aria-label={item.discovery ? 'Recommended post' : undefined}
       style={`--topic:${topicColor(topic)}`}
     >
@@ -259,12 +427,21 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
           )}
         <a href={safeHref(item.link)} target="_blank" rel="noopener noreferrer" data-sheet={media ? thread : undefined} class="cl">
           {!media && meta(<b>{name}</b>)}
-          {music ? (
+          {savedMusic ? (
+            <div class="mcard">
+              <MusicCover coverUrl={savedMusic.coverUrl} />
+              <div class="minfo">
+                <h3>{shownTitle}</h3>
+                {item.author && <p class="artist">{item.author}</p>}
+                {savedMusicSubtitle && <p class="mmeta">{savedMusicSubtitle}</p>}
+              </div>
+            </div>
+          ) : music ? (
             <div class="mcard">
               {music.coverUrl && safeHref(music.coverUrl) && (
                 <img
                   class="mcover"
-                  src={safeHref(music.coverUrl)}
+                  src={cachedCoverSrc(music.coverUrl) ?? safeHref(music.coverUrl)}
                   alt=""
                   loading="lazy"
                   decoding="async"
@@ -301,6 +478,7 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
             </>
           )}
         </a>
+        {savedMusic?.notes && <p class="notes">{savedMusic.notes}</p>}
         {summary?.cut && (
           <button data-act="more" data-id={item.id} aria-expanded="false" class="more">
             More
@@ -322,45 +500,78 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
         )}
         {media?.url && !youTubeId && <LinkOut url={media.url} />}
         <div class="acts">
-          {item.discovery && (
+          {savedMusic ? (
             <>
-              {replies}
-              <div class="trial-actions">
-                <button data-act="follow">{item.discovery.saves >= 2 ? `Follow ${name}?` : 'Follow'}</button>
-                <button data-act="dismiss">Not for me</button>
-              </div>
+              <button
+                data-act="delete-saved-music"
+                data-music-id={savedMusic.savedMusicId}
+                data-testid="saved-music-delete"
+                class="d"
+              >
+                Delete
+              </button>
+              <MusicActionLinks
+                title={shownTitle}
+                artist={item.author ?? ''}
+                spotifyUrl={savedMusic.spotifyUrl}
+                youtubeMusicUrl={savedMusic.youtubeMusicUrl}
+              />
             </>
-          )}
-          {topic && <button data-act="save" data-testid="save-feed-item-btn">Save</button>}
-          <button data-act="hide" data-testid="hide-feed-item-btn">Hide</button>
-          {!item.discovery && replies}
-          {rym ? (
-            <a
-              href={youtubeMusicSearchUrl(rym.albumTitle)}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="youtube-music-feed-item-link"
-              class="ytm"
-            >
-              <img src="/youtube_music_icon.png" alt="" aria-hidden="true" width="16" height="16" />
-              YouTube Music
-            </a>
-          ) : music ? (
-            <a
-              href={youtubeMusicSearchUrl(`${item.author ?? ''} ${shownTitle}`)}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="youtube-music-feed-item-link"
-              class="ytm"
-            >
-              <img src="/youtube_music_icon.png" alt="" aria-hidden="true" width="16" height="16" />
-              YouTube Music
-            </a>
           ) : (
-            <div class="tools">
-              <button data-act="archive" data-testid="archive-feed-item-btn">archive.*</button>
-              <button data-act="press">press released</button>
-            </div>
+            <>
+              {item.discovery && (
+                <>
+                  {replies}
+                  <div class="trial-actions">
+                    <button data-act="follow">{item.discovery.saves >= 2 ? `Follow ${name}?` : 'Follow'}</button>
+                    <button data-act="dismiss">Not for me</button>
+                  </div>
+                </>
+              )}
+              {topic && <button data-act="save" data-testid="save-feed-item-btn">Save</button>}
+              <button data-act="hide" data-testid="hide-feed-item-btn">Hide</button>
+              {(rym || music) && shownTitle && (
+                <button
+                  type="button"
+                  data-act="preview"
+                  data-artist={rym ? (rym.artistName ?? '') : (item.author ?? '')}
+                  data-album={shownTitle}
+                  data-testid="preview-music-btn"
+                  aria-expanded="false"
+                >
+                  Preview
+                </button>
+              )}
+              {!item.discovery && replies}
+              {rym ? (
+                <a
+                  href={youtubeMusicSearchUrl(rym.albumTitle)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="youtube-music-feed-item-link"
+                  class="ytm"
+                >
+                  <img src="/youtube_music_icon.png" alt="" aria-hidden="true" width="16" height="16" />
+                  YouTube Music
+                </a>
+              ) : music ? (
+                <a
+                  href={youtubeMusicSearchUrl(`${item.author ?? ''} ${shownTitle}`)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="youtube-music-feed-item-link"
+                  class="ytm"
+                >
+                  <img src="/youtube_music_icon.png" alt="" aria-hidden="true" width="16" height="16" />
+                  YouTube Music
+                </a>
+              ) : (
+                <div class="tools">
+                  <button data-act="archive" data-testid="archive-feed-item-btn">archive.*</button>
+                  <button data-act="press">press released</button>
+                </div>
+              )}
+            </>
           )}
           <span class="err" hidden></span>
         </div>
@@ -384,6 +595,55 @@ export function RedlibViewer() {
 }
 
 export function SavedLinkCard({ link, now, topicLabel }: { link: SavedLinkDTO; now: Date; topicLabel?: string }) {
+  const music = link.music ?? null;
+  if (music) {
+    const subtitle = [
+      music.album && music.album.toLowerCase() !== music.title.toLowerCase() ? music.album : null,
+      music.tags.length ? music.tags.join(', ') : null,
+      formatMusicYear(music.releaseDate),
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return (
+      <article
+        data-testid="saved-link-card"
+        data-saved-music-card="1"
+        data-id={link.id}
+        data-music-id={music.id}
+        data-href={safeHref(link.url) ? undefined : link.url}
+        class="card sc smc"
+        style={`--topic:${topicColor(link.topic)}`}
+      >
+        <div class="tile">
+          <div class="meta">
+            <span class="tag">{topicLabel ?? link.topic}</span>
+            <span class="msrc">{MUSIC_SOURCE_LABELS[music.source]}</span>
+            <time datetime={link.savedAt}>{formatRelativeTime(link.savedAt, now)}</time>
+          </div>
+          <a href={safeHref(link.url)} target="_blank" rel="noopener noreferrer" class="cl">
+            <div class="mcard">
+              <MusicCover coverUrl={music.coverUrl} />
+              <div class="minfo">
+                <h3>{decodeEntities(music.title)}</h3>
+                <p class="artist">{decodeEntities(music.artist)}</p>
+                {subtitle && <p class="mmeta">{subtitle}</p>}
+              </div>
+            </div>
+          </a>
+          {link.notes && <p class="notes">{link.notes}</p>}
+          <div class="acts">
+            <button data-act="delete-saved" data-testid="saved-link-delete" class="d">Delete</button>
+            <MusicActionLinks
+              title={music.title}
+              artist={music.artist}
+              spotifyUrl={music.spotifyUrl}
+              youtubeMusicUrl={music.youtubeMusicUrl}
+            />
+          </div>
+        </div>
+      </article>
+    );
+  }
   return (
     <article
       data-testid="saved-link-card"

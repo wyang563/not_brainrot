@@ -4,6 +4,12 @@ import { fail, ok, parseJson } from '../lib/api';
 import { CreateSavedLinkSchema, isValidTopicFilter, UpdateSavedLinkSchema } from '../lib/validations';
 import { topicExists } from '../lib/topics';
 import { getSavedLink, listSavedLinks } from '../lib/queries';
+import {
+  attachSavedMusicIfApplicable,
+  getSavedMusicBySavedLinkId,
+  syncSavedMusicAfterSavedLinkPatch,
+  syncSavedMusicFeedItems,
+} from '../lib/saved-music';
 
 export const savedLinksApi = new Hono();
 
@@ -25,6 +31,7 @@ savedLinksApi.post('/', async (c) => {
       'INSERT INTO "SavedLink" ("id", "url", "title", "topic", "notes", "savedAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?, ?)',
     )
     .run(id, url, title, topic, notes ?? null, now, now);
+  attachSavedMusicIfApplicable(id, { url, title, topic, notes: notes ?? null, savedAt: now });
   return ok(c, getSavedLink(id), 201);
 });
 
@@ -47,12 +54,15 @@ savedLinksApi.patch('/:id', async (c) => {
   getDb()
     .prepare(`UPDATE "SavedLink" SET ${[...sets, '"updatedAt" = ?'].join(', ')} WHERE "id" = ?`)
     .run(...args, Date.now(), id);
+  syncSavedMusicAfterSavedLinkPatch(id, notes);
   return ok(c, getSavedLink(id));
 });
 
 savedLinksApi.delete('/:id', (c) => {
   const id = c.req.param('id');
+  const hadMusic = Boolean(getSavedMusicBySavedLinkId(id));
   const { changes } = getDb().prepare('DELETE FROM "SavedLink" WHERE "id" = ?').run(id);
   if (changes === 0) return fail(c, 'Saved link not found', 'NOT_FOUND', 404);
+  if (hadMusic) syncSavedMusicFeedItems();
   return ok(c, { id });
 });

@@ -4,7 +4,7 @@ import { ensureDefaultTopics } from '../src/lib/topics';
 
 export function resetDb() {
   const db = getDb();
-  db.exec('DELETE FROM DiscoverySettings; DELETE FROM SubredditCandidate; DELETE FROM "RelatedSubreddit"; DELETE FROM "FeedItem"; DELETE FROM "FeedTopic"; DELETE FROM "Feed"; DELETE FROM "SavedLink"; DELETE FROM "HiddenLink"; DELETE FROM "Topic"; DELETE FROM "YouTubeVideo"; DELETE FROM "YouTubeChannel"; DELETE FROM "MusicRecHistory"; DELETE FROM "ListenBrainzCache";');
+  db.exec('DELETE FROM DiscoverySettings; DELETE FROM SubredditCandidate; DELETE FROM "RelatedSubreddit"; DELETE FROM "FeedItem"; DELETE FROM "FeedTopic"; DELETE FROM "Feed"; DELETE FROM "SavedMusic"; DELETE FROM "SavedLink"; DELETE FROM "HiddenLink"; DELETE FROM "Topic"; DELETE FROM "YouTubeVideo"; DELETE FROM "YouTubeChannel"; DELETE FROM "MusicRecHistory"; DELETE FROM "ListenBrainzCache";');
   ensureDefaultTopics();
 }
 
@@ -153,7 +153,7 @@ export function feedRow(id: string) {
   return row ? { ...row, isActive: row.isActive === 1 } : null;
 }
 
-export function count(table: 'Topic' | 'Feed' | 'FeedTopic' | 'SavedLink' | 'HiddenLink' | 'FeedItem', where = '', ...args: unknown[]) {
+export function count(table: 'Topic' | 'Feed' | 'FeedTopic' | 'SavedLink' | 'SavedMusic' | 'HiddenLink' | 'FeedItem', where = '', ...args: unknown[]) {
   return (getDb().prepare(`SELECT COUNT(*) AS n FROM "${table}" ${where ? `WHERE ${where}` : ''}`).get(...args) as { n: number }).n;
 }
 

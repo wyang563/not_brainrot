@@ -1,11 +1,12 @@
 import { getDb, bool, toDate } from '../db';
-import { RANKED_LIST_SIZE, SHUFFLE_NOISE_SCALE } from './constants';
+import { RANKED_LIST_SIZE, SAVED_MUSIC_FEED_URL, SHUFFLE_NOISE_SCALE } from './constants';
 import { mixReddit, recommendItems } from './recommendation';
 import { listTrials, readDiscoverySettings, type Trial } from './discovery';
 import { parseYouTubeFeedUrl } from './youtube-api';
 import { archiveInfo, type ArchiveInfo } from './youtube-archive';
 import { youTubeOptionsFromRow, youTubeSettingsFromOptions } from './youtube-feeds';
-import type { Feed, FeedItem, FeedItemMedia, FeedRow, SavedLink, SortOrder } from './types';
+import { mapSavedMusicRow } from './saved-music';
+import type { Feed, FeedItem, FeedItemMedia, FeedRow, SavedLink, SavedMusic, SortOrder } from './types';
 
 // ---------- feeds ----------
 
@@ -82,13 +83,14 @@ export function listFeeds(filter: { topic?: string } = {}): FeedDTO[] {
 export interface FeedOption {
   id: string;
   name: string;
+  url: string;
 }
 
 /** Active feeds belonging to a topic, alphabetically by name (for the feed picker menu). */
 export function listActiveFeedsForTopic(topic: string): FeedOption[] {
   return getDb()
     .prepare(
-      `SELECT f."id", f."name" FROM "Feed" f
+      `SELECT f."id", f."name", f."url" FROM "Feed" f
        WHERE f."isActive" = 1 AND f.discovery = 0
          AND EXISTS (SELECT 1 FROM "FeedTopic" ft WHERE ft."feedId" = f."id" AND ft."topicSlug" = ?)
        ORDER BY LOWER(f."name") ASC, f."id" ASC`,
@@ -174,9 +176,11 @@ export function listFeedItems(q: FeedItemsQuery): FeedItemsPage {
 
   const where = [
     'f."isActive" = 1',
-    'i."link" NOT IN (SELECT "url" FROM "SavedLink" UNION SELECT "url" FROM "HiddenLink")',
+    q.feedId
+      ? '(f."url" = ? OR i."link" NOT IN (SELECT "url" FROM "SavedLink" UNION SELECT "url" FROM "HiddenLink"))'
+      : 'i."link" NOT IN (SELECT "url" FROM "SavedLink" UNION SELECT "url" FROM "HiddenLink")',
   ];
-  const args: unknown[] = [];
+  const args: unknown[] = q.feedId ? [SAVED_MUSIC_FEED_URL] : [];
   const topicFiltered = Boolean(q.topic && q.topic !== 'ALL');
   if (topicFiltered) {
     where.push('EXISTS (SELECT 1 FROM "FeedTopic" ft WHERE ft."feedId" = f."id" AND ft."topicSlug" = ?)');
@@ -277,11 +281,77 @@ interface SavedLinkRow {
   notes: string | null;
   savedAt: number;
   updatedAt: number;
+  musicId?: string | null;
+  musicTitle?: string | null;
+  musicArtist?: string | null;
+  musicAlbum?: string | null;
+  musicKind?: string | null;
+  musicSource?: string | null;
+  musicSourceUrl?: string | null;
+  musicSpotifyUrl?: string | null;
+  musicYoutubeMusicUrl?: string | null;
+  musicMusicbrainzUrl?: string | null;
+  musicReleaseGroupMbid?: string | null;
+  musicArtistMbid?: string | null;
+  musicCoverUrl?: string | null;
+  musicReleaseDate?: string | null;
+  musicTags?: string | null;
+  musicNotes?: string | null;
+  musicSavedAt?: number | null;
+  musicUpdatedAt?: number | null;
 }
 
-export type SavedLinkDTO = SavedLink & { updatedAt: string };
+const SAVED_LINK_WITH_MUSIC_SELECT = `
+  SELECT s.*,
+         m."id" AS musicId,
+         m."title" AS musicTitle,
+         m."artist" AS musicArtist,
+         m."album" AS musicAlbum,
+         m."kind" AS musicKind,
+         m."source" AS musicSource,
+         m."sourceUrl" AS musicSourceUrl,
+         m."spotifyUrl" AS musicSpotifyUrl,
+         m."youtubeMusicUrl" AS musicYoutubeMusicUrl,
+         m."musicbrainzUrl" AS musicMusicbrainzUrl,
+         m."releaseGroupMbid" AS musicReleaseGroupMbid,
+         m."artistMbid" AS musicArtistMbid,
+         m."coverUrl" AS musicCoverUrl,
+         m."releaseDate" AS musicReleaseDate,
+         m."tags" AS musicTags,
+         m."notes" AS musicNotes,
+         m."savedAt" AS musicSavedAt,
+         m."updatedAt" AS musicUpdatedAt
+    FROM "SavedLink" s
+    LEFT JOIN "SavedMusic" m ON m."savedLinkId" = s."id"
+`;
+
+export type SavedLinkDTO = SavedLink & { updatedAt: string; music?: SavedMusic | null };
 
 export function mapSavedLink(r: SavedLinkRow): SavedLinkDTO {
+  const music: SavedMusic | null = r.musicId
+    ? mapSavedMusicRow({
+        id: r.musicId,
+        savedLinkId: r.id,
+        title: r.musicTitle ?? r.title,
+        artist: r.musicArtist ?? '',
+        album: r.musicAlbum ?? null,
+        kind: r.musicKind ?? 'track',
+        source: r.musicSource ?? 'manual',
+        sourceUrl: r.musicSourceUrl ?? r.url,
+        spotifyUrl: r.musicSpotifyUrl ?? null,
+        youtubeMusicUrl: r.musicYoutubeMusicUrl ?? null,
+        musicbrainzUrl: r.musicMusicbrainzUrl ?? null,
+        releaseGroupMbid: r.musicReleaseGroupMbid ?? null,
+        artistMbid: r.musicArtistMbid ?? null,
+        coverUrl: r.musicCoverUrl ?? null,
+        releaseDate: r.musicReleaseDate ?? null,
+        tags: r.musicTags ?? null,
+        notes: r.musicNotes ?? r.notes,
+        savedAt: r.musicSavedAt ?? r.savedAt,
+        updatedAt: r.musicUpdatedAt ?? r.updatedAt,
+        topic: r.topic,
+      })
+    : null;
   return {
     id: r.id,
     url: r.url,
@@ -290,11 +360,14 @@ export function mapSavedLink(r: SavedLinkRow): SavedLinkDTO {
     notes: r.notes,
     savedAt: toDate(r.savedAt).toISOString(),
     updatedAt: toDate(r.updatedAt).toISOString(),
+    ...(music ? { music } : {}),
   };
 }
 
 export function getSavedLink(id: string): SavedLinkDTO | null {
-  const row = getDb().prepare('SELECT * FROM "SavedLink" WHERE "id" = ?').get(id) as SavedLinkRow | undefined;
+  const row = getDb()
+    .prepare(`${SAVED_LINK_WITH_MUSIC_SELECT} WHERE s."id" = ?`)
+    .get(id) as SavedLinkRow | undefined;
   return row ? mapSavedLink(row) : null;
 }
 
@@ -302,7 +375,7 @@ export function listSavedLinks(topic?: string): SavedLinkDTO[] {
   const filtered = topic && topic !== 'ALL';
   const rows = getDb()
     .prepare(
-      `SELECT * FROM "SavedLink" ${filtered ? 'WHERE "topic" = ?' : ''} ORDER BY "savedAt" DESC, rowid DESC`,
+      `${SAVED_LINK_WITH_MUSIC_SELECT} ${filtered ? 'WHERE s."topic" = ?' : ''} ORDER BY s."savedAt" DESC, s.rowid DESC`,
     )
     .all(...(filtered ? [topic] : [])) as SavedLinkRow[];
   return rows.map(mapSavedLink);

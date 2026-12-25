@@ -4,6 +4,7 @@ import { fail, ok, parseJson } from '../lib/api';
 import { CreateTopicSchema, ReorderTopicsSchema } from '../lib/validations';
 import { listTopics, setTopicOrder, topicExists } from '../lib/topics';
 import { finishTrial } from '../lib/discovery';
+import { syncSavedMusicFeedItems } from '../lib/saved-music';
 
 export const topicsApi = new Hono();
 
@@ -65,5 +66,6 @@ topicsApi.delete('/:slug', (c) => {
     db.prepare('DELETE FROM "Topic" WHERE "slug" = ?').run(slug);
     return changes;
   })();
+  if (deletedSavedLinks > 0) syncSavedMusicFeedItems();
   return ok(c, { slug, deletedSavedLinks });
 });

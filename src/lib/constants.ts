@@ -53,4 +53,5 @@ export const LISTENBRAINZ_FEED_URL = 'local/listenbrainz_recs';
 export const LISTENBRAINZ_ITEMS_PER_REFRESH = 30;
 export const LISTENBRAINZ_FRESH_RELEASES_URL = 'local/listenbrainz_fresh_releases';
 export const LISTENBRAINZ_FRESH_RELEASES_ITEMS = 15;
+export const SAVED_MUSIC_FEED_URL = 'local/saved_music';
 export const STALE_SOURCE_RANK = 10_000;

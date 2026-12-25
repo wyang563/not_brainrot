@@ -184,6 +184,30 @@ CREATE TABLE IF NOT EXISTS "ListenBrainzCache" (
   "payload" TEXT NOT NULL,
   "fetchedAt" INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS "SavedMusic" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "savedLinkId" TEXT NOT NULL UNIQUE,
+  "title" TEXT NOT NULL,
+  "artist" TEXT NOT NULL,
+  "album" TEXT,
+  "kind" TEXT NOT NULL DEFAULT 'track',
+  "source" TEXT NOT NULL,
+  "sourceUrl" TEXT NOT NULL,
+  "spotifyUrl" TEXT,
+  "youtubeMusicUrl" TEXT,
+  "musicbrainzUrl" TEXT,
+  "releaseGroupMbid" TEXT,
+  "artistMbid" TEXT,
+  "coverUrl" TEXT,
+  "releaseDate" TEXT,
+  "tags" TEXT,
+  "notes" TEXT,
+  "savedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "updatedAt" DATETIME NOT NULL,
+  CONSTRAINT "SavedMusic_savedLinkId_fkey" FOREIGN KEY ("savedLinkId") REFERENCES "SavedLink" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+CREATE INDEX IF NOT EXISTS "SavedMusic_savedAt_idx" ON "SavedMusic"("savedAt");
+CREATE INDEX IF NOT EXISTS "SavedMusic_sourceUrl_idx" ON "SavedMusic"("sourceUrl");
 `);
   dropLegacyFeedType(conn);
   addTopicPosition(conn);

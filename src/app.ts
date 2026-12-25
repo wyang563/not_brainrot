@@ -8,6 +8,8 @@ import { discoveryApi } from './api/discovery';
 import { feedsApi } from './api/feeds';
 import { feedItemsApi } from './api/feed-items';
 import { savedLinksApi } from './api/saved-links';
+import { savedMusicApi } from './api/saved-music';
+import { musicPreviewsApi } from './api/music-previews';
 import { hiddenLinksApi } from './api/hidden-links';
 import { ledApi } from './api/led';
 import { pagesRouter } from './pages';
@@ -170,6 +172,8 @@ export function createApp(opts: { staticRoots?: string[] } = {}): Hono {
   app.route('/api/feed-items', feedItemsApi);
   app.route('/api/discovery', discoveryApi);
   app.route('/api/saved-links', savedLinksApi);
+  app.route('/api/saved-music', savedMusicApi);
+  app.route('/api/music/previews', musicPreviewsApi);
   app.route('/api/hidden-links', hiddenLinksApi);
   app.route('/api/led', ledApi);
   app.route('/', pagesRouter);

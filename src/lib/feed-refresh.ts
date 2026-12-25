@@ -14,6 +14,7 @@ import {
   REDDIT_SOLO_INTERVAL_MS,
   RYM_FEED_URL,
   RYM_ITEMS_PER_REFRESH,
+  SAVED_MUSIC_FEED_URL,
   STALE_SOURCE_RANK,
   TRIAL_GROUP_SIZE,
   TRIAL_ITEMS,
@@ -30,6 +31,7 @@ import { HttpStatusError } from './utils';
 import { DiscoveryConflict, drawCandidates, freeTrialSlots, listCandidates, readDiscoverySettings, reconcileTrials, startTrial } from './discovery';
 import { SidebarUnavailable } from './reddit-sidebar';
 import { redlibUrl } from '../redlib';
+import { warmCoverArtCache } from '../image-cache';
 import { extractYouTubeId } from './embed';
 import { parseYouTubeFeedUrl, type JsonFetcher } from './youtube-api';
 import { markShown, startYouTubeFill } from './youtube-archive';
@@ -219,6 +221,9 @@ function storeItems(feed: FeedRow, items: NormalizedItem[], combined = false): n
         items.map((i) => extractYouTubeId(i.link)).filter((id): id is string => id !== null),
         now,
       );
+    } else if (feed.url === SAVED_MUSIC_FEED_URL) {
+      // Keep every compiled saved music item and remove any that were deleted.
+      pruneFeed(feed.id, items.length);
     } else {
       pruneFeed(feed.id, pruneLimitForFeed(feed));
       if (feed.url === LISTENBRAINZ_FEED_URL) {
@@ -241,7 +246,21 @@ function recordFailure(feed: FeedRow, err: unknown): FeedRefreshResult {
 async function refreshLoadedFeed(feed: FeedRow, options: RefreshOptions): Promise<FeedRefreshResult> {
   try {
     const items = await fetchNormalizedItems(feed, options);
-    return { newItems: storeItems(feed, items), ok: true };
+    const newItems = storeItems(feed, items);
+    if (!process.env.VITEST) {
+      const coverUrls: string[] = [];
+      for (const item of items) {
+        if (!item.media) continue;
+        try {
+          const parsed = JSON.parse(item.media) as { kind?: string; coverUrl?: string | null };
+          if (parsed.kind === 'music' && parsed.coverUrl) coverUrls.push(parsed.coverUrl);
+        } catch {
+          // ignore non-JSON media
+        }
+      }
+      if (coverUrls.length > 0) void warmCoverArtCache(coverUrls);
+    }
+    return { newItems, ok: true };
   } catch (err) {
     return recordFailure(feed, err);
   }

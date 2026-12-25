@@ -5,6 +5,7 @@ import { parseYouTubeFeedUrl } from '../youtube-api';
 import { listenbrainzFreshReleasesProvider } from './listenbrainz-fresh-releases';
 import { listenbrainzRecsProvider } from './listenbrainz-recs';
 import { rymMusicRecsProvider } from './rym-music-recs';
+import { savedMusicProvider } from './saved-music';
 
 export interface LocalFeedRecord {
   id: string;
@@ -41,6 +42,7 @@ export const LOCAL_FEED_PROVIDERS: LocalFeedProviderRegistry = {
   rym_music_recs: rymMusicRecsProvider,
   listenbrainz_recs: listenbrainzRecsProvider,
   listenbrainz_fresh_releases: listenbrainzFreshReleasesProvider,
+  saved_music: savedMusicProvider,
 };
 
 export function parseLocalFeedUrl(url: string): string | null {

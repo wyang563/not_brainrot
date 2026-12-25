@@ -5,26 +5,37 @@ import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
+import { cachedCoverSrc, warmCoverArtCache } from '../src/image-cache';
 import { request } from './helpers';
 
 let hits: string[] = [];
 let big: Buffer;
-/** A stand-in for Redlib's image proxy: a 3000×2000 PNG, and 404 for anything else. */
+let cover: Buffer;
+/** A stand-in for Redlib's image proxy and Cover Art Archive: returns PNGs for known paths and 404 for anything else. */
 const upstream: Server = createServer((req, res) => {
   hits.push(req.url!);
   if (req.url!.startsWith('/preview/pre/big.png')) {
     res.writeHead(200, { 'Content-Type': 'image/png' });
     return res.end(big);
   }
+  if (req.url === '/release/rel-123/999-250.jpg' || req.url === '/release-group/rg-123/front-250') {
+    res.writeHead(200, { 'Content-Type': 'image/png' });
+    return res.end(cover);
+  }
   res.writeHead(404);
   res.end();
 });
 
-const saved = { redlib: process.env.REDLIB_URL, cache: process.env.IMAGE_CACHE_DIR };
+const saved = {
+  redlib: process.env.REDLIB_URL,
+  cache: process.env.IMAGE_CACHE_DIR,
+  caa: process.env.COVER_ART_ARCHIVE_URL,
+};
 let base = '';
 
 beforeAll(async () => {
   big = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: '#3a6' } }).png().toBuffer();
+  cover = await sharp({ create: { width: 500, height: 500, channels: 3, background: '#c43' } }).png().toBuffer();
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
 });
@@ -36,11 +47,16 @@ afterAll(async () => {
 beforeEach(() => {
   hits = [];
   process.env.REDLIB_URL = base;
+  process.env.COVER_ART_ARCHIVE_URL = base;
   process.env.IMAGE_CACHE_DIR = mkdtempSync(path.join(tmpdir(), 'nr-img-test-'));
 });
 
 afterEach(() => {
-  for (const [key, value] of [['REDLIB_URL', saved.redlib], ['IMAGE_CACHE_DIR', saved.cache]] as const) {
+  for (const [key, value] of [
+    ['REDLIB_URL', saved.redlib],
+    ['IMAGE_CACHE_DIR', saved.cache],
+    ['COVER_ART_ARCHIVE_URL', saved.caa],
+  ] as const) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
@@ -79,5 +95,43 @@ describe('GET /_img/…', () => {
   it('answers 503 when REDLIB_URL is unset', async () => {
     delete process.env.REDLIB_URL;
     expect((await request('/_img/preview/pre/big.png')).status).toBe(503);
+  });
+
+  it('caches Cover Art Archive thumbnails at 250px WebP even without REDLIB_URL and rejects non-CAA paths', async () => {
+    delete process.env.REDLIB_URL;
+    expect(cachedCoverSrc('https://coverartarchive.org/release/rel-123/999-250.jpg')).toBe(
+      '/_img/caa/release/rel-123/999-250.jpg',
+    );
+    expect(cachedCoverSrc('https://evil.example/release/rel-123/999-250.jpg')).toBeNull();
+
+    const res = await request('/_img/caa/release/rel-123/999-250.jpg');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toBe('image/webp');
+    expect(res.headers.get('Cache-Control')).toContain('immutable');
+    const out = Buffer.from(await res.arrayBuffer());
+    expect(await sharp(out).metadata()).toMatchObject({ format: 'webp', width: 250, height: 250 });
+    expect(hits).toEqual(['/release/rel-123/999-250.jpg']);
+
+    // Second request hits disk cache without calling upstream again.
+    const again = await request('/_img/caa/release/rel-123/999-250.jpg');
+    expect(Buffer.from(await again.arrayBuffer()).equals(out)).toBe(true);
+    expect(hits).toHaveLength(1);
+
+    // Rejects arbitrary or query-bearing CAA paths.
+    for (const p of ['/_img/caa/release/rel-123/999-250.jpg?x=1', '/_img/caa/etc/passwd', '/_img/caa/release/a/b/c']) {
+      expect((await request(p)).status, p).toBe(404);
+    }
+  });
+
+  it('pre-warms Cover Art Archive covers into disk cache so subsequent requests avoid upstream', async () => {
+    await warmCoverArtCache([
+      'https://coverartarchive.org/release-group/rg-123/front-250',
+      'https://not-caa.example/ignored.jpg',
+    ]);
+    expect(hits).toEqual(['/release-group/rg-123/front-250']);
+
+    const res = await request('/_img/caa/release-group/rg-123/front-250');
+    expect(res.status).toBe(200);
+    expect(hits).toHaveLength(1);
   });
 });

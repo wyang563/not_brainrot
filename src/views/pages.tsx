@@ -1,5 +1,5 @@
 import type { Child } from 'hono/jsx';
-import { TRIAL_GROUP_SIZE } from '../lib/constants';
+import { SAVED_MUSIC_FEED_URL, TRIAL_GROUP_SIZE } from '../lib/constants';
 import type { Candidate, Trial } from '../lib/discovery';
 import type { DiscoverySettings } from '../lib/validations';
 import type { FeedDTO, FeedItemsPage, FeedOption, SavedLinkDTO } from '../lib/queries';
@@ -11,6 +11,7 @@ import {
   Modal,
   RedlibViewer,
   SavedLinkCard,
+  SaveMusicModal,
   TopicBadge,
   TopicCheckboxList,
   inputClass,
@@ -159,6 +160,7 @@ export function FeedPage({
   if (feedId) sp.set('feedId', feedId);
   const showFeedsMenu = topic !== 'ALL' && feeds.length > 0;
   const selectedFeed = showFeedsMenu && feedId ? feeds.find((f) => f.id === feedId) : undefined;
+  const isMusicView = topic === 'MUSIC' || selectedFeed?.url === SAVED_MUSIC_FEED_URL;
   return (
     <div class="-mx-[3px]" data-testid="feed-list" data-view="feed" data-current-sort={sort}>
       <div class="toolbar">
@@ -168,6 +170,11 @@ export function FeedPage({
         <button type="button" data-act="shuffle" data-testid="shuffle-button" aria-pressed={sort === 'random' ? 'true' : 'false'} class="shuffle">
           Shuffle
         </button>
+        {isMusicView && (
+          <button type="button" data-open="add-saved-music" data-testid="add-saved-music-btn" class="text-primary">
+            + Save music
+          </button>
+        )}
         <div class="seg" role="tablist" aria-label="Sort">
           {(['recommended', 'new'] as const).map((s) => (
             <button
@@ -225,11 +232,18 @@ export function FeedPage({
         {'error' in data ? (
           <EmptyState message="Failed to load feed." />
         ) : data.items.length === 0 ? (
-          <EmptyState message="No items match these filters yet." />
+          <EmptyState
+            message={
+              selectedFeed?.url === SAVED_MUSIC_FEED_URL
+                ? 'No saved music yet. Tap "+ Save music" or save an album from ListenBrainz.'
+                : 'No items match these filters yet.'
+            }
+          />
         ) : (
           <FeedItemsChunk {...data} query={sp} now={now} topics={topics} />
         )}
       </div>
+      {isMusicView && <SaveMusicModal topics={topics} />}
     </div>
   );
 }
@@ -239,14 +253,20 @@ export function SavedPage({ links, topics }: { links: SavedLinkDTO[]; topics: To
   const labels = new Map(topics.map((t) => [t.slug, t.label]));
   return (
     <div class="-mx-[3px] flex flex-col gap-2" data-view="saved">
-      <button type="button" data-open="add-saved-link" data-testid="add-saved-link-btn" class="h-9 font-pixel text-lg text-primary self-start">
-        + Save link
-      </button>
+      <div class="flex items-center gap-4">
+        <button type="button" data-open="add-saved-music" data-testid="add-saved-music-btn" class="h-9 font-pixel text-lg text-primary">
+          + Save music
+        </button>
+        <button type="button" data-open="add-saved-link" data-testid="add-saved-link-btn" class="h-9 font-pixel text-lg text-muted-foreground">
+          + Save link
+        </button>
+      </div>
       {links.length === 0 ? (
         <EmptyState message="No saved links yet." />
       ) : (
         links.map((link) => <SavedLinkCard link={link} now={now} topicLabel={labels.get(link.topic)} />)
       )}
+      <SaveMusicModal topics={topics} />
       <Modal name="add-saved-link" testId="add-saved-link-modal" title="Save a link">
         <label class="field">
           URL
