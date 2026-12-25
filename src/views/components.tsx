@@ -1,5 +1,5 @@
 import type { Child } from 'hono/jsx';
-import { LISTENBRAINZ_FEED_URL, RYM_FEED_URL } from '../lib/constants';
+import { LISTENBRAINZ_FEED_URL, LISTENBRAINZ_FRESH_RELEASES_URL, RYM_FEED_URL } from '../lib/constants';
 import { detectEmbedKind, extractRedditPost, extractYouTubeId } from '../lib/embed';
 import type { FeedItemDTO, SavedLinkDTO } from '../lib/queries';
 import { redlibThreadPath } from '../lib/reddit-feeds';
@@ -126,7 +126,10 @@ function youtubeMusicSearchUrl(query: string): string {
   return `https://music.youtube.com/search?q=${query.trim().split(/\s+/).map(encodeURIComponent).join('+')}`;
 }
 
-function formatMusicYear(releaseDate: string | null): string | null {
+function formatMusicDate(source: string, releaseDate: string | null): string | null {
+  if (source === 'fresh_release' && releaseDate && /^\d{4}-\d{2}-\d{2}$/.test(releaseDate)) {
+    return formatUploadDate(`${releaseDate}T00:00:00Z`);
+  }
   return releaseDate?.match(/\b(1[89]\d{2}|20\d{2})\b/)?.[1] ?? releaseDate ?? null;
 }
 
@@ -194,7 +197,8 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
   const topic = item.feedTopics[0];
   const isRym = item.feedUrl === RYM_FEED_URL || item.guid.startsWith('rym-album-');
   const music = isMusicMedia(item.media) ? item.media : null;
-  const isMusicCard = isRym || Boolean(music) || item.feedUrl === LISTENBRAINZ_FEED_URL;
+  const isMusicCard =
+    isRym || Boolean(music) || item.feedUrl === LISTENBRAINZ_FEED_URL || item.feedUrl === LISTENBRAINZ_FRESH_RELEASES_URL;
   const kind = isMusicCard ? null : detectEmbedKind(item.link);
   // A reddit.com thread opens in the Redlib sheet (needs Redlib); a subreddit feed's post also carries its media.
   const reddit = kind === 'reddit' && redlibUrl() ? extractRedditPost(item.link) : null;
@@ -274,7 +278,7 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
                 <p class="mreason">{music.reason}</p>
                 {(music.tags?.length || music.releaseDate) && (
                   <p class="mmeta">
-                    {[music.tags?.join(', ') || null, formatMusicYear(music.releaseDate)].filter(Boolean).join(' · ')}
+                    {[music.tags?.join(', ') || null, formatMusicDate(music.source, music.releaseDate)].filter(Boolean).join(' · ')}
                   </p>
                 )}
               </div>

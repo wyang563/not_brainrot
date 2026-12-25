@@ -4,6 +4,8 @@ import type { FeedFetcher, NormalizedItem } from './rss-fetcher';
 import {
   FETCH_CONCURRENCY,
   LISTENBRAINZ_FEED_URL,
+  LISTENBRAINZ_FRESH_RELEASES_ITEMS,
+  LISTENBRAINZ_FRESH_RELEASES_URL,
   LISTENBRAINZ_ITEMS_PER_REFRESH,
   MAX_ITEMS_PER_FEED,
   REDDIT_EMPTY_LIMIT,
@@ -106,6 +108,7 @@ function pruneLimitForFeed(feed: FeedRow): number {
   if (feed.discovery) return TRIAL_ITEMS;
   if (feed.url === RYM_FEED_URL) return RYM_ITEMS_PER_REFRESH;
   if (feed.url === LISTENBRAINZ_FEED_URL) return LISTENBRAINZ_ITEMS_PER_REFRESH;
+  if (feed.url === LISTENBRAINZ_FRESH_RELEASES_URL) return LISTENBRAINZ_FRESH_RELEASES_ITEMS;
   return MAX_ITEMS_PER_FEED;
 }
 

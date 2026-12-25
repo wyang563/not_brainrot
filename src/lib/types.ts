@@ -94,7 +94,7 @@ export interface RedditMedia {
   comments: number | null;
 }
 
-export type MusicRecSource = 'weekly_exploration' | 'bridge' | 'similar' | 'deep_cut';
+export type MusicRecSource = 'weekly_exploration' | 'bridge' | 'similar' | 'deep_cut' | 'fresh_release';
 
 /** Metadata for a ListenBrainz album recommendation card. Stored as JSON in FeedItem.media. */
 export interface MusicMedia {

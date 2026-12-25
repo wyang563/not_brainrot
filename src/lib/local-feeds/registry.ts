@@ -2,6 +2,7 @@ import { LOCAL_FEED_PREFIX } from '../constants';
 import { parseSubredditFeedUrl } from '../reddit-feeds';
 import type { FeedSourceKind } from '../types';
 import { parseYouTubeFeedUrl } from '../youtube-api';
+import { listenbrainzFreshReleasesProvider } from './listenbrainz-fresh-releases';
 import { listenbrainzRecsProvider } from './listenbrainz-recs';
 import { rymMusicRecsProvider } from './rym-music-recs';
 
@@ -39,6 +40,7 @@ const LOCAL_FEED_PROVIDER_ID_RE = /^[a-z0-9_]+$/;
 export const LOCAL_FEED_PROVIDERS: LocalFeedProviderRegistry = {
   rym_music_recs: rymMusicRecsProvider,
   listenbrainz_recs: listenbrainzRecsProvider,
+  listenbrainz_fresh_releases: listenbrainzFreshReleasesProvider,
 };
 
 export function parseLocalFeedUrl(url: string): string | null {

@@ -6,6 +6,7 @@ import { getDb } from '../src/db';
 import { refreshSingleFeed } from '../src/lib/feed-refresh';
 import {
   createListenBrainzRecsProvider,
+  recordMusicRecsShown,
   releaseGroupUrl,
   type FetchLike,
   type LocalSeedsFile,
@@ -314,5 +315,69 @@ describe('listenbrainzRecsProvider', () => {
       localProviders: { listenbrainz_recs: provider },
     });
     expect(second).toEqual({ ok: true, newItems: 0 });
+  });
+
+  it('keeps artists eligible for 24h before applying a 3-day cooldown, then returns their next album', async () => {
+    writeSeedsFixture({
+      recent: [{ mbid: 'seed-1', name: 'Seed One', weight: 3 }],
+      allTime: [{ mbid: 'seed-1', name: 'Seed One', weight: 3 }],
+    });
+
+    const fetchFn: FetchLike = async (url) => {
+      if (url.includes('/stats/user/')) return jsonResponse(null, 204);
+      if (url.includes('/listens?')) return jsonResponse({ payload: { listens: [] } });
+      if (url.includes('/playlists/createdfor')) return jsonResponse({ playlists: [] });
+      if (url.includes('similar-artists/json')) {
+        return jsonResponse([{ artist_mbid: 'art-1', name: 'Metronomy', score: 250 }]);
+      }
+      if (url.endsWith('/art-1')) {
+        return jsonResponse([
+          albumRow('rg-album-1', 'The English Riviera', { date: '2011-04-08' }),
+          albumRow('rg-album-2', 'Love Letters', { date: '2014-03-10' }),
+        ]);
+      }
+      return jsonResponse(null, 404);
+    };
+
+    const feed = lbFeed();
+    const provider = createListenBrainzRecsProvider({ fetchFn, random: () => 0 });
+    const t0 = Date.parse('2026-12-24T00:00:00Z');
+
+    // First shown at t0: record in history without keeping it in FeedItem (simulating a later hourly rotation).
+    const initial = await provider({ feed, now: new Date(t0) });
+    expect(initial.map((i) => i.title)).toEqual(['The English Riviera']);
+    recordMusicRecsShown(
+      initial.map((i) => ({ title: i.title, author: i.author ?? null, media: i.media })),
+      t0,
+    );
+
+    // 6 hours later (still within 24h grace window): artist and album are still eligible.
+    const t6h = t0 + 6 * 3_600_000;
+    const withinDay = await provider({ feed, now: new Date(t6h) });
+    expect(withinDay.map((i) => i.title)).toEqual(['The English Riviera']);
+
+    // Re-recording within 24h must NOT reset shownAt (so cooldown still starts at t0 + 24h).
+    recordMusicRecsShown(
+      withinDay.map((i) => ({ title: i.title, author: i.author ?? null, media: i.media })),
+      t6h,
+    );
+    const storedShownAt = getDb()
+      .prepare('SELECT "shownAt" FROM "MusicRecHistory" WHERE "releaseGroupMbid" = ?')
+      .pluck()
+      .get('rg-album-1');
+    expect(storedShownAt).toBe(t0);
+
+    // 25 hours after t0 (after 24h grace, inside 3-day cooldown): artist is excluded.
+    const t25h = t0 + 25 * 3_600_000;
+    expect(await provider({ feed, now: new Date(t25h) })).toEqual([]);
+
+    // 95 hours after t0 (still 1h before 24h + 3d = 96h): artist is still in cooldown.
+    const t95h = t0 + 95 * 3_600_000;
+    expect(await provider({ feed, now: new Date(t95h) })).toEqual([]);
+
+    // 96 hours after t0 (24h grace + 3d cooldown elapsed): artist returns with their next studio album.
+    const t96h = t0 + 96 * 3_600_000;
+    const afterCooldown = await provider({ feed, now: new Date(t96h) });
+    expect(afterCooldown.map((i) => i.title)).toEqual(['Love Letters']);
   });
 });

@@ -269,6 +269,39 @@ describe('GET /', () => {
     expect(body).toContain('https://music.youtube.com/search?q=La+Femme+Psycho+Tropical+Berlin');
     expect(body).not.toContain('data-testid="archive-feed-item-btn"');
   });
+
+  it('renders the ListenBrainz Fresh Releases card variant with full release date and no archive button', async () => {
+    const feed = createFeed({
+      name: 'Fresh Releases',
+      url: 'local/listenbrainz_fresh_releases',
+      sourceKind: 'LOCAL',
+      topic: 'MUSIC',
+    });
+    const { getDb, cuid } = await import('../src/db');
+    const media = JSON.stringify({
+      kind: 'music',
+      releaseGroupMbid: 'rg-fresh-1',
+      artistMbid: 'art-kglw',
+      releaseDate: '2027-01-15',
+      coverUrl: 'https://coverartarchive.org/release/rel-fresh-1/555-250.jpg',
+      reason: 'Upcoming Album',
+      source: 'fresh_release',
+      tags: ['psychedelic rock', 'garage rock'],
+    });
+    getDb()
+      .prepare(
+        `INSERT INTO "FeedItem" ("id", "feedId", "guid", "title", "link", "summary", "author", "publishedAt", "sourceRank", "fetchedAt", "media")
+         VALUES (?, ?, 'lb-rg-rg-fresh-1', 'Phantom Island', 'https://musicbrainz.org/release-group/rg-fresh-1', 'Upcoming Album', 'King Gizzard', ?, 0, ?, ?)`,
+      )
+      .run(cuid(), feed.id, Date.now(), Date.now(), media);
+    const { body } = await html('/');
+    expect(body).toContain('https://coverartarchive.org/release/rel-fresh-1/555-250.jpg');
+    expect(body).toContain('Upcoming Album');
+    expect(body).toContain('psychedelic rock, garage rock · 15 Jan 2027');
+    expect(body).toContain('data-title="King Gizzard - Phantom Island"');
+    expect(body).toContain('https://music.youtube.com/search?q=King+Gizzard+Phantom+Island');
+    expect(body).not.toContain('data-testid="archive-feed-item-btn"');
+  });
 });
 
 describe('Reddit cards', () => {

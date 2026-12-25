@@ -16,7 +16,8 @@ const FETCH_TIMEOUT_MS = 15_000;
 const SIMILAR_CACHE_TTL_MS = 14 * 86_400_000; // 14 days
 const ALBUMS_CACHE_TTL_MS = 30 * 86_400_000; // 30 days
 const STATS_CACHE_TTL_MS = 6 * 3_600_000; // 6 hours
-const ARTIST_COOLDOWN_MS = 30 * 86_400_000; // 30 days
+const ARTIST_GRACE_MS = 86_400_000; // 24 hours: eligible to reappear all day before cooldown starts
+const ARTIST_COOLDOWN_MS = 3 * 86_400_000; // 3 days cooldown after the 24-hour window
 
 const SEEDS_PER_REFRESH = 8;
 const MAX_WEEKLY_SLOTS = 8;
@@ -479,9 +480,14 @@ function loadExclusions(feedId: string, nowMs: number): {
   const excludedAlbums = new Set<string>();
   const cooldownArtists = new Set<string>();
   for (const row of historyRows) {
-    excludedAlbums.add(row.releaseGroupMbid);
-    if (nowMs - row.shownAt < ARTIST_COOLDOWN_MS) {
-      cooldownArtists.add(row.artistMbid);
+    const ageMs = nowMs - row.shownAt;
+    // Wait 24h before retiring an album or cooling down its artist so hourly refreshes
+    // don't immediately lock out artists you may not have seen yet that day.
+    if (ageMs >= ARTIST_GRACE_MS) {
+      excludedAlbums.add(row.releaseGroupMbid);
+      if (ageMs < ARTIST_GRACE_MS + ARTIST_COOLDOWN_MS) {
+        cooldownArtists.add(row.artistMbid);
+      }
     }
   }
 
@@ -624,7 +630,11 @@ export function recordMusicRecsShown(items: Array<{ title: string; author: strin
   const insert = getDb().prepare(
     `INSERT INTO "MusicRecHistory" ("releaseGroupMbid", "artistMbid", "artistName", "albumTitle", "shownAt", "source")
      VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT("releaseGroupMbid") DO UPDATE SET "shownAt" = excluded."shownAt"`,
+     ON CONFLICT("releaseGroupMbid") DO UPDATE SET
+       "shownAt" = CASE
+         WHEN excluded."shownAt" - "MusicRecHistory"."shownAt" >= ? THEN excluded."shownAt"
+         ELSE "MusicRecHistory"."shownAt"
+       END`,
   );
   for (const item of items) {
     if (!item.media) continue;
@@ -643,6 +653,7 @@ export function recordMusicRecsShown(items: Array<{ title: string; author: strin
       item.title,
       nowMs,
       media.source,
+      ARTIST_GRACE_MS,
     );
   }
 }
