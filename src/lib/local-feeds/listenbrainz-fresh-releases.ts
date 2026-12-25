@@ -9,7 +9,7 @@ const USER_AGENT = 'not-brainrot/1.0 (https://github.com/not-brainrot)';
 const FETCH_TIMEOUT_MS = 15_000;
 
 const FRESH_RELEASES_DAYS = 90;
-const RESERVED_UPCOMING_SLOTS = 6;
+const RESERVED_UPCOMING_SLOTS = 3;
 const ALLOWED_PRIMARY_TYPES = new Set(['Album', 'EP']);
 const EXCLUDED_SECONDARY_TYPES = new Set(['Compilation', 'Live', 'Remix', 'DJ-mix']);
 

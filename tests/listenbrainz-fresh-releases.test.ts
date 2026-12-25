@@ -196,7 +196,7 @@ describe('listenbrainzFreshReleasesProvider', () => {
     expect((third[0].publishedAt as Date).toISOString()).toBe('2027-01-15T00:00:00.000Z');
   });
 
-  it('reserves upcoming slots when total releases exceed 30 and excludes saved or hidden links', async () => {
+  it('reserves upcoming slots when total releases exceed 15 and excludes saved or hidden links', async () => {
     const db = getDb();
     const nowMs = Date.now();
     db.prepare(
@@ -209,12 +209,12 @@ describe('listenbrainzFreshReleasesProvider', () => {
     );
 
     const releases = [
-      ...Array.from({ length: 32 }, (_, i) =>
+      ...Array.from({ length: 20 }, (_, i) =>
         releaseRow(`rg-past-${i}`, `Past ${i}`, `Artist ${i}`, {
           date: `2026-11-${String(30 - Math.min(i, 29)).padStart(2, '0')}`,
         }),
       ),
-      ...Array.from({ length: 8 }, (_, i) =>
+      ...Array.from({ length: 6 }, (_, i) =>
         releaseRow(`rg-up-${i}`, `Upcoming ${i}`, `Future Artist ${i}`, {
           date: `2027-01-${String(10 + i).padStart(2, '0')}`,
         }),
@@ -227,11 +227,11 @@ describe('listenbrainzFreshReleasesProvider', () => {
     });
     const items = await provider({ feed, now: new Date('2026-12-24T12:00:00Z') });
 
-    expect(items).toHaveLength(30);
+    expect(items).toHaveLength(15);
     expect(items.some((i) => i.guid === 'lb-rg-rg-past-0')).toBe(false);
     expect(items.some((i) => i.guid === 'lb-rg-rg-past-1')).toBe(false);
     const upcomingCount = items.filter((i) => (JSON.parse(i.media!) as MusicMedia).reason.startsWith('Upcoming')).length;
-    expect(upcomingCount).toBe(6);
+    expect(upcomingCount).toBe(3);
     expect(itemsOf(feed.id)).toHaveLength(0);
   });
 
