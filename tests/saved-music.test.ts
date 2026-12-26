@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Hono } from 'hono';
-import { cuid, getDb } from '../src/db';
+import { cuid, getDb, migrate } from '../src/db';
 import { createSavedMusicApi } from '../src/api/saved-music';
 import { LISTENBRAINZ_FEED_URL, SAVED_MUSIC_FEED_URL } from '../src/lib/constants';
 import { refreshSingleFeed } from '../src/lib/feed-refresh';
@@ -235,6 +235,91 @@ describe('music-resolver network lookup', () => {
 });
 
 describe('saved-music API, sync, and pages', () => {
+  it.each([
+    'https://www.youtube.com/watch?v=abcdefghijk',
+    'https://youtube.com/watch?v=abcdefghijk',
+    'https://m.youtube.com/watch?v=abcdefghijk',
+    'https://youtu.be/abcdefghijk?t=10',
+    'https://music.youtube.com/watch?v=abcdefghijk',
+    'https://open.spotify.com/track/1234567890',
+  ])('keeps a regular Save of %s as a plain link, even in the Music topic', async (url) => {
+    const res = await json('POST', '/api/saved-links', { url, title: 'An ordinary saved link', topic: 'MUSIC' });
+    expect(res.status).toBe(201);
+    const saved = (await res.json()).data;
+    expect(saved).toMatchObject({ url, title: 'An ordinary saved link' });
+    expect(saved.music).toBeUndefined();
+    expect(count('SavedLink')).toBe(1);
+    expect(count('SavedMusic')).toBe(0);
+    expect(count('Feed', 'url = ?', SAVED_MUSIC_FEED_URL)).toBe(0);
+    const html = await request('/saved').then((r) => r.text());
+    expect(html).toContain('An ordinary saved link');
+    expect(html).not.toContain('data-saved-music-card="1"');
+    expect(html).not.toContain('Unknown Artist');
+  });
+
+  it('still saves YouTube music through the explicit music endpoint', async () => {
+    const url = 'https://music.youtube.com/watch?v=abcdefghijk';
+    const res = await json('POST', '/api/saved-music', {
+      title: 'Example track', artist: 'Example artist', source: 'youtube_music', sourceUrl: url,
+      youtubeMusicUrl: url, topic: 'MUSIC', enrich: false,
+    });
+    expect(res.status).toBe(201);
+    expect(count('SavedLink')).toBe(1);
+    expect(count('SavedMusic')).toBe(1);
+    const html = await request('/saved').then((r) => r.text());
+    expect(html).toContain('data-saved-music-card="1"');
+    expect(html).toContain('Example track');
+  });
+
+  it('does not opt ordinary YouTube feed cards in to saving music', async () => {
+    const feed = createFeed({ sourceKind: 'YOUTUBE', topic: 'LITERATURE', url: 'https://www.youtube.com/channel/UC1234567890123456789012' });
+    const url = 'https://www.youtube.com/watch?v=abcdefghijk';
+    const now = Date.now();
+    getDb().prepare(`INSERT INTO "FeedItem" ("id", "feedId", "guid", "title", "link", "publishedAt", "fetchedAt") VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(cuid(), feed.id, 'video-essay', 'Video essay', url, now, now);
+    const html = await request(`/?topic=LITERATURE&feedId=${feed.id}`).then((r) => r.text());
+    expect(html).toContain('>Save</button>');
+    expect(html).not.toContain('data-save-music="1"');
+    const res = await json('POST', '/api/saved-links', { url, title: 'Video essay', topic: 'LITERATURE', saveAsMusic: false });
+    expect(res.status).toBe(201);
+    expect(count('SavedMusic')).toBe(0);
+  });
+
+  it('repairs identifiable legacy YouTube misclassifications without deleting saved links or explicit music', async () => {
+    const db = getDb();
+    const videoUrl = 'https://www.youtube.com/watch?v=abcdefghijk';
+    const musicUrl = 'https://music.youtube.com/watch?v=abcdefghijk';
+    const legacy = createSavedMusic({ title: 'Video essay', artist: 'Unknown Artist', source: 'youtube_music', sourceUrl: musicUrl, topic: 'LITERATURE' });
+    // Recreate the old automatic attachment, whose linked URL was the original video URL.
+    db.prepare('UPDATE "SavedLink" SET "url" = ?, "title" = ? WHERE "id" = ?').run(videoUrl, 'Video essay', legacy.savedLinkId);
+    const explicit = createSavedMusic({ title: 'Track', artist: 'Artist', source: 'youtube_music', sourceUrl: videoUrl, topic: 'MUSIC' });
+    const savedFeed = db.prepare('SELECT "id" FROM "Feed" WHERE "url" = ?').get(SAVED_MUSIC_FEED_URL) as { id: string };
+    expect(itemsOf(savedFeed.id)).toHaveLength(2);
+
+    migrate(db);
+    migrate(db);
+
+    expect(count('SavedLink')).toBe(2);
+    expect(count('SavedMusic')).toBe(1);
+    expect(count('SavedMusic', 'id = ?', explicit.id)).toBe(1);
+    expect(itemsOf(savedFeed.id).map((item) => item.guid)).toEqual([`saved-music-${explicit.id}`]);
+    const savedLinks = await request('/api/saved-links').then((r) => r.json());
+    const repaired = savedLinks.data.find((link: { id: string }) => link.id === legacy.savedLinkId);
+    expect(repaired).toMatchObject({ id: legacy.savedLinkId, url: videoUrl, title: 'Video essay' });
+    expect(repaired.music).toBeUndefined();
+  });
+
+  it('preserves explicitly opted-in YouTube link saves across migrations', async () => {
+    const videoUrl = 'https://www.youtube.com/watch?v=abcdefghijk';
+    const res = await json('POST', '/api/saved-links', {
+      url: videoUrl, title: 'Artist - Track', topic: 'MUSIC', saveAsMusic: true,
+    });
+    expect(res.status).toBe(201);
+    expect((await res.json()).data.music).toMatchObject({ sourceUrl: videoUrl, youtubeMusicUrl: 'https://music.youtube.com/watch?v=abcdefghijk' });
+    migrate(getDb());
+    expect(count('SavedMusic')).toBe(1);
+  });
+
   it('creates saved music, syncs SavedLink and local/saved_music feed, and keeps deletes fully synced both ways', async () => {
     const createRes = await json('POST', '/api/saved-music', {
       title: 'Everything In Its Right Place',
@@ -327,7 +412,7 @@ describe('saved-music API, sync, and pages', () => {
     expect(itemsOf(savedFeed!.id)).toHaveLength(0);
   });
 
-  it('automatically saves ListenBrainz recommendations into SavedMusic and local/saved_music when saved via /api/saved-links', async () => {
+  it('saves ListenBrainz recommendations as music when the Save music action is explicit', async () => {
     const lbFeed = createFeed({
       name: 'ListenBrainz Recs',
       url: LISTENBRAINZ_FEED_URL,
@@ -364,11 +449,16 @@ describe('saved-music API, sync, and pages', () => {
         JSON.stringify(media),
       );
 
-    // Save the ListenBrainz card through the normal FeedCard Save endpoint.
+    const beforeSave = await request(`/?topic=MUSIC&feedId=${lbFeed.id}`).then((r) => r.text());
+    expect(beforeSave).toContain('data-save-music="1"');
+    expect(beforeSave).toContain('>Save music</button>');
+
+    // The dedicated Save music card action opts into music metadata.
     const saveRes = await json('POST', '/api/saved-links', {
       url: albumUrl,
       title: 'Boards of Canada - Music Has the Right to Children',
       topic: 'MUSIC',
+      saveAsMusic: true,
     });
     expect(saveRes.status).toBe(201);
     const saved = (await saveRes.json()).data;

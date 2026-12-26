@@ -528,7 +528,11 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
                   </div>
                 </>
               )}
-              {topic && <button data-act="save" data-testid="save-feed-item-btn">Save</button>}
+              {topic && (
+                <button data-act="save" data-save-music={rym || music ? '1' : undefined} data-testid="save-feed-item-btn">
+                  {rym || music ? 'Save music' : 'Save'}
+                </button>
+              )}
               <button data-act="hide" data-testid="hide-feed-item-btn">Hide</button>
               {(rym || music) && shownTitle && (
                 <button

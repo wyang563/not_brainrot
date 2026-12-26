@@ -22,16 +22,23 @@ savedLinksApi.get('/', (c) => {
 savedLinksApi.post('/', async (c) => {
   const parsed = await parseJson(c, CreateSavedLinkSchema);
   if (!parsed.ok) return parsed.response;
-  const { url, title, topic, notes } = parsed.data;
+  const { url, title, topic, notes, saveAsMusic } = parsed.data;
   if (!topicExists(topic)) return fail(c, 'Unknown topic', 'VALIDATION_ERROR', 400);
   const id = cuid();
   const now = Date.now();
-  getDb()
-    .prepare(
+  const db = getDb();
+  const saved = db.transaction(() => {
+    db.prepare(
       'INSERT INTO "SavedLink" ("id", "url", "title", "topic", "notes", "savedAt", "updatedAt") VALUES (?, ?, ?, ?, ?, ?, ?)',
-    )
-    .run(id, url, title, topic, notes ?? null, now, now);
-  attachSavedMusicIfApplicable(id, { url, title, topic, notes: notes ?? null, savedAt: now });
+    ).run(id, url, title, topic, notes ?? null, now, now);
+    // A URL or topic alone does not communicate music-saving intent.
+    if (saveAsMusic && !attachSavedMusicIfApplicable(id, { url, title, topic, notes: notes ?? null, savedAt: now })) {
+      db.prepare('DELETE FROM "SavedLink" WHERE "id" = ?').run(id);
+      return false;
+    }
+    return true;
+  })();
+  if (!saved) return fail(c, 'Could not identify music for this link', 'VALIDATION_ERROR', 400);
   return ok(c, getSavedLink(id), 201);
 });
 

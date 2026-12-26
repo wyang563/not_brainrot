@@ -335,8 +335,8 @@ function parseRymSummary(summary: string | null): { tags: string[]; releaseDate:
 }
 
 /**
- * When a user saves a card from ListenBrainz (recs or fresh releases), RYM, or pastes a Spotify/YouTube Music URL
- * through `/api/saved-links`, automatically create the linked `SavedMusic` row and sync the `local/saved_music` feed.
+ * Attach music metadata to an explicitly requested music save through `/api/saved-links`.
+ * Never call this on a regular link save: the resolver accepts ordinary YouTube URLs too.
  */
 export function attachSavedMusicIfApplicable(
   savedLinkId: string,
@@ -430,7 +430,8 @@ export function attachSavedMusicIfApplicable(
         album: null,
         kind: detected.kind,
         source: detected.platform,
-        sourceUrl: detected.url,
+        // Keep the original source URL in both records for an explicit music save.
+        sourceUrl: link.url,
         spotifyUrl: detected.platform === 'spotify' ? detected.url : null,
         youtubeMusicUrl: detected.platform === 'youtube_music' ? detected.url : null,
         musicbrainzUrl: null,

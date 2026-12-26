@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { SAVED_MUSIC_FEED_URL } from './lib/constants';
+import { normalizeYouTubeMusicUrl } from './lib/music-resolver';
 import { parseLegacySubredditRssUrl, parseSubredditFeedUrl, subredditFeedUrl } from './lib/reddit-feeds';
 import { parseYouTubeChannelUrl, youTubeFeedUrl } from './lib/youtube-api';
 
@@ -220,6 +222,32 @@ CREATE INDEX IF NOT EXISTS "SavedMusic_sourceUrl_idx" ON "SavedMusic"("sourceUrl
   addColumnIfMissing(conn, 'Feed', 'relatedScannedAt', 'INTEGER');
   addColumnIfMissing(conn, 'Feed', 'emptyStreak', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing(conn, 'Feed', 'lastSoloAttempt', 'INTEGER');
+  removeImplicitYouTubeMusic(conn);
+}
+
+/** Older ordinary YouTube saves generated a music row with a different, normalized source URL.
+ * Explicit music saves store the same source URL in both tables. Keep the original SavedLink
+ * and any edited music rows; remove only untouched, identifiable accidental music metadata. */
+function removeImplicitYouTubeMusic(conn: DB): void {
+  const rows = conn.prepare(`
+    SELECT m."id", m."sourceUrl", s."url" AS linkUrl
+    FROM "SavedMusic" m JOIN "SavedLink" s ON s."id" = m."savedLinkId"
+    WHERE m."source" = 'youtube_music' AND m."sourceUrl" != s."url"
+      AND m."updatedAt" = m."savedAt"
+  `).all() as { id: string; sourceUrl: string; linkUrl: string }[];
+  const accidental = rows.filter((row) => {
+    const normalized = normalizeYouTubeMusicUrl(row.linkUrl);
+    return normalized?.url === row.sourceUrl && new URL(row.linkUrl).hostname !== 'music.youtube.com';
+  });
+  if (!accidental.length) return;
+  conn.transaction(() => {
+    const removeMusic = conn.prepare('DELETE FROM "SavedMusic" WHERE "id" = ?');
+    const removeFeedItem = conn.prepare(`DELETE FROM "FeedItem" WHERE "guid" = ? AND "feedId" IN (SELECT "id" FROM "Feed" WHERE "url" = ?)`);
+    for (const row of accidental) {
+      removeMusic.run(row.id);
+      removeFeedItem.run(`saved-music-${row.id}`, SAVED_MUSIC_FEED_URL);
+    }
+  })();
 }
 
 /** Drop the old FORUM/BLOG column (and its index, which SQLite requires first). No-op once gone. */

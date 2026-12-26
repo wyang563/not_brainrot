@@ -209,7 +209,7 @@ Build shared helpers `ok(data, status)`, `fail(message, code, status)`, `parseJs
 - `UpdateFeedSchema`: `{ name?, topics?: [1..10], isActive?: boolean }`.
 - `CreateTopicSchema`: `{ slug: TopicSchema, label: 1–50 }`.
 - `ReorderTopicsSchema`: `{ slugs: TopicSchema[1..] }`.
-- `CreateSavedLinkSchema`: `{ url: url, title: 1–200, topic: TopicSchema, notes?: ≤1000 }`.
+- `CreateSavedLinkSchema`: `{ url: url, title: 1–200, topic: TopicSchema, notes?: ≤1000, saveAsMusic?: boolean }`.
 - `UpdateSavedLinkSchema`: `{ title?, topic?, notes? }`.
 - `RefreshBodySchema`: `{ feedId?: string }`.
 
@@ -275,7 +275,7 @@ Build shared helpers `ok(data, status)`, `fail(message, code, status)`, `parseJs
 
 ### 4.5 Saved links
 - **`GET /api/saved-links?topic=`**: optional topic filter (`ALL` means none). Ordered by `savedAt desc`.
-- **`POST /api/saved-links`** `{url,title,topic,notes?}`: unknown topic gives 400 `"Unknown topic"`. Creates the link (duplicate URLs are allowed) and returns 201.
+- **`POST /api/saved-links`** `{url,title,topic,notes?,saveAsMusic?}`: unknown topic gives 400 `"Unknown topic"`. Creates the link (duplicate URLs are allowed) and returns 201. A regular save never creates a SavedMusic record, regardless of URL or topic. The dedicated music recommendation card action sets `saveAsMusic: true` to opt in; the Save music modal uses `POST /api/saved-music`.
 - **`PATCH /api/saved-links/:id`** `{title?,topic?,notes?}`: 404 if missing; unknown topic gives 400. Returns the updated link. *(There is no UI for this yet.)*
 - **`DELETE /api/saved-links/:id`**: 404 if missing. Returns `{id}`.
 

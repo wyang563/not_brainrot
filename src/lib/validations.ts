@@ -134,6 +134,7 @@ export const CreateSavedLinkSchema = z.object({
   title: z.string().min(1).max(200),
   topic: TopicSchema,
   notes: z.string().max(1000).optional(),
+  saveAsMusic: z.boolean().optional(),
 });
 
 export const UpdateSavedLinkSchema = z.object({

@@ -410,7 +410,12 @@ async function cardMutation(btn: HTMLButtonElement, card: HTMLElement, kind: 'sa
   try {
     if (kind === 'save') {
       const title = card.dataset.title ?? $('h3', card)!.textContent;
-      await api('POST', '/api/saved-links', { url: link, title, topic: card.dataset.topic });
+      await api('POST', '/api/saved-links', {
+        url: link,
+        title,
+        topic: card.dataset.topic,
+        saveAsMusic: btn.dataset.saveMusic === '1',
+      });
       invalidate('feed', 'saved', 'manage');
     } else {
       const { retiredFeedId } = await api<{ retiredFeedId?: string }>('POST', '/api/hidden-links', { url: link });
