@@ -853,6 +853,7 @@ function openModal(name: string): HTMLElement {
 }
 
 function closeModal(modal: HTMLElement) {
+  if (modal.dataset.modal === 'add-saved-link') cancelLinkTitleLookup(modal);
   modal.hidden = true;
   document.documentElement.style.overflow = '';
 }
@@ -934,6 +935,61 @@ const PENDING: Record<string, [string, string]> = {
   'add-saved-link': ['Saving…', 'Save'],
   'add-saved-music': ['Saving…', 'Save'],
 };
+
+// Keep track of which title came from a lookup so a new URL can replace it, but never overwrite a manual edit.
+interface LinkTitleState { token: number; timer?: number; automatic?: string }
+const linkTitleStates = new WeakMap<HTMLElement, LinkTitleState>();
+
+function linkTitleState(modal: HTMLElement): LinkTitleState {
+  let state = linkTitleStates.get(modal);
+  if (!state) linkTitleStates.set(modal, state = { token: 0 });
+  return state;
+}
+
+function linkTitleStatus(modal: HTMLElement, message = '') {
+  const status = $<HTMLElement>('[data-link-title-status]', modal);
+  if (!status) return;
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+function cancelLinkTitleLookup(modal: HTMLElement) {
+  const state = linkTitleState(modal);
+  state.token++;
+  window.clearTimeout(state.timer);
+  linkTitleStatus(modal);
+}
+
+function scheduleLinkTitleLookup(modal: HTMLElement, urlChanged = true) {
+  const state = linkTitleState(modal);
+  cancelLinkTitleLookup(modal);
+  const input = $<HTMLInputElement>('[name="url"]', modal)!;
+  const title = $<HTMLInputElement>('[name="title"]', modal)!;
+  if (urlChanged) {
+    if (title.value === state.automatic) title.value = '';
+    state.automatic = undefined;
+  }
+  const url = input.value.trim();
+  if (title.value.trim() || !/^https?:\/\//i.test(url) || !input.validity.valid) return;
+  const token = state.token;
+  const stillCurrent = () => modal.isConnected && !modal.hidden && state.token === token &&
+    input.value.trim() === url && !title.value.trim();
+  state.timer = window.setTimeout(async () => {
+    if (!stillCurrent()) return;
+    linkTitleStatus(modal, 'Looking up title…');
+    try {
+      const result = await api<{ title: string | null }>('POST', '/api/saved-links/title', { url });
+      if (!stillCurrent()) return;
+      if (result.title) {
+        title.value = result.title;
+        state.automatic = result.title;
+        linkTitleStatus(modal);
+      } else linkTitleStatus(modal, 'Title unavailable. Enter it manually.');
+    } catch {
+      if (stillCurrent()) linkTitleStatus(modal, 'Title unavailable. Enter it manually.');
+    }
+  }, 350);
+}
 
 interface MusicCandidateDTO {
   title: string;
@@ -1366,6 +1422,7 @@ document.addEventListener('click', (e) => {
       resetMusicModal(m);
       $<HTMLInputElement>('[name="input"]', m)?.focus();
     }
+    if (m.dataset.modal === 'add-saved-link') scheduleLinkTitleLookup(m, false);
     syncSubmit(m);
     return;
   }
@@ -1494,6 +1551,16 @@ document.addEventListener('click', (e) => {
 document.addEventListener('input', (e) => {
   const input = e.target;
   if (!(input instanceof HTMLInputElement)) return;
+  const linkModal = input.closest<HTMLElement>('[data-modal="add-saved-link"]');
+  if (linkModal && input.name === 'title') {
+    cancelLinkTitleLookup(linkModal);
+    linkTitleState(linkModal).automatic = undefined;
+    return;
+  }
+  if (linkModal && input.name === 'url') {
+    scheduleLinkTitleLookup(linkModal);
+    return;
+  }
   if (input.form?.dataset.form === 'discovery') {
     const { share } = discoveryInputs(input.form);
     if (input.name === 'enabled' && input.checked && !share.valueAsNumber) share.value = '50';

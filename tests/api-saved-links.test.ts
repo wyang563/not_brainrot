@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { count, json, request, resetDb } from './helpers';
+import { cuid, getDb } from '../src/db';
+import { count, createFeed, json, request, resetDb } from './helpers';
 
 beforeEach(() => {
   resetDb();
@@ -11,6 +12,24 @@ async function createLink(body: { url: string; title: string; topic: string; not
 }
 
 describe('saved-links API', () => {
+  it('looks up a matching feed title without creating a saved link or music record', async () => {
+    const feed = createFeed();
+    const url = 'https://example.com/article';
+    getDb().prepare('INSERT INTO "FeedItem" ("id", "feedId", "guid", "title", "link", "publishedAt", "fetchedAt") VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(cuid(), feed.id, 'article', 'Article &amp; title', url, Date.now(), Date.now());
+    const res = await json('POST', '/api/saved-links/title', { url });
+    expect(res.status).toBe(200);
+    expect((await res.json()).data).toEqual({ title: 'Article & title' });
+    expect(count('SavedLink')).toBe(0);
+    expect(count('SavedMusic')).toBe(0);
+  });
+
+  it('rejects non-HTTP URLs and does not look up private network addresses', async () => {
+    expect((await json('POST', '/api/saved-links/title', { url: 'file:///etc/passwd' })).status).toBe(400);
+    const res = await json('POST', '/api/saved-links/title', { url: 'http://127.0.0.1/' });
+    expect(res.status).toBe(200);
+    expect((await res.json()).data).toEqual({ title: null });
+  });
   it('POST creates a saved link', async () => {
     const res = await json('POST', '/api/saved-links', {
       url: 'https://blog.example.com/post',

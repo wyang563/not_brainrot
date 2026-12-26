@@ -137,6 +137,8 @@ export const CreateSavedLinkSchema = z.object({
   saveAsMusic: z.boolean().optional(),
 });
 
+export const LookupLinkTitleSchema = z.object({ url: z.string().trim().max(4096).url() });
+
 export const UpdateSavedLinkSchema = z.object({
   title: z.string().min(1).max(200).optional(),
   topic: TopicSchema.optional(),

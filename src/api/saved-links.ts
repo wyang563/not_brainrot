@@ -1,9 +1,11 @@
 import { Hono } from 'hono';
 import { getDb, cuid } from '../db';
 import { fail, ok, parseJson } from '../lib/api';
-import { CreateSavedLinkSchema, isValidTopicFilter, UpdateSavedLinkSchema } from '../lib/validations';
+import { CreateSavedLinkSchema, isValidTopicFilter, LookupLinkTitleSchema, UpdateSavedLinkSchema } from '../lib/validations';
 import { topicExists } from '../lib/topics';
 import { getSavedLink, listSavedLinks } from '../lib/queries';
+import { cleanLinkTitle, lookupLinkTitle, parseTitleUrl } from '../lib/link-title';
+import { extractYouTubeId } from '../lib/embed';
 import {
   attachSavedMusicIfApplicable,
   getSavedMusicBySavedLinkId,
@@ -17,6 +19,20 @@ savedLinksApi.get('/', (c) => {
   const topic = c.req.query('topic');
   if (!isValidTopicFilter(topic)) return fail(c, 'Invalid topic', 'VALIDATION_ERROR', 400);
   return ok(c, listSavedLinks(topic));
+});
+
+savedLinksApi.post('/title', async (c) => {
+  const parsed = await parseJson(c, LookupLinkTitleSchema);
+  if (!parsed.ok) return parsed.response;
+  const url = parseTitleUrl(parsed.data.url);
+  if (!url) return fail(c, 'Enter a public HTTP or HTTPS URL', 'VALIDATION_ERROR', 400);
+  const db = getDb();
+  const feedTitle = db.prepare('SELECT "title" FROM "FeedItem" WHERE "link" = ? ORDER BY "fetchedAt" DESC LIMIT 1')
+    .pluck().get(parsed.data.url);
+  const videoId = extractYouTubeId(url.href);
+  const archiveTitle = videoId && db.prepare('SELECT "title" FROM "YouTubeVideo" WHERE "videoId" = ?').pluck().get(videoId);
+  const cachedTitle = cleanLinkTitle(feedTitle) ?? cleanLinkTitle(archiveTitle);
+  return ok(c, { title: cachedTitle ?? await lookupLinkTitle(url.href) });
 });
 
 savedLinksApi.post('/', async (c) => {

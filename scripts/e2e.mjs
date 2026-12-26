@@ -103,6 +103,36 @@ try {
   assert.equal(await page.isHidden('[data-testid=add-saved-link-modal]'), true);
   ok('save-a-link modal creates a link and closes');
 
+  // Title lookup is automatic, updates when a URL changes, and never overwrites a manual edit.
+  await page.route('**/api/saved-links/title', async (route) => {
+    const { url } = route.request().postDataJSON();
+    if (url.endsWith('/slow')) await new Promise((resolve) => setTimeout(resolve, 600));
+    const title = url.endsWith('/missing') ? null : `Title for ${new URL(url).pathname}`;
+    await route.fulfill({ json: { data: { title } } });
+  });
+  await page.click('[data-testid=add-saved-link-btn]');
+  const linkModal = page.locator('[data-testid=add-saved-link-modal]');
+  const linkUrl = linkModal.locator('input[name=url]');
+  const linkTitle = linkModal.locator('input[name=title]');
+  await linkUrl.fill('https://example.com/first');
+  await page.waitForFunction(() => document.querySelector('[data-modal="add-saved-link"] input[name=title]').value === 'Title for /first');
+  await linkUrl.fill('https://example.com/second');
+  await page.waitForFunction(() => document.querySelector('[data-modal="add-saved-link"] input[name=title]').value === 'Title for /second');
+  const slowLookup = page.waitForResponse((res) => res.url().endsWith('/api/saved-links/title') && res.request().postDataJSON().url.endsWith('/slow'));
+  await linkUrl.fill('https://example.com/slow');
+  await linkModal.getByText('Looking up title…').waitFor();
+  await linkTitle.fill('My own title');
+  await slowLookup;
+  assert.equal(await linkTitle.inputValue(), 'My own title');
+  await linkTitle.fill('');
+  await linkUrl.fill('https://example.com/missing');
+  await linkModal.getByText('Title unavailable. Enter it manually.').waitFor();
+  await linkTitle.fill('Manual fallback');
+  await linkModal.locator('button[type=submit]').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=saved-link-card] h3')].some((h) => h.textContent === 'Manual fallback'));
+  await page.unroute('**/api/saved-links/title');
+  ok('save-a-link autofills title and preserves manual edits');
+
   // Overlay click closes the modal.
   await page.click('[data-testid=add-saved-link-btn]');
   await page.mouse.click(10, 10);

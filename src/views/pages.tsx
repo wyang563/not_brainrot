@@ -274,7 +274,8 @@ export function SavedPage({ links, topics }: { links: SavedLinkDTO[]; topics: To
         </label>
         <label class="field">
           Title
-          <input type="text" name="title" required placeholder="Page title" class={inputClass} />
+          <input type="text" name="title" required maxLength={200} placeholder="Page title" class={inputClass} />
+          <span data-link-title-status role="status" class="text-xs text-muted-foreground" hidden></span>
         </label>
         <label class="field">
           Topic
