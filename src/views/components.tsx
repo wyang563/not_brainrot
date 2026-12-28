@@ -419,12 +419,13 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
       style={`--topic:${topicColor(topic)}`}
     >
       <div class="tile">
-        {media &&
-          meta(
-            <button data-sheet={`/r/${reddit!.subreddit}`} class="sub">
-              {name}
-            </button>,
-          )}
+        <div class="cb">
+          {media &&
+            meta(
+              <button data-sheet={`/r/${reddit!.subreddit}`} class="sub">
+                {name}
+              </button>,
+            )}
         <a href={safeHref(item.link)} target="_blank" rel="noopener noreferrer" data-sheet={media ? thread : undefined} class="cl">
           {!media && meta(<b>{name}</b>)}
           {savedMusic ? (
@@ -499,6 +500,7 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
           youTubeId && <YouTubeFacade id={youTubeId} title={item.title} descriptionId={videoDescription ? item.id : undefined} />
         )}
         {media?.url && !youTubeId && <LinkOut url={media.url} />}
+        </div>
         <div class="acts">
           {savedMusic ? (
             <>

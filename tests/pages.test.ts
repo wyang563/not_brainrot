@@ -124,6 +124,28 @@ describe('GET /', () => {
     expect(body).toMatch(/<button[^>]*data-act="autoplay"[^>]*data-testid="autoplay-toggle"[^>]*aria-pressed="true"/);
   });
 
+  it('renders the Feed view (Cards/Reels) setting on Manage and Settings, and Reels controls on Feed only', async () => {
+    const feed = (await html('/')).body;
+    expect(feed).toContain('data-testid="reels-mode-button"');
+    expect(feed).toContain('data-testid="reels-exit-button"');
+    expect(feed).toContain('data-testid="reels-tools-button"');
+    expect(feed).toContain('data-testid="reels-counter"');
+    expect(feed).toContain('data-testid="reels-rail"');
+    expect(feed).toContain('nr-feed-layout');
+    expect(feed).not.toContain('feed-layout-setting');
+
+    const saved = (await html('/saved')).body;
+    expect(saved).not.toContain('feed-layout-setting');
+    expect(saved).not.toContain('reels-mode-button');
+
+    for (const path of ['/manage', '/manage/settings']) {
+      const { body } = await html(path);
+      expect(body, path).toContain('data-testid="feed-layout-setting"');
+      expect(body, path).toMatch(/data-act="set-feed-layout"[^>]*data-layout="feed"[^>]*data-testid="feed-layout-feed"[^>]*aria-pressed="true"/);
+      expect(body, path).toMatch(/data-act="set-feed-layout"[^>]*data-layout="reels"[^>]*data-testid="feed-layout-reels"[^>]*aria-pressed="false"/);
+    }
+  });
+
   it('marks the Feed pill and the topic pill from the query', async () => {
     const { body } = await html('/?topic=MUSIC');
     expect(body).toMatch(/data-testid="type-pill-FEED"[^>]*aria-current="true"/);

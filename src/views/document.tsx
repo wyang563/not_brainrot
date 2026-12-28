@@ -36,6 +36,9 @@ export function PageDocument({
           <link rel="preload" href="/fonts/jersey-10.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
           <link rel="preload" href="/fonts/vt323.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
           <style>{raw(css)}</style>
+          {includeAppScript && (
+            <script>{raw(`try{if(localStorage.getItem('nr-feed-layout')==='reels'&&location.pathname==='/')document.documentElement.classList.add('feed-reels')}catch{}`)}</script>
+          )}
           {includeAppScript && <script src={js} defer></script>}
         </head>
         <body class={bodyClass ? `${baseClass} ${bodyClass}` : baseClass}>{children}</body>
