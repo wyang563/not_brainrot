@@ -56,7 +56,7 @@ export function NavBar({ path, topic, topics }: { path: string; topic: string; t
       class="nav sticky top-0 z-40 border-b border-border"
       style="padding-top:env(safe-area-inset-top)"
     >
-      <div class="nav-head mx-auto max-w-2xl px-[9px] h-[42px] flex items-center justify-between gap-2">
+      <div class="mx-auto max-w-2xl px-[9px] h-[42px] flex items-center justify-between gap-2">
         <a href="/" data-nav class="font-display text-[26px] leading-none py-2">
           Not Brain Rot
         </a>
@@ -69,32 +69,6 @@ export function NavBar({ path, topic, topics }: { path: string; topic: string; t
           Manage
         </a>
       </div>
-      {path === '/' && (
-        <div class="reels-bar mx-auto max-w-2xl">
-          <button type="button" data-act="toggle-reels" data-testid="reels-exit-button" class="reels-exit">
-            Cards
-          </button>
-          <a href={viewHref('SAVED', topic)} data-nav class="reels-nav-link">
-            Saved
-          </a>
-          <a href="/led" data-nav class="reels-nav-link">
-            LED
-          </a>
-          <a href="/manage" data-nav class="reels-nav-link">
-            Manage
-          </a>
-          <button
-            type="button"
-            data-act="toggle-reels-tools"
-            data-testid="reels-tools-button"
-            aria-expanded="false"
-            class="reels-tools-btn"
-          >
-            Tools <span class="chev" aria-hidden="true">▾</span>
-          </button>
-          <span class="reels-counter" data-testid="reels-counter" aria-live="off"></span>
-        </div>
-      )}
       {showTypeRow && (
         <div class="mx-auto max-w-2xl">
           <div class="pill-row types scrollbar-hide" data-testid="type-filter-row">
@@ -196,9 +170,6 @@ export function FeedPage({
         <button type="button" data-act="shuffle" data-testid="shuffle-button" aria-pressed={sort === 'random' ? 'true' : 'false'} class="shuffle">
           Shuffle
         </button>
-        <button type="button" data-act="toggle-reels" data-testid="reels-mode-button" aria-pressed="false" class="reels-btn">
-          Reels
-        </button>
         {isMusicView && (
           <button type="button" data-open="add-saved-music" data-testid="add-saved-music-btn" class="text-primary">
             + Save music
@@ -257,7 +228,6 @@ export function FeedPage({
           ))}
         </div>
       )}
-      <div class="reels-rail" data-testid="reels-rail" aria-hidden="true"></div>
       <div class="feed-items flex flex-col gap-2">
         {'error' in data ? (
           <EmptyState message="Failed to load feed." />
@@ -401,55 +371,12 @@ function youTubeSettingsLabel(s: YouTubeFeedInfo): string {
 
 const moveBtnClass = 'w-6 h-6 rounded-full text-muted-foreground active:bg-accent disabled:opacity-30 text-base leading-none';
 
-function FeedViewSetting({ asSection = false }: { asSection?: boolean }) {
-  const inner = (
-    <>
-      <div>
-        <div class="font-bold">Feed view</div>
-        <div class="mt-1 text-sm text-muted-foreground">
-          Choose between the scrolling card list and full-screen Reels cards (this device)
-        </div>
-      </div>
-      <div class="layout-seg shrink-0" role="group" aria-label="Feed view format" data-testid="feed-layout-setting">
-        <button
-          type="button"
-          data-act="set-feed-layout"
-          data-layout="feed"
-          data-testid="feed-layout-feed"
-          aria-pressed="true"
-        >
-          Cards
-        </button>
-        <button
-          type="button"
-          data-act="set-feed-layout"
-          data-layout="reels"
-          data-testid="feed-layout-reels"
-          aria-pressed="false"
-        >
-          Reels
-        </button>
-      </div>
-    </>
-  );
-  return asSection ? (
-    <section class="rounded-lg border border-border bg-card p-4 flex items-center justify-between gap-3">
-      {inner}
-    </section>
-  ) : (
-    <div class="rounded-lg border border-border bg-card p-4 flex items-center justify-between gap-3">
-      {inner}
-    </div>
-  );
-}
-
 export function DiscoverySettingsPage({ settings }: { settings: DiscoverySettings }) {
   const { enabled, share, breadth } = settings;
   return (
     <div class="pt-3 flex flex-col gap-4" data-view="settings">
       <a href="/manage" data-nav class="text-primary text-sm self-start py-1">‹ Manage</a>
       <h1 class="font-bold text-xl">Settings</h1>
-      <FeedViewSetting asSection />
       <form data-form="discovery" class="flex flex-col gap-4">
         <section class="rounded-lg border border-border bg-card p-4 flex flex-col gap-4">
           <h2 class="font-bold">Reddit recommendations</h2>
@@ -718,7 +645,6 @@ export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }:
       <ManageSection id="reddit" title="Reddit recommendations" description="Choose how often new subreddits appear in Hot">
         <DiscoveryManager {...discovery} />
       </ManageSection>
-      <FeedViewSetting />
       <div class="rounded-lg border border-border bg-card p-4 flex items-center justify-between gap-3">
         <div>
           <div class="font-bold">Autoplay videos</div>
