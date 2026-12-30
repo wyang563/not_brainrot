@@ -21,9 +21,17 @@ interface Entry {
 }
 
 const FRESH_MS = 30_000;
+const MAGNETIC_KEY = 'nr-magnetic';
 const app = document.getElementById('app')!;
 const cache = new Map<string, Entry>();
 let sort: Sort = (app.querySelector<HTMLElement>('[data-current-sort]')?.dataset.currentSort as Sort) || 'recommended';
+let magneticOn = (() => {
+  try {
+    return localStorage.getItem(MAGNETIC_KEY) === 'on';
+  } catch {
+    return false;
+  }
+})();
 let refreshStatus: string | null = null;
 let navToken = 0;
 
@@ -293,6 +301,135 @@ async function syncLedPage() {
 }
 
 let observer: IntersectionObserver | null = null;
+let magCards: HTMLElement[] = [];
+let magActiveIdx = -1;
+let magRaf = 0;
+
+function syncMagneticToggle() {
+  const toggle = $('[data-act="magnetic"]');
+  if (!toggle) return;
+  toggle.setAttribute('aria-pressed', String(magneticOn));
+  toggle.setAttribute('aria-checked', String(magneticOn));
+}
+
+function toggleMagnetic() {
+  magneticOn = !magneticOn;
+  try {
+    if (magneticOn) localStorage.setItem(MAGNETIC_KEY, 'on');
+    else localStorage.removeItem(MAGNETIC_KEY);
+  } catch {
+    // Ignore private-browsing storage errors; the in-memory toggle still works.
+  }
+  syncMagnetic();
+}
+
+function renderMagneticRail(idx: number, total: number) {
+  const rail = $('.mag-rail', app);
+  if (!rail) return;
+  const maxTicks = Math.min(total, 11);
+  if (!maxTicks) {
+    rail.innerHTML = '';
+    return;
+  }
+  const activeTick = total <= maxTicks ? idx : Math.round((idx / Math.max(1, total - 1)) * (maxTicks - 1));
+  if (rail.children.length !== maxTicks) {
+    rail.innerHTML = Array.from({ length: maxTicks }, () => '<span class="mag-tick"></span>').join('');
+  }
+  for (let i = 0; i < maxTicks; i++) {
+    (rail.children[i] as HTMLElement).dataset.active = String(i === activeTick);
+  }
+}
+
+function setMagneticActive(idx: number) {
+  const total = magCards.length;
+  const counter = $('[data-testid="magnetic-counter"]');
+  if (!total) {
+    magActiveIdx = -1;
+    if (counter) counter.textContent = '';
+    renderMagneticRail(0, 0);
+    return;
+  }
+  const clamped = Math.max(0, Math.min(idx, total - 1));
+  if (magActiveIdx !== clamped) {
+    if (magActiveIdx >= 0 && magCards[magActiveIdx]) delete magCards[magActiveIdx].dataset.magActive;
+    magActiveIdx = clamped;
+  }
+  for (let i = 0; i < total; i++) {
+    if (i === clamped) magCards[i].dataset.magActive = 'true';
+    else if (magCards[i].dataset.magActive) delete magCards[i].dataset.magActive;
+  }
+  if (counter) counter.textContent = `${clamped + 1} / ${total}`;
+  renderMagneticRail(clamped, total);
+}
+
+function updateMagneticActive() {
+  if (!document.documentElement.classList.contains('feed-magnetic-on')) return;
+  if (!magCards.length) return;
+  // Filter out any detached cards after optimistic Save/Hide.
+  if (magCards.some((c) => !c.isConnected)) {
+    magCards = $$<HTMLElement>('[data-view="feed"] [data-testid="feed-card"]', app);
+    if (!magCards.length) {
+      document.documentElement.classList.remove('feed-magnetic-on');
+      setMagneticActive(-1);
+      return;
+    }
+  }
+  const navBottom = $('[data-testid="nav-bar"]')?.getBoundingClientRect().bottom ?? 0;
+  // First card whose bottom still sits below the snap zone stays active — so short cards switch immediately
+  // on snap, while tall posts remain brightly active all the way through as you scroll down them.
+  const threshold = navBottom + 64;
+  let lo = 0;
+  let hi = magCards.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (magCards[mid].getBoundingClientRect().bottom <= threshold) lo = mid + 1;
+    else hi = mid;
+  }
+  setMagneticActive(lo);
+}
+
+function scheduleMagneticUpdate() {
+  if (magRaf || !document.documentElement.classList.contains('feed-magnetic-on')) return;
+  magRaf = requestAnimationFrame(() => {
+    magRaf = 0;
+    updateMagneticActive();
+  });
+}
+
+function stepMagnetic(delta: number) {
+  if (!document.documentElement.classList.contains('feed-magnetic-on') || !magCards.length) return;
+  const next = Math.max(0, Math.min((magActiveIdx < 0 ? 0 : magActiveIdx) + delta, magCards.length - 1));
+  if (next === 0) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setMagneticActive(0);
+    return;
+  }
+  const card = magCards[next];
+  const navBottom = $('[data-testid="nav-bar"]')?.getBoundingClientRect().bottom ?? 0;
+  const r = card.getBoundingClientRect();
+  window.scrollBy({ top: r.top - (navBottom + 8), behavior: 'smooth' });
+  setMagneticActive(next);
+}
+
+function syncMagnetic() {
+  syncMagneticToggle();
+  const root = document.documentElement;
+  root.classList.toggle('feed-magnetic', magneticOn);
+  const feedView = $('[data-view="feed"]', app);
+  magCards = feedView && magneticOn ? $$<HTMLElement>('[data-testid="feed-card"]', feedView) : [];
+  const active = magneticOn && magCards.length > 0;
+  root.classList.toggle('feed-magnetic-on', active);
+  if (!active) {
+    magActiveIdx = -1;
+    const counter = $('[data-testid="magnetic-counter"]');
+    if (counter) counter.textContent = '';
+    for (const c of $$<HTMLElement>('[data-mag-active]', app)) delete c.dataset.magActive;
+    return;
+  }
+  const navH = $('[data-testid="nav-bar"]')?.getBoundingClientRect().height ?? 110;
+  root.style.setProperty('--mag-nav', `${Math.round(navH)}px`);
+  updateMagneticActive();
+}
 
 function hydrate() {
   const status = $('[data-testid="refresh-status"]');
@@ -300,6 +437,7 @@ function hydrate() {
     status.textContent = refreshStatus;
     status.hidden = false;
   }
+  syncMagnetic();
   watchVideos();
   syncLedPage();
   observer?.disconnect();
@@ -377,6 +515,7 @@ function detachCard(card: HTMLElement): Comment {
   stopPlayerIn(card);
   const marker = document.createComment('card');
   card.replaceWith(marker);
+  scheduleMagneticUpdate();
   return marker;
 }
 
@@ -427,6 +566,7 @@ async function cardMutation(btn: HTMLButtonElement, card: HTMLElement, kind: 'sa
     settleList(markers, token);
   } catch (e) {
     markers.forEach((m, i) => m.replaceWith(cards[i]));
+    syncMagnetic();
     btn.disabled = false;
     btn.textContent = prev;
     err.textContent = errMsg(e, labels[1]);
@@ -1483,6 +1623,8 @@ document.addEventListener('click', (e) => {
       return requestCloseLandscape();
     case 'autoplay':
       return toggleAutoplay();
+    case 'magnetic':
+      return toggleMagnetic();
     case 'more':
       return void toggleSummary(btn, card!);
     case 'preview':
@@ -1609,6 +1751,18 @@ document.addEventListener('keydown', (e) => {
       return;
     }
   }
+  if (
+    (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'j' || e.key === 'k') &&
+    document.documentElement.classList.contains('feed-magnetic-on') &&
+    !(e.target instanceof HTMLElement && e.target.matches('input, textarea, select')) &&
+    !landscapePushed &&
+    !viewerOpen() &&
+    !$$<HTMLElement>('[data-modal]').some((m) => !m.hidden)
+  ) {
+    e.preventDefault();
+    stepMagnetic(e.key === 'ArrowDown' || e.key === 'j' ? 1 : -1);
+    return;
+  }
   if (e.key !== 'Escape') return;
   if (landscapePushed) return requestCloseLandscape();
   if (viewerOpen()) return requestCloseViewer();
@@ -1650,6 +1804,14 @@ window.addEventListener('popstate', (e) => {
   // Forward onto an old overlay entry should not reload the feed.
   if (e.state?.viewer || e.state?.landscape) return;
   void navigate(location.href, { push: false, scroll: (e.state as { y?: number } | null)?.y ?? 0 });
+});
+
+window.addEventListener('scroll', scheduleMagneticUpdate, { passive: true });
+window.addEventListener('resize', () => {
+  if (!document.documentElement.classList.contains('feed-magnetic-on')) return;
+  const navH = $('[data-testid="nav-bar"]')?.getBoundingClientRect().height ?? 110;
+  document.documentElement.style.setProperty('--mag-nav', `${Math.round(navH)}px`);
+  scheduleMagneticUpdate();
 });
 
 // ---------- boot ----------

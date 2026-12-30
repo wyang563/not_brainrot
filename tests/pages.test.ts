@@ -453,9 +453,13 @@ describe('GET /saved and /manage', () => {
       'feed-edit-btn',
       'feed-delete-btn',
       'topic-checkbox-NEWS',
+      'magnetic-toggle',
+      'autoplay-toggle',
     ]) {
       expect(body, id).toContain(`data-testid="${id}"`);
     }
+    expect(body).toContain('Magnetic feed view');
+    expect(body).toContain("localStorage.getItem('nr-magnetic')");
     const tag = (id: string) => body.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`))![0];
     expect(tag('move-topic-left-NEWS')).toContain('disabled=""'); // first chip
     expect(tag('move-topic-right-NEWS')).not.toContain('disabled=""');

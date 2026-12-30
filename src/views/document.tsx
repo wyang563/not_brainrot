@@ -36,6 +36,13 @@ export function PageDocument({
           <link rel="preload" href="/fonts/jersey-10.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
           <link rel="preload" href="/fonts/vt323.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
           <style>{raw(css)}</style>
+          {includeAppScript && (
+            <script>
+              {raw(
+                `try{if(localStorage.getItem('nr-magnetic')==='on'){var d=document.documentElement.classList;d.add('feed-magnetic');if(location.pathname==='/')d.add('feed-magnetic-on')}}catch(e){}`,
+              )}
+            </script>
+          )}
           {includeAppScript && <script src={js} defer></script>}
         </head>
         <body class={bodyClass ? `${baseClass} ${bodyClass}` : baseClass}>{children}</body>

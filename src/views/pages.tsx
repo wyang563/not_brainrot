@@ -60,14 +60,17 @@ export function NavBar({ path, topic, topics }: { path: string; topic: string; t
         <a href="/" data-nav class="font-display text-[26px] leading-none py-2">
           Not Brain Rot
         </a>
-        <a
-          href="/manage"
-          data-nav
-          data-testid="nav-manage-link"
-          class={`font-pixel text-lg py-1 ${path.startsWith('/manage') ? 'text-primary' : 'text-muted-foreground'}`}
-        >
-          Manage
-        </a>
+        <div class="flex items-center gap-3">
+          <span class="mag-counter font-pixel text-base text-muted-foreground tabular-nums" data-testid="magnetic-counter"></span>
+          <a
+            href="/manage"
+            data-nav
+            data-testid="nav-manage-link"
+            class={`font-pixel text-lg py-1 ${path.startsWith('/manage') ? 'text-primary' : 'text-muted-foreground'}`}
+          >
+            Manage
+          </a>
+        </div>
       </div>
       {showTypeRow && (
         <div class="mx-auto max-w-2xl">
@@ -243,6 +246,7 @@ export function FeedPage({
           <FeedItemsChunk {...data} query={sp} now={now} topics={topics} />
         )}
       </div>
+      <div class="mag-rail" aria-hidden="true"></div>
       {isMusicView && <SaveMusicModal topics={topics} />}
     </div>
   );
@@ -645,6 +649,23 @@ export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }:
       <ManageSection id="reddit" title="Reddit recommendations" description="Choose how often new subreddits appear in Hot">
         <DiscoveryManager {...discovery} />
       </ManageSection>
+      <div class="rounded-lg border border-border bg-card p-4 flex items-center justify-between gap-3">
+        <div>
+          <div class="font-bold">Magnetic feed view</div>
+          <div class="mt-1 text-sm text-muted-foreground">Snap each feed card to the top with dimmed neighbors (this device)</div>
+        </div>
+        {/* Rendered off; the client sets aria-pressed/aria-checked from localStorage on every render (client/app.ts syncMagnetic). */}
+        <button
+          type="button"
+          role="switch"
+          data-act="magnetic"
+          data-testid="magnetic-toggle"
+          aria-pressed="false"
+          aria-checked="false"
+          aria-label="Magnetic feed view"
+          class="autoplay-switch shrink-0"
+        ></button>
+      </div>
       <div class="rounded-lg border border-border bg-card p-4 flex items-center justify-between gap-3">
         <div>
           <div class="font-bold">Autoplay videos</div>
