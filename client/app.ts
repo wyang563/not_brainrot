@@ -304,6 +304,8 @@ let observer: IntersectionObserver | null = null;
 let magCards: HTMLElement[] = [];
 let magActiveIdx = -1;
 let magRaf = 0;
+let magNavObserver: ResizeObserver | null = null;
+let magNavEl: HTMLElement | null = null;
 
 function syncMagneticToggle() {
   const toggle = $('[data-act="magnetic"]');
@@ -411,6 +413,39 @@ function stepMagnetic(delta: number) {
   setMagneticActive(next);
 }
 
+function updateMagneticNav() {
+  const root = document.documentElement;
+  if (!root.classList.contains('feed-magnetic-on')) return;
+  const nav = $('[data-testid="nav-bar"]');
+  if (!nav) return;
+  const rectH = nav.getBoundingClientRect().height;
+  const padTop = parseFloat(getComputedStyle(nav).paddingTop) || 0;
+  const totalH = Math.ceil(rectH);
+  const innerH = Math.ceil(rectH - padTop);
+  if (totalH > 0) root.style.setProperty('--mag-nav', `${totalH}px`);
+  if (innerH > 0) root.style.setProperty('--mag-nav-inner', `${innerH}px`);
+}
+
+function observeMagneticNav(active: boolean) {
+  const nav = active ? $('[data-testid="nav-bar"]') : null;
+  if (nav === magNavEl) return;
+  magNavObserver?.disconnect();
+  magNavEl = nav;
+  if (!nav || typeof ResizeObserver === 'undefined') return;
+  if (!magNavObserver) {
+    magNavObserver = new ResizeObserver(() => {
+      updateMagneticNav();
+      scheduleMagneticUpdate();
+    });
+  }
+  try {
+    // border-box is required so changes to padding-top: env(safe-area-inset-top) fire the observer.
+    magNavObserver.observe(nav, { box: 'border-box' });
+  } catch {
+    magNavObserver.observe(nav);
+  }
+}
+
 function syncMagnetic() {
   syncMagneticToggle();
   const root = document.documentElement;
@@ -421,13 +456,16 @@ function syncMagnetic() {
   root.classList.toggle('feed-magnetic-on', active);
   if (!active) {
     magActiveIdx = -1;
+    observeMagneticNav(false);
+    root.style.removeProperty('--mag-nav');
+    root.style.removeProperty('--mag-nav-inner');
     const counter = $('[data-testid="magnetic-counter"]');
     if (counter) counter.textContent = '';
     for (const c of $$<HTMLElement>('[data-mag-active]', app)) delete c.dataset.magActive;
     return;
   }
-  const navH = $('[data-testid="nav-bar"]')?.getBoundingClientRect().height ?? 110;
-  root.style.setProperty('--mag-nav', `${Math.round(navH)}px`);
+  updateMagneticNav();
+  observeMagneticNav(true);
   updateMagneticActive();
 }
 
@@ -1806,13 +1844,16 @@ window.addEventListener('popstate', (e) => {
   void navigate(location.href, { push: false, scroll: (e.state as { y?: number } | null)?.y ?? 0 });
 });
 
-window.addEventListener('scroll', scheduleMagneticUpdate, { passive: true });
-window.addEventListener('resize', () => {
+function onMagneticViewportChange() {
   if (!document.documentElement.classList.contains('feed-magnetic-on')) return;
-  const navH = $('[data-testid="nav-bar"]')?.getBoundingClientRect().height ?? 110;
-  document.documentElement.style.setProperty('--mag-nav', `${Math.round(navH)}px`);
+  updateMagneticNav();
   scheduleMagneticUpdate();
-});
+}
+
+window.addEventListener('scroll', scheduleMagneticUpdate, { passive: true });
+window.addEventListener('resize', onMagneticViewportChange);
+window.addEventListener('pageshow', onMagneticViewportChange);
+window.visualViewport?.addEventListener('resize', onMagneticViewportChange);
 
 // ---------- boot ----------
 

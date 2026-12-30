@@ -198,14 +198,17 @@ button { -webkit-user-select: none; user-select: none; }
 /* Magnetic Spotlight feed view (toggled in Manage): snug content-sized cards snapped to start with dimmed peeks. */
 .mag-counter, .mag-rail { display: none; }
 html.feed-magnetic-on {
+  /* Use child scroll-margin-top instead of root scroll-padding-top: iOS Safari is unreliable with
+     scroll-padding-top on html, and baking env(safe-area-inset-top) in avoids cold-start PWA clipping
+     when JS measures the nav bar before iOS resolves the top safe-area inset. */
+  --mag-offset: calc(max(var(--mag-nav, 0px), var(--mag-nav-inner, 111px) + env(safe-area-inset-top, 0px)) + 8px);
   scroll-snap-type: y mandatory;
-  scroll-padding-top: calc(var(--mag-nav, 110px) + 8px);
 }
 html.feed-magnetic-on.yt-wide { scroll-snap-type: none; }
 html.feed-magnetic-on .mag-counter { display: inline; }
 html.feed-magnetic-on [data-view='feed'] .toolbar {
   scroll-snap-align: start;
-  scroll-margin-top: 8px;
+  scroll-margin-top: var(--mag-offset);
 }
 html.feed-magnetic-on [data-view='feed'] .feed-items {
   gap: 14px;
@@ -216,6 +219,7 @@ html.feed-magnetic-on [data-view='feed'] .feed-items {
 html.feed-magnetic-on [data-view='feed'] .card.fc {
   scroll-snap-align: start;
   scroll-snap-stop: always;
+  scroll-margin-top: var(--mag-offset);
   position: relative;
   opacity: .36;
   transform: scale(.974);
