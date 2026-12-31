@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FEED_EFFORTS, LOCAL_FEED_PREFIX } from './constants';
+import { FEED_EFFORTS, LOCAL_FEED_PREFIX, TELEMETRY_MAX_BATCH } from './constants';
 import { detectEmbedKind } from './embed';
 import { hasLocalFeedProvider, parseLocalFeedUrl } from './local-feeds/registry';
 import { parseSubredditFeedUrl, subredditFeedUrl } from './reddit-feeds';
@@ -222,3 +222,26 @@ export const DiscoveryActionSchema = z.union([
 export const RefreshBodySchema = z.object({
   feedId: z.string().optional(),
 });
+
+export const TelemetryEventTypeSchema = z.enum(['pass', 'open', 'play', 'save', 'hide']);
+export type TelemetryEventType = z.infer<typeof TelemetryEventTypeSchema>;
+
+export const TelemetryEventSchema = z.object({
+  eventType: TelemetryEventTypeSchema,
+  contentKey: z.string().trim().min(1).max(512),
+  feedId: z.string().trim().min(1).max(100).nullable().optional(),
+  topic: TopicSchema.nullable().optional(),
+  effort: FeedEffortSchema.nullable().optional(),
+  sessionId: z.string().trim().min(1).max(100).nullable().optional(),
+  ts: z.number().int().positive().optional(),
+}).strict();
+export type TelemetryEventInput = z.infer<typeof TelemetryEventSchema>;
+
+export const TelemetryBatchSchema = z.object({
+  events: z.array(TelemetryEventSchema).min(1).max(TELEMETRY_MAX_BATCH),
+}).strict();
+
+export const TelemetrySettingsSchema = z.object({
+  enabled: z.boolean(),
+}).strict();
+export type TelemetrySettings = z.infer<typeof TelemetrySettingsSchema>;

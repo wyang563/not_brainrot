@@ -6,6 +6,7 @@ import { topicExists } from '../lib/topics';
 import { getSavedLink, listSavedLinks } from '../lib/queries';
 import { cleanLinkTitle, lookupLinkTitle, parseTitleUrl } from '../lib/link-title';
 import { extractYouTubeId } from '../lib/embed';
+import { recordItemActionByUrl } from '../lib/telemetry';
 import {
   attachSavedMusicIfApplicable,
   getSavedMusicBySavedLinkId,
@@ -55,6 +56,7 @@ savedLinksApi.post('/', async (c) => {
     return true;
   })();
   if (!saved) return fail(c, 'Could not identify music for this link', 'VALIDATION_ERROR', 400);
+  recordItemActionByUrl(url, 'save', { topic, now });
   return ok(c, getSavedLink(id), 201);
 });
 

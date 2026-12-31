@@ -11,6 +11,7 @@ import { savedLinksApi } from './api/saved-links';
 import { savedMusicApi } from './api/saved-music';
 import { musicPreviewsApi } from './api/music-previews';
 import { hiddenLinksApi } from './api/hidden-links';
+import { eventsApi } from './api/events';
 import { ledApi } from './api/led';
 import { pagesRouter } from './pages';
 import { imageCache } from './image-cache';
@@ -175,6 +176,7 @@ export function createApp(opts: { staticRoots?: string[] } = {}): Hono {
   app.route('/api/saved-music', savedMusicApi);
   app.route('/api/music/previews', musicPreviewsApi);
   app.route('/api/hidden-links', hiddenLinksApi);
+  app.route('/api/events', eventsApi);
   app.route('/api/led', ledApi);
   app.route('/', pagesRouter);
   return app;

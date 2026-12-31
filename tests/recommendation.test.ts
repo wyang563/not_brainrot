@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RecommendationItem } from '../src/lib/recommendation';
-import { mixReddit, recommendItems } from '../src/lib/recommendation';
+import { mixReddit, passCooldownPenalty, recommendItems } from '../src/lib/recommendation';
 
 it('mixes two ranked queues only at Reddit slots with a followed fallback', () => {
   const make = (id: string) => ({ id, reddit: !['rss', 'yt'].includes(id) });
@@ -19,6 +19,8 @@ function item(input: {
   topic: string;
   bucket?: string;
   effort?: 'low' | 'medium' | 'high';
+  passCount?: number;
+  opened?: boolean;
   publishedAt: string;
   sourceRank?: number | null;
 }): RecommendationItem {
@@ -29,6 +31,8 @@ function item(input: {
     sourceRank: input.sourceRank ?? null,
     bucket: input.bucket ?? input.topic,
     effort: input.effort,
+    passCount: input.passCount,
+    opened: input.opened,
     feed: {
       name: `Feed ${input.feedId}`,
       topic: input.topic,
@@ -267,5 +271,71 @@ describe('recommendItems', () => {
     const page2 = recommendItems(candidates, { now, seed: 42, limit: 20 }).map((x) => x.id);
     expect(page1).toEqual(full.slice(0, 10));
     expect(page2).toEqual(full.slice(0, 20));
+  });
+
+  it('computes effort-aware pass cooldown penalties and zeroes them once opened', () => {
+    expect(passCooldownPenalty({ effort: 'medium', passCount: 0 })).toBe(0);
+    expect(passCooldownPenalty({ effort: 'medium', passCount: 1 })).toBe(0);
+    expect(passCooldownPenalty({ effort: 'medium', passCount: 2 })).toBeCloseTo(0.12);
+    expect(passCooldownPenalty({ effort: 'low', passCount: 3 })).toBeCloseTo(0.24);
+    expect(passCooldownPenalty({ effort: 'low', passCount: 10 })).toBeCloseTo(0.36);
+
+    expect(passCooldownPenalty({ effort: 'high', passCount: 2 })).toBe(0);
+    expect(passCooldownPenalty({ effort: 'high', passCount: 3 })).toBeCloseTo(0.08);
+    expect(passCooldownPenalty({ effort: 'high', passCount: 4 })).toBeCloseTo(0.16);
+    expect(passCooldownPenalty({ effort: 'high', passCount: 9 })).toBeCloseTo(0.24);
+
+    expect(passCooldownPenalty({ effort: 'low', passCount: 5, opened: true })).toBe(0);
+    expect(passCooldownPenalty({ effort: 'high', passCount: 5, opened: true })).toBe(0);
+  });
+
+  it('ranks feeds with higher source affinity ahead of neutral and disliked feeds', () => {
+    const now = new Date('2026-04-17T12:00:00Z');
+    const candidates = [
+      item({ id: 'disliked', feedId: 'f-bad', topic: 'NEWS', sourceRank: 0, publishedAt: '2026-04-17T11:00:00Z' }),
+      item({ id: 'neutral', feedId: 'f-neutral', topic: 'NEWS', sourceRank: 0, publishedAt: '2026-04-17T11:00:00Z' }),
+      item({ id: 'liked', feedId: 'f-good', topic: 'NEWS', sourceRank: 0, publishedAt: '2026-04-17T11:00:00Z' }),
+    ];
+
+    const ranked = recommendItems(candidates, {
+      now,
+      applyBucketBalance: false,
+      feedAffinities: new Map([
+        ['f-good', 0.85],
+        ['f-bad', 0.15],
+      ]),
+    });
+    expect(ranked.map((x) => x.id)).toEqual(['liked', 'neutral', 'disliked']);
+  });
+
+  it('cools down repeatedly passed unopened items while sparing high-effort items until pass 3', () => {
+    const now = new Date('2026-04-17T12:00:00Z');
+    const medPassed = recommendItems(
+      [
+        item({ id: 'passed-twice', feedId: 'f1', topic: 'NEWS', effort: 'medium', passCount: 2, sourceRank: 0, publishedAt: '2026-04-17T11:50:00Z' }),
+        item({ id: 'fresh-peer', feedId: 'f2', topic: 'NEWS', effort: 'medium', passCount: 0, sourceRank: 0, publishedAt: '2026-04-17T11:40:00Z' }),
+      ],
+      { now, applyBucketBalance: false },
+    );
+    expect(medPassed.map((x) => x.id)).toEqual(['fresh-peer', 'passed-twice']);
+
+    const highGrace = recommendItems(
+      [
+        item({ id: 'high-2-passes', feedId: 'f1', topic: 'NEWS', effort: 'high', passCount: 2, sourceRank: 0, publishedAt: '2026-04-17T11:50:00Z' }),
+        item({ id: 'high-0-passes', feedId: 'f2', topic: 'NEWS', effort: 'high', passCount: 0, sourceRank: 0, publishedAt: '2026-04-17T11:40:00Z' }),
+      ],
+      { now, applyBucketBalance: false },
+    );
+    // At 2 passes, high-effort still has 0 cooldown so newer item keeps the lead.
+    expect(highGrace.map((x) => x.id)).toEqual(['high-2-passes', 'high-0-passes']);
+
+    const highCooled = recommendItems(
+      [
+        item({ id: 'high-4-passes', feedId: 'f1', topic: 'NEWS', effort: 'high', passCount: 4, sourceRank: 0, publishedAt: '2026-04-17T11:50:00Z' }),
+        item({ id: 'high-0-passes', feedId: 'f2', topic: 'NEWS', effort: 'high', passCount: 0, sourceRank: 0, publishedAt: '2026-04-17T11:40:00Z' }),
+      ],
+      { now, applyBucketBalance: false },
+    );
+    expect(highCooled.map((x) => x.id)).toEqual(['high-0-passes', 'high-4-passes']);
   });
 });

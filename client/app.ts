@@ -7,6 +7,15 @@ import {
   stopPlayer, stopPlayerIn, tapVideo, toggleAutoplay, watchVideos,
 } from './youtube';
 import { maybeBackgroundSyncLocation } from './led-location';
+import {
+  initTelemetry,
+  markCardEngaged,
+  onMagneticCardActive,
+  recordCardOpen,
+  recordCardPlay,
+  setTelemetryEnabled,
+  watchNormalPassCards,
+} from './telemetry';
 import { cleanUrl } from '../src/lib/archive';
 import { parseYouTubeChannelUrl } from '../src/lib/youtube-api';
 import { TRIAL_GROUP_SIZE } from '../src/lib/constants';
@@ -199,6 +208,7 @@ function swap(html: string, scroll: number | null) {
     for (const section of sections) if (section.open) openManageSections.add(section.dataset.manageSection!);
   }
   app.innerHTML = html;
+  onMagneticCardActive(null);
   resetMagneticBuffer();
   for (const section of $$<HTMLDetailsElement>('[data-manage-section]', app)) {
     section.open = openManageSections.has(section.dataset.manageSection!);
@@ -490,6 +500,7 @@ function setMagneticActive(idx: number) {
   const total = magCards.length;
   if (!total) {
     magActiveIdx = -1;
+    onMagneticCardActive(null);
     renderMagneticRail(0, 0);
     return;
   }
@@ -503,6 +514,7 @@ function setMagneticActive(idx: number) {
     if (i === clamped) magCards[i].dataset.magActive = 'true';
     else if (magCards[i].dataset.magActive) delete magCards[i].dataset.magActive;
   }
+  onMagneticCardActive(magCards[clamped]);
   renderMagneticRail(clamped, total);
   if (magPoolActive) {
     if (changed) paceTracker.onCardActive(clamped, Date.now());
@@ -605,18 +617,25 @@ function syncMagnetic() {
   root.classList.toggle('feed-magnetic-on', active);
   if (!active) {
     magActiveIdx = -1;
+    onMagneticCardActive(null);
     observeMagneticNav(false);
     root.style.removeProperty('--mag-nav');
     root.style.removeProperty('--mag-nav-inner');
     for (const c of $$<HTMLElement>('[data-mag-active]', app)) delete c.dataset.magActive;
+    watchNormalPassCards(app, Boolean(feedView));
     return;
   }
+  watchNormalPassCards(app, false);
   updateMagneticNav();
   observeMagneticNav(true);
   updateMagneticActive();
 }
 
 function hydrate() {
+  const feedEl = $<HTMLElement>('[data-view="feed"]', app);
+  if (feedEl?.dataset.telemetry !== undefined) {
+    setTelemetryEnabled(feedEl.dataset.telemetry !== '0');
+  }
   const status = $('[data-testid="refresh-status"]');
   if (status && refreshStatus) {
     status.textContent = refreshStatus;
@@ -721,6 +740,7 @@ function settleList(markers: Comment[], token: number) {
  */
 async function cardMutation(btn: HTMLButtonElement, card: HTMLElement, kind: 'save' | 'hide') {
   paceTracker.onEngage(Date.now());
+  markCardEngaged(card);
   const labels = kind === 'save' ? ['Saved!', 'Failed to save'] : ['Hidden', 'Failed to hide'];
   const err = $('.err', card)!;
   const prev = btn.textContent;
@@ -1768,13 +1788,19 @@ document.addEventListener('click', (e) => {
   if (sheet && viewer() && !me.metaKey && !me.ctrlKey && !me.shiftKey && me.button === 0) {
     e.preventDefault();
     paceTracker.onEngage(Date.now());
-    const card = sheet.closest('article');
+    const card = sheet.closest<HTMLElement>('article[data-testid="feed-card"]');
+    recordCardOpen(card);
     const title = sheet.classList.contains('sub') ? sheet.textContent!.trim() : (card && $('h3', card)?.textContent) || 'Reddit';
     openViewer(sheet.dataset.sheet!, title, sheet);
     return;
   }
-  const cardLink = (e.target as HTMLElement).closest<HTMLAnchorElement>('article[data-testid="feed-card"] a.cl');
-  if (cardLink) paceTracker.onEngage(Date.now());
+  const cardLink = (e.target as HTMLElement).closest<HTMLAnchorElement>(
+    'article[data-testid="feed-card"] a.cl, article[data-testid="feed-card"] a.ext, article[data-testid="feed-card"] a.ytm, article[data-testid="feed-card"] a.spl',
+  );
+  if (cardLink) {
+    paceTracker.onEngage(Date.now());
+    recordCardOpen(cardLink.closest<HTMLElement>('article[data-testid="feed-card"]'));
+  }
   const a = navLink(e);
   if (a) {
     if (me.metaKey || me.ctrlKey || me.shiftKey || me.button !== 0) return;
@@ -1853,8 +1879,11 @@ document.addEventListener('click', (e) => {
       return;
     case 'yt':
       paceTracker.onEngage(Date.now());
+      recordCardPlay(card);
       return tapVideo(btn);
     case 'landscape':
+      paceTracker.onEngage(Date.now());
+      recordCardPlay(card);
       if (!landscapePushed && openLandscape(btn)) {
         history.pushState({ ...history.state, landscape: true }, '');
         landscapePushed = true;
@@ -1868,13 +1897,59 @@ document.addEventListener('click', (e) => {
       return toggleAutoplay();
     case 'magnetic':
       return toggleMagnetic();
+    case 'telemetry-toggle': {
+      const prev = btn.getAttribute('aria-pressed') === 'true';
+      const next = !prev;
+      const status = $('[data-telemetry-status]');
+      const apply = (val: boolean) => {
+        btn.setAttribute('aria-pressed', String(val));
+        btn.setAttribute('aria-checked', String(val));
+      };
+      apply(next);
+      btn.disabled = true;
+      if (status) status.textContent = '';
+      api<{ enabled: boolean }>('PUT', '/api/events/settings', { enabled: next })
+        .then((res) => {
+          apply(res.enabled);
+          setTelemetryEnabled(res.enabled);
+          invalidate('manage', 'feed');
+          if (status) status.textContent = res.enabled ? 'Tracking enabled' : 'Tracking paused';
+        })
+        .catch(() => {
+          apply(prev);
+          if (status) status.textContent = 'Could not update setting';
+        })
+        .finally(() => {
+          btn.disabled = false;
+        });
+      return;
+    }
+    case 'clear-telemetry': {
+      if (!window.confirm('Clear all reading history and interaction counts?')) return;
+      const status = $('[data-telemetry-status]');
+      btn.disabled = true;
+      if (status) status.textContent = 'Clearing…';
+      api('DELETE', '/api/events')
+        .then(() => {
+          invalidate('manage', 'feed');
+          return reload();
+        })
+        .catch(() => {
+          btn.disabled = false;
+          if (status) status.textContent = 'Could not clear history';
+        });
+      return;
+    }
     case 'more':
       paceTracker.onEngage(Date.now());
+      recordCardOpen(card);
       return void toggleSummary(btn, card!);
     case 'preview':
       paceTracker.onEngage(Date.now());
+      recordCardPlay(card);
       return void toggleMusicPreview(btn, card!);
     case 'play-preview':
+      recordCardPlay(card);
       return playPreviewTrack(btn);
     case 'close-viewer':
       return requestCloseViewer();
@@ -2065,6 +2140,7 @@ window.visualViewport?.addEventListener('resize', onMagneticViewportChange);
 // ---------- boot ----------
 
 history.scrollRestoration = 'manual';
+initTelemetry();
 initYouTube(viewerOpen);
 const bootKey = keyFor(new URL(location.href));
 const renderedAt = Number(app.dataset.rendered) || Date.now();

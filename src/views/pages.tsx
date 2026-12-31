@@ -1,6 +1,7 @@
 import type { Child } from 'hono/jsx';
 import { SAVED_MUSIC_FEED_URL, TRIAL_GROUP_SIZE } from '../lib/constants';
 import type { Candidate, Trial } from '../lib/discovery';
+import type { TelemetryStats } from '../lib/telemetry';
 import type { DiscoverySettings } from '../lib/validations';
 import type { FeedDTO, FeedItemsPage, FeedOption, SavedLinkDTO } from '../lib/queries';
 import type { EffortFilter, FeedEffort, FilterType, SortOrder, TopicRecord, YouTubeFeedInfo } from '../lib/types';
@@ -154,6 +155,7 @@ export function FeedPage({
   feeds = [],
   sort,
   effort = 'all',
+  telemetryEnabled = true,
   data,
   topics,
 }: {
@@ -162,6 +164,7 @@ export function FeedPage({
   feeds?: FeedOption[];
   sort: SortOrder;
   effort?: EffortFilter;
+  telemetryEnabled?: boolean;
   data: FeedItemsPage | { error: string };
   topics: TopicRecord[];
 }) {
@@ -174,7 +177,14 @@ export function FeedPage({
   const selectedFeed = showFeedsMenu && feedId ? feeds.find((f) => f.id === feedId) : undefined;
   const isMusicView = topic === 'MUSIC' || selectedFeed?.url === SAVED_MUSIC_FEED_URL;
   return (
-    <div class="-mx-[3px]" data-testid="feed-list" data-view="feed" data-current-sort={sort} data-current-effort={effort}>
+    <div
+      class="-mx-[3px]"
+      data-testid="feed-list"
+      data-view="feed"
+      data-current-sort={sort}
+      data-current-effort={effort}
+      data-telemetry={telemetryEnabled ? '1' : '0'}
+    >
       <div class="toolbar">
         <button type="button" data-act="refresh" data-testid="refresh-button" data-feed-id={selectedFeed?.id}>
           {selectedFeed ? 'Refresh feed' : 'Refresh feeds'}
@@ -499,7 +509,7 @@ function DiscoveryManager({ settings, trials, candidates }: DiscoveryView) {
 }
 
 function ManageSection({ id, title, description, children }: {
-  id: 'feeds' | 'topics' | 'reddit'; title: string; description: string; children: Child;
+  id: 'feeds' | 'topics' | 'reddit' | 'telemetry'; title: string; description: string; children: Child;
 }) {
   return (
     <details data-manage-section={id} class="rounded-lg border border-border bg-card">
@@ -676,8 +686,78 @@ function FeedsManager({ feeds }: { feeds: FeedDTO[] }) {
   );
 }
 
-export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }: DiscoveryView & {
-  topics: TopicRecord[]; feeds: FeedDTO[]; authEnabled?: boolean;
+function TelemetryManager({ telemetry }: { telemetry: TelemetryStats }) {
+  const hasHistory = telemetry.eventCount > 0 || telemetry.exposureCount > 0;
+  const { open, play, save, hide } = telemetry.countsByType;
+  return (
+    <ManageSection
+      id="telemetry"
+      title="Recommendation & history"
+      description="Local click and pass tracking used to personalize Hot"
+    >
+      <div data-testid="telemetry-manager" class="flex flex-col gap-3 text-sm">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <div class="font-bold">Track reading activity</div>
+            <div class="mt-0.5 text-xs text-muted-foreground">
+              Records opens, plays, saves, hides, and skipped items locally (capped &amp; auto-pruned)
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            data-act="telemetry-toggle"
+            data-testid="telemetry-toggle"
+            aria-pressed={telemetry.enabled ? 'true' : 'false'}
+            aria-checked={telemetry.enabled ? 'true' : 'false'}
+            aria-label="Track reading activity"
+            class="autoplay-switch shrink-0"
+          ></button>
+        </div>
+        <div class="text-xs text-muted-foreground flex flex-col gap-1" data-testid="telemetry-stats">
+          <div>
+            {telemetry.eventCount.toLocaleString('en-US')} interactions · {telemetry.exposureCount.toLocaleString('en-US')} seen items
+          </div>
+          {telemetry.eventCount > 0 && (
+            <div>
+              {open} opens · {play} plays · {save} saves · {hide} hides
+            </div>
+          )}
+        </div>
+        {telemetry.topFeeds.length > 0 && (
+          <div class="flex flex-col gap-1" data-testid="telemetry-top-feeds">
+            <div class="text-xs font-bold text-muted-foreground uppercase tracking-wide">Top feed affinities</div>
+            <ul class="flex flex-col gap-1 text-xs">
+              {telemetry.topFeeds.map((f) => (
+                <li class="flex items-center justify-between gap-2">
+                  <span class="truncate">{f.feedName}</span>
+                  <span class="text-muted-foreground shrink-0">
+                    {Math.round(f.affinity * 100)}% ({f.interactions})
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <div class="flex items-center gap-3 pt-1">
+          <button
+            type="button"
+            data-act="clear-telemetry"
+            data-testid="clear-telemetry-btn"
+            disabled={!hasHistory}
+            class="row-btn text-destructive disabled:opacity-40"
+          >
+            Clear history
+          </button>
+          <span role="status" class="text-xs text-muted-foreground" data-telemetry-status></span>
+        </div>
+      </div>
+    </ManageSection>
+  );
+}
+
+export function ManagePage({ topics, feeds, telemetry, authEnabled = false, ...discovery }: DiscoveryView & {
+  topics: TopicRecord[]; feeds: FeedDTO[]; telemetry: TelemetryStats; authEnabled?: boolean;
 }) {
   return (
     <div class="pt-3 flex flex-col gap-3" data-view="manage">
@@ -686,6 +766,7 @@ export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }:
       <ManageSection id="reddit" title="Reddit recommendations" description="Choose how often new subreddits appear in Hot">
         <DiscoveryManager {...discovery} />
       </ManageSection>
+      <TelemetryManager telemetry={telemetry} />
       <div class="rounded-lg border border-border bg-card p-4 flex items-center justify-between gap-3">
         <div>
           <div class="font-bold">Magnetic feed view</div>

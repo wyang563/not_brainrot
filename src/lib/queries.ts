@@ -1,6 +1,8 @@
 import { getDb, bool, toDate } from '../db';
 import { DEFAULT_FEED_EFFORT, RANKED_LIST_SIZE, SAVED_MUSIC_FEED_URL, SHUFFLE_NOISE_SCALE } from './constants';
+import { computeContentKey } from './content-key';
 import { mixReddit, recommendItems } from './recommendation';
+import { computeFeedAffinities, getExposureMap } from './telemetry';
 import { listTrials, readDiscoverySettings, type Trial } from './discovery';
 import { parseYouTubeFeedUrl } from './youtube-api';
 import { archiveInfo, type ArchiveInfo } from './youtube-archive';
@@ -249,27 +251,48 @@ export function listFeedItems(q: FeedItemsQuery): FeedItemsPage {
     // Shuffle: a fresh seed on page 1, carried forward in the cursor for infinite scroll.
     const lastStore = db.prepare('SELECT MAX(lastFetched) FROM Feed WHERE isActive = 1 AND discovery = ?').pluck();
     const now = new Date();
+    const nowMs = now.getTime();
     const offset = q.rankOffset ?? 0;
     const needed = offset + q.limit + 1;
     const primarySeed =
       q.rankSeed ?? (q.sort === 'random' ? Math.floor(Math.random() * 2 ** 32) : Number(lastStore.get(0) ?? 0));
     const trialSeed = Number(lastStore.get(1) ?? 0);
-    const candidate = (r: ItemRow) => ({
-      reddit: r.sourceKind === 'REDDIT',
-      id: r.id,
-      feedId: r.feedId,
-      publishedAt: toDate(r.publishedAt),
-      sourceRank: r.sourceRank,
-      effort: normalizeEffort(r.feedEffort),
-      // YouTube and Reddit are buckets of their own; any other feed is in its topic's (spec §6).
-      bucket: r.sourceKind === 'YOUTUBE' || r.sourceKind === 'REDDIT'
-        ? r.sourceKind
-        : (topicFiltered ? q.topic! : topicsOf(r)[0] ?? ''),
-      feed: { name: r.feedName, topic: topicsOf(r)[0] ?? '' },
-      row: r,
-    });
+
+    const feedAffinities = new Map<string, number>();
+    for (const [fid, entry] of computeFeedAffinities(nowMs)) {
+      feedAffinities.set(fid, entry.affinity);
+    }
+    const contentKeysByItemId = new Map<string, string>();
+    for (const r of [...rows, ...trialRows]) {
+      contentKeysByItemId.set(
+        r.id,
+        computeContentKey({ link: r.link, feedId: r.feedId, feedUrl: r.feedUrl, guid: r.guid }),
+      );
+    }
+    const exposures = getExposureMap(Array.from(contentKeysByItemId.values()));
+
+    const candidate = (r: ItemRow) => {
+      const exp = exposures.get(contentKeysByItemId.get(r.id)!);
+      return {
+        reddit: r.sourceKind === 'REDDIT',
+        id: r.id,
+        feedId: r.feedId,
+        publishedAt: toDate(r.publishedAt),
+        sourceRank: r.sourceRank,
+        effort: normalizeEffort(r.feedEffort),
+        passCount: exp?.passCount ?? 0,
+        opened: exp ? exp.openedAt !== null : false,
+        // YouTube and Reddit are buckets of their own; any other feed is in its topic's (spec §6).
+        bucket: r.sourceKind === 'YOUTUBE' || r.sourceKind === 'REDDIT'
+          ? r.sourceKind
+          : (topicFiltered ? q.topic! : topicsOf(r)[0] ?? ''),
+        feed: { name: r.feedName, topic: topicsOf(r)[0] ?? '' },
+        row: r,
+      };
+    };
     const rank = (pool: ItemRow[], discovery: number) => recommendItems(pool.map(candidate), {
       topicCounts,
+      feedAffinities,
       now,
       limit: needed,
       seed: discovery === 0 ? primarySeed : trialSeed,

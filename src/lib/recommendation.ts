@@ -15,6 +15,10 @@ export interface RecommendationItem {
   bucket: string;
   /** Feed-level effort tier; defaults to 'medium' when omitted. */
   effort?: FeedEffort;
+  /** Number of distinct sessions where the user scrolled past this item without opening it. */
+  passCount?: number;
+  /** True when the user has already opened, played, or saved this item (disables pass cooldown). */
+  opened?: boolean;
   feed: RecommendationFeed;
 }
 
@@ -22,11 +26,14 @@ export interface RecommendationWeights {
   popularity: number;
   recency: number;
   topicAffinity: number;
+  sourceAffinity: number;
 }
 
 export interface RecommendOptions {
   now?: Date;
   topicCounts?: Record<string, number>;
+  /** Per-feed decayed affinity in [0, 1] (defaults to neutral 0.5 for feeds not present). */
+  feedAffinities?: Record<string, number> | Map<string, number>;
   weights?: Partial<RecommendationWeights>;
   /** Score lost per item already placed from the same feed. */
   feedRepeatPenalty?: number;
@@ -54,20 +61,26 @@ interface ScoredItem<T extends RecommendationItem> {
 }
 
 const DEFAULT_WEIGHTS: RecommendationWeights = {
-  popularity: 0.6,
+  popularity: 0.45,
   recency: 0.15,
   topicAffinity: 0.15,
+  sourceAffinity: 0.25,
 };
 
 const RECENCY_HALF_LIFE_HOURS = 36;
 const POPULARITY_RANK_HALF_LIFE = 4;
 const DEFAULT_POPULARITY_FALLBACK = 0.5;
 const DEFAULT_TOPIC_AFFINITY = 0.5;
+const DEFAULT_SOURCE_AFFINITY = 0.5;
 const DEFAULT_FEED_REPEAT_PENALTY = 0.2;
 const DEFAULT_BALANCE_STRENGTH = 1;
 const DEFAULT_TARGET_BLEND = 0.3;
 const DEFAULT_EFFORT_BALANCE_STRENGTH = 0.6;
 const DEFAULT_ADJACENT_HIGH_PENALTY = 0.15;
+const PASS_COOLDOWN_STEP = 0.12;
+const PASS_COOLDOWN_MAX = 0.36;
+const HIGH_EFFORT_PASS_COOLDOWN_STEP = 0.08;
+const HIGH_EFFORT_PASS_COOLDOWN_MAX = 0.24;
 const STALE_AFTER_DAYS = 60;
 const STALE_HALF_LIFE_DAYS = 30;
 const DEFAULT_STALE_PENALTY = 0.5;
@@ -98,6 +111,31 @@ function popularityScore(item: RecommendationItem): number {
     return Math.exp(-decay * item.sourceRank);
   }
   return DEFAULT_POPULARITY_FALLBACK;
+}
+
+function sourceAffinityScore(
+  feedId: string,
+  feedAffinities?: Record<string, number> | Map<string, number>,
+): number {
+  if (!feedAffinities) return DEFAULT_SOURCE_AFFINITY;
+  const val = feedAffinities instanceof Map ? feedAffinities.get(feedId) : feedAffinities[feedId];
+  return typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : DEFAULT_SOURCE_AFFINITY;
+}
+
+/**
+ * Unopened items that the user repeatedly scrolled past across separate sessions gradually cool down.
+ * High-effort reads get one extra grace pass and a gentler slope so deep articles aren't buried too fast.
+ */
+export function passCooldownPenalty(item: Pick<RecommendationItem, 'effort' | 'passCount' | 'opened'>): number {
+  if (item.opened) return 0;
+  const passes = item.passCount ?? 0;
+  const effort = item.effort ?? DEFAULT_FEED_EFFORT;
+  if (effort === 'high') {
+    if (passes < 3) return 0;
+    return Math.min(HIGH_EFFORT_PASS_COOLDOWN_MAX, HIGH_EFFORT_PASS_COOLDOWN_STEP * (passes - 2));
+  }
+  if (passes < 2) return 0;
+  return Math.min(PASS_COOLDOWN_MAX, PASS_COOLDOWN_STEP * (passes - 1));
 }
 
 function topicAffinityByTopic(
@@ -284,6 +322,8 @@ export function recommendItems<T extends RecommendationItem>(
       (weights.popularity * popularityScore(item))
       + (weights.recency * recencyScore(item, now))
       + (weights.topicAffinity * (topicAffinity[item.feed.topic] ?? DEFAULT_TOPIC_AFFINITY))
+      + (weights.sourceAffinity * sourceAffinityScore(item.feedId, options.feedAffinities))
+      - passCooldownPenalty(item)
       - (stalePenalty * staleness(item, now))
       + (seed === undefined ? 0 : noiseScale * gumbel(seed, item.id)),
   }));

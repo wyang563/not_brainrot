@@ -33,6 +33,7 @@ import { SidebarUnavailable } from './reddit-sidebar';
 import { redlibUrl } from '../redlib';
 import { warmCoverArtCache } from '../image-cache';
 import { extractYouTubeId } from './embed';
+import { pruneTelemetry } from './telemetry';
 import { parseYouTubeFeedUrl, type JsonFetcher } from './youtube-api';
 import { markShown, startYouTubeFill } from './youtube-archive';
 import { fetchYouTubeFeedItems, youTubeOptionsFromRow } from './youtube-feeds';
@@ -412,6 +413,7 @@ export async function refreshAllFeeds(options: RefreshOptions = {}): Promise<Ref
   redditRun ??= refreshReddit(reddit, options).finally(() => { redditRun = undefined; });
   const others = feeds.filter((feed) => feed.sourceKind !== 'REDDIT').map((feed) => limit(() => refreshLoadedFeed(feed, options)));
   const results = (await Promise.all([redditRun, ...others])).flat();
+  pruneTelemetry(Date.now(), { checkpoint: true });
   return results.reduce<RefreshResult>(
     (acc, r) => ({
       refreshed: acc.refreshed + (r.ok ? 1 : 0),

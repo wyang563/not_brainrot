@@ -134,6 +134,31 @@ describe('GET /', () => {
     expect(manage.body).toContain('data-effort="high"');
   });
 
+  it('embeds telemetry content keys on feed cards and renders Recommendation & history on Manage', async () => {
+    const feed = createFeed({ name: 'Essays', effort: 'high', url: 'https://essays.example/rss' });
+    seedItems(feed.id, 1);
+
+    const home = await html('/');
+    expect(home.body).toContain('data-telemetry="1"');
+    expect(home.body).toContain(`data-source-feed="${feed.id}"`);
+    expect(home.body).toContain(`data-content-key="url:https://example.com/items/${feed.id}-0"`);
+
+    await json('POST', '/api/events', {
+      events: [{ eventType: 'save', contentKey: `url:https://example.com/items/${feed.id}-0`, feedId: feed.id }],
+    });
+    const manage = await html('/manage');
+    expect(manage.body).toContain('data-manage-section="telemetry"');
+    expect(manage.body).toContain('data-testid="telemetry-manager"');
+    expect(manage.body).toContain('data-testid="telemetry-toggle"');
+    expect(manage.body).toContain('data-testid="telemetry-stats"');
+    expect(manage.body).toContain('data-testid="telemetry-top-feeds"');
+    expect(manage.body).toContain('Essays');
+    expect(manage.body).toContain('data-testid="clear-telemetry-btn"');
+
+    await json('PUT', '/api/events/settings', { enabled: false });
+    expect((await html('/')).body).toContain('data-telemetry="0"');
+  });
+
   it("sends no Referrer-Policy (YouTube's player needs the Referer)", async () => {
     for (const path of ['/', '/saved', '/manage', '/api/topics']) {
       expect((await request(path)).headers.get('Referrer-Policy'), path).toBeNull();
@@ -464,7 +489,7 @@ describe('GET /saved and /manage', () => {
     const { res, body } = await html('/manage');
     expect(res.status).toBe(200);
     const sections = [...body.matchAll(/<details data-manage-section="(\w+)"[^>]*>/g)];
-    expect(sections.map((m) => m[1])).toEqual(['feeds', 'topics', 'reddit']);
+    expect(sections.map((m) => m[1])).toEqual(['feeds', 'topics', 'reddit', 'telemetry']);
     expect(sections.every(([tag]) => !tag.includes(' open'))).toBe(true);
     expect(body).toContain('Reddit recommendations');
     expect(body).not.toContain('Trying ·');

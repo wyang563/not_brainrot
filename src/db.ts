@@ -211,6 +211,34 @@ CREATE TABLE IF NOT EXISTS "SavedMusic" (
 );
 CREATE INDEX IF NOT EXISTS "SavedMusic_savedAt_idx" ON "SavedMusic"("savedAt");
 CREATE INDEX IF NOT EXISTS "SavedMusic_sourceUrl_idx" ON "SavedMusic"("sourceUrl");
+CREATE TABLE IF NOT EXISTS "TelemetrySettings" (
+  "id" INTEGER PRIMARY KEY CHECK ("id" = 1),
+  "enabled" INTEGER NOT NULL CHECK ("enabled" IN (0, 1))
+);
+CREATE TABLE IF NOT EXISTS "ItemExposure" (
+  "contentKey" TEXT NOT NULL PRIMARY KEY,
+  "feedId" TEXT,
+  "passCount" INTEGER NOT NULL DEFAULT 0,
+  "lastSessionId" TEXT,
+  "lastPassedAt" INTEGER,
+  "openedAt" INTEGER,
+  "updatedAt" INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "ItemExposure_updatedAt_idx" ON "ItemExposure"("updatedAt");
+CREATE INDEX IF NOT EXISTS "ItemExposure_feedId_idx" ON "ItemExposure"("feedId");
+CREATE TABLE IF NOT EXISTS "InteractionEvent" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "ts" INTEGER NOT NULL,
+  "sessionId" TEXT,
+  "contentKey" TEXT NOT NULL,
+  "feedId" TEXT,
+  "topic" TEXT,
+  "effort" TEXT CHECK ("effort" IS NULL OR "effort" IN ('low', 'medium', 'high')),
+  "eventType" TEXT NOT NULL CHECK ("eventType" IN ('open', 'play', 'save', 'hide'))
+);
+CREATE INDEX IF NOT EXISTS "InteractionEvent_ts_idx" ON "InteractionEvent"("ts");
+CREATE INDEX IF NOT EXISTS "InteractionEvent_feedId_ts_idx" ON "InteractionEvent"("feedId", "ts");
+CREATE INDEX IF NOT EXISTS "InteractionEvent_contentKey_idx" ON "InteractionEvent"("contentKey");
 `);
   dropLegacyFeedType(conn);
   addTopicPosition(conn);

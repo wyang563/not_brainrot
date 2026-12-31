@@ -415,4 +415,86 @@ describe('GET /api/feed-items', () => {
     expect((await res.json()).error.message).toBe('Invalid limit');
     expect((await GET('?limit=0')).status).toBe(400);
   });
+
+  it('applies telemetry feed affinity and pass cooldowns in Hot ranking', async () => {
+    const feedA = createFeed({ name: 'Feed A', topic: 'TECHNOLOGY', url: 'https://a-rank.example/rss', lastFetched: 42 });
+    const feedB = createFeed({ name: 'Feed B', topic: 'TECHNOLOGY', url: 'https://b-rank.example/rss', lastFetched: 42 });
+    const publishedAt = new Date();
+
+    insertItem(feedA.id, {
+      id: 'rank-item-a',
+      guid: 'g-a',
+      title: 'Article A',
+      link: 'https://a-rank.example/post-1',
+      publishedAt,
+      sourceRank: 0,
+    });
+    insertItem(feedB.id, {
+      id: 'rank-item-b',
+      guid: 'g-b',
+      title: 'Article B',
+      link: 'https://b-rank.example/post-1',
+      publishedAt,
+      sourceRank: 0,
+    });
+
+    // Establish neutral baseline order for fixed seed 42, then boost the baseline runner-up.
+    const baseline = (await GET('?sort=recommended').then((r) => r.json())).data.items as { id: string; feedId: string; link: string }[];
+    const [initialFirst, initialSecond] = baseline;
+
+    await json('POST', '/api/events', {
+      events: [
+        ...Array.from({ length: 20 }, (_, i) => ({
+          eventType: 'save',
+          contentKey: `url:https://boost.example/prev-${i}`,
+          feedId: initialSecond.feedId,
+          topic: 'TECHNOLOGY',
+        })),
+        ...Array.from({ length: 20 }, (_, i) => ({
+          eventType: 'hide',
+          contentKey: `url:https://demote.example/prev-${i}`,
+          feedId: initialFirst.feedId,
+          topic: 'TECHNOLOGY',
+        })),
+      ],
+    });
+
+    const boosted = (await GET('?sort=recommended').then((r) => r.json())).data.items as { id: string }[];
+    expect(boosted.map((i) => i.id)).toEqual([initialSecond.id, initialFirst.id]);
+
+    // Passing the boosted item across 4 sessions cools it back below the peer (-0.36 cooldown).
+    for (let s = 1; s <= 4; s += 1) {
+      await json('POST', '/api/events', {
+        events: [
+          {
+            eventType: 'pass',
+            contentKey: `url:${initialSecond.link}`,
+            feedId: initialSecond.feedId,
+            sessionId: `sess-${s}`,
+          },
+        ],
+      });
+    }
+    const cooled = (await GET('?sort=recommended').then((r) => r.json())).data.items as { id: string }[];
+    expect(cooled.map((i) => i.id)).toEqual([initialFirst.id, initialSecond.id]);
+
+    // Opening it clears its pass cooldown so it moves back to the front.
+    await json('POST', '/api/events', {
+      events: [
+        {
+          eventType: 'open',
+          contentKey: `url:${initialSecond.link}`,
+          feedId: initialSecond.feedId,
+          topic: 'TECHNOLOGY',
+        },
+      ],
+    });
+    const restored = (await GET('?sort=recommended').then((r) => r.json())).data.items as { id: string }[];
+    expect(restored.map((i) => i.id)).toEqual([initialSecond.id, initialFirst.id]);
+
+    // Clearing telemetry history restores the neutral baseline order.
+    await json('DELETE', '/api/events');
+    const reset = (await GET('?sort=recommended').then((r) => r.json())).data.items as { id: string }[];
+    expect(reset.map((i) => i.id)).toEqual([initialFirst.id, initialSecond.id]);
+  });
 });

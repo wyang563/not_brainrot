@@ -6,6 +6,7 @@ import {
   SAVED_MUSIC_FEED_URL,
 } from '../lib/constants';
 import { detectEmbedKind, extractRedditPost, extractYouTubeId } from '../lib/embed';
+import { computeContentKey } from '../lib/content-key';
 import { youtubeMusicSearchUrl } from '../lib/music-resolver';
 import type { FeedItemDTO, SavedLinkDTO } from '../lib/queries';
 import { redlibThreadPath } from '../lib/reddit-feeds';
@@ -402,12 +403,21 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
     </div>
   );
 
+  const contentKey = computeContentKey({
+    link: item.link,
+    feedId: item.feedId,
+    feedUrl: item.feedUrl,
+    guid: item.guid,
+  });
+
   // The client reads the link from the first <a href> and the title from the <h3>
   // unless data-title says otherwise. On a subreddit post the meta row sits
   // outside the link, so its subreddit button is not inside an <a>.
   return (
     <article
       data-testid="feed-card"
+      data-content-key={contentKey}
+      data-source-feed={item.feedId}
       data-topic={topic}
       data-effort={item.effort}
       data-title={savedTitle}

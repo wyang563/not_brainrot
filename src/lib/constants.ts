@@ -60,3 +60,11 @@ export const LISTENBRAINZ_FRESH_RELEASES_URL = 'local/listenbrainz_fresh_release
 export const LISTENBRAINZ_FRESH_RELEASES_ITEMS = 15;
 export const SAVED_MUSIC_FEED_URL = 'local/saved_music';
 export const STALE_SOURCE_RANK = 10_000;
+
+export const TELEMETRY_MAX_BATCH = 50;
+export const TELEMETRY_EXPOSURE_RETENTION_DAYS = 60;
+export const TELEMETRY_EXPOSURE_MAX_ROWS = 10_000;
+export const TELEMETRY_EVENT_RETENTION_DAYS = 90;
+export const TELEMETRY_EVENT_MAX_ROWS = 25_000;
+export const TELEMETRY_HALF_LIFE_DAYS = 30;
+export const TELEMETRY_AFFINITY_PRIOR = 8;
