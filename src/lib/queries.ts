@@ -1,12 +1,16 @@
 import { getDb, bool, toDate } from '../db';
-import { RANKED_LIST_SIZE, SAVED_MUSIC_FEED_URL, SHUFFLE_NOISE_SCALE } from './constants';
+import { DEFAULT_FEED_EFFORT, RANKED_LIST_SIZE, SAVED_MUSIC_FEED_URL, SHUFFLE_NOISE_SCALE } from './constants';
 import { mixReddit, recommendItems } from './recommendation';
 import { listTrials, readDiscoverySettings, type Trial } from './discovery';
 import { parseYouTubeFeedUrl } from './youtube-api';
 import { archiveInfo, type ArchiveInfo } from './youtube-archive';
 import { youTubeOptionsFromRow, youTubeSettingsFromOptions } from './youtube-feeds';
 import { mapSavedMusicRow } from './saved-music';
-import type { Feed, FeedItem, FeedItemMedia, FeedRow, SavedLink, SavedMusic, SortOrder } from './types';
+import type { EffortFilter, Feed, FeedEffort, FeedItem, FeedItemMedia, FeedRow, SavedLink, SavedMusic, SortOrder } from './types';
+
+function normalizeEffort(value: string | null | undefined): FeedEffort {
+  return value === 'low' || value === 'high' ? value : DEFAULT_FEED_EFFORT;
+}
 
 // ---------- feeds ----------
 
@@ -46,6 +50,7 @@ function mapFeed(row: FeedRow, topics: string[], archive: Map<string, ArchiveInf
     name: row.name,
     url: row.url,
     sourceKind: row.sourceKind as Feed['sourceKind'],
+    effort: normalizeEffort(row.effort),
     isActive: bool(row.isActive),
     fetchErrorCount: row.fetchErrorCount,
     lastFetched: row.lastFetched === null ? null : toDate(row.lastFetched).toISOString(),
@@ -109,9 +114,12 @@ export function getFeed(id: string): FeedDTO | null {
 export interface FeedItemsQuery {
   topic?: string;
   feedId?: string;
+  effort?: EffortFilter;
   sort: SortOrder;
   cursor?: Date;
   cursorId?: string;
+  rankSeed?: number;
+  rankOffset?: number;
   limit: number;
 }
 
@@ -130,13 +138,15 @@ interface ItemRow {
   sourceRank: number | null;
   feedName: string;
   feedUrl: string;
+  feedEffort: string;
   media: string | null;
   uploadedAt: number | null;
   sourceKind: string;
 }
 
 const ITEM_COLUMNS = `i."id", i."feedId", i."guid", i."title", i."link", i."summary", i."author",
-  i."publishedAt", i."sourceRank", f."name" AS feedName, f."url" AS feedUrl, i."media", i."uploadedAt", f."sourceKind"`;
+  i."publishedAt", i."sourceRank", f."name" AS feedName, f."url" AS feedUrl, f."effort" AS feedEffort,
+  i."media", i."uploadedAt", f."sourceKind"`;
 
 /** Stored card media (Reddit images/video or ListenBrainz album metadata), or null. */
 function parseMedia(json: string | null): FeedItemMedia | null {
@@ -162,6 +172,7 @@ function mapItem(row: ItemRow, topics: string[], trial?: Trial): FeedItemDTO {
     feedName: row.feedName,
     feedUrl: row.feedUrl,
     feedTopics: topics,
+    effort: normalizeEffort(row.feedEffort),
     media: parseMedia(row.media),
     uploadedAt: row.uploadedAt === null ? null : toDate(row.uploadedAt).toISOString(),
   };
@@ -169,7 +180,8 @@ function mapItem(row: ItemRow, topics: string[], trial?: Trial): FeedItemDTO {
 
 /**
  * The feed stream (spec §4.4). Saved and hidden URLs are excluded inside the SQL query.
- * Hot ("recommended") and Shuffle ("random", Hot with a fresh seed and more noise) never page; New pages on (publishedAt, id).
+ * Hot ("recommended") and Shuffle ("random") page over a deterministic seeded ranking using `seed:offset` cursors;
+ * New pages on (publishedAt, id).
  */
 export function listFeedItems(q: FeedItemsQuery): FeedItemsPage {
   const db = getDb();
@@ -189,6 +201,11 @@ export function listFeedItems(q: FeedItemsQuery): FeedItemsPage {
   if (q.feedId) {
     where.push('f."id" = ?');
     args.push(q.feedId);
+  }
+  if (q.effort === 'quick') {
+    where.push(`f."effort" IN ('low', 'medium')`);
+  } else if (q.effort === 'high') {
+    where.push(`f."effort" = 'high'`);
   }
   if (q.sort === 'new' && q.cursor) {
     where.push(q.cursorId ? '(i."publishedAt", i."id") < (?, ?)' : 'i."publishedAt" < ?');
@@ -229,15 +246,21 @@ export function listFeedItems(q: FeedItemsQuery): FeedItemsPage {
       .all() as { topic: string; n: number }[];
     const topicCounts = Object.fromEntries(counts.map((c) => [c.topic, c.n]));
     // Hot: any successful feed store moves the seed, so the order reshuffles then and stays put across reloads.
-    // Shuffle: a fresh seed on every request.
+    // Shuffle: a fresh seed on page 1, carried forward in the cursor for infinite scroll.
     const lastStore = db.prepare('SELECT MAX(lastFetched) FROM Feed WHERE isActive = 1 AND discovery = ?').pluck();
     const now = new Date();
+    const offset = q.rankOffset ?? 0;
+    const needed = offset + q.limit + 1;
+    const primarySeed =
+      q.rankSeed ?? (q.sort === 'random' ? Math.floor(Math.random() * 2 ** 32) : Number(lastStore.get(0) ?? 0));
+    const trialSeed = Number(lastStore.get(1) ?? 0);
     const candidate = (r: ItemRow) => ({
       reddit: r.sourceKind === 'REDDIT',
       id: r.id,
       feedId: r.feedId,
       publishedAt: toDate(r.publishedAt),
       sourceRank: r.sourceRank,
+      effort: normalizeEffort(r.feedEffort),
       // YouTube and Reddit are buckets of their own; any other feed is in its topic's (spec §6).
       bucket: r.sourceKind === 'YOUTUBE' || r.sourceKind === 'REDDIT'
         ? r.sourceKind
@@ -246,14 +269,21 @@ export function listFeedItems(q: FeedItemsQuery): FeedItemsPage {
       row: r,
     });
     const rank = (pool: ItemRow[], discovery: number) => recommendItems(pool.map(candidate), {
-      topicCounts, now,
-      seed: q.sort === 'random' ? Math.floor(Math.random() * 2 ** 32) : Number(lastStore.get(discovery) ?? 0),
+      topicCounts,
+      now,
+      limit: needed,
+      seed: discovery === 0 ? primarySeed : trialSeed,
       noiseScale: q.sort === 'random' ? SHUFFLE_NOISE_SCALE : undefined,
     });
     const trials = trialRows.length ? rank(trialRows, 1) : [];
     const meta = new Map(trials.length ? listTrials(now.getTime()).map((t) => [t.feedId, t]) : []);
-    const order = mixReddit(rank(rows, 0), trials, settings?.share ?? 0, q.limit);
-    return { items: order.map(({ row }) => mapItem(row, topicsOf(row), meta.get(row.feedId))), nextCursor: null };
+    const order = mixReddit(rank(rows, 0), trials, settings?.share ?? 0, needed);
+    const page = order.slice(offset, offset + q.limit);
+    const hasMore = order.length > offset + q.limit;
+    return {
+      items: page.map(({ row }) => mapItem(row, topicsOf(row), meta.get(row.feedId))),
+      nextCursor: hasMore ? `${primarySeed}:${offset + q.limit}` : null,
+    };
   }
 
   const extra = rows[q.limit];

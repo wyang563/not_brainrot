@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LOCAL_FEED_PREFIX } from './constants';
+import { FEED_EFFORTS, LOCAL_FEED_PREFIX } from './constants';
 import { detectEmbedKind } from './embed';
 import { hasLocalFeedProvider, parseLocalFeedUrl } from './local-feeds/registry';
 import { parseSubredditFeedUrl, subredditFeedUrl } from './reddit-feeds';
@@ -99,11 +99,14 @@ const youTubeRangeOk = (v: { startDate?: string | null; endDate?: string | null 
 const RANGE_ERROR = { message: 'End date is before start date', path: ['endDate'] };
 const TOGGLES_ERROR = { message: 'Turn on Recent or Archive', path: ['recent'] };
 
+export const FeedEffortSchema = z.enum(FEED_EFFORTS);
+
 export const CreateFeedSchema = z
   .object({
     name: z.string().min(1).max(100),
     url: FeedUrlSchema,
     topics: z.array(TopicSchema).min(1).max(10),
+    effort: FeedEffortSchema.optional(),
     startDate: YouTubeDateSchema.optional(),
     endDate: YouTubeDateSchema.optional(),
     includeShorts: z.boolean().optional(),
@@ -117,6 +120,7 @@ export const UpdateFeedSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
     topics: z.array(TopicSchema).min(1).max(10).optional(),
+    effort: FeedEffortSchema.optional(),
     isActive: z.boolean().optional(),
     /** YOUTUBE feeds only. */
     url: FeedUrlSchema.optional(),

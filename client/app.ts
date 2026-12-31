@@ -10,9 +10,20 @@ import { maybeBackgroundSyncLocation } from './led-location';
 import { cleanUrl } from '../src/lib/archive';
 import { parseYouTubeChannelUrl } from '../src/lib/youtube-api';
 import { TRIAL_GROUP_SIZE } from '../src/lib/constants';
+import {
+  createPaceTracker,
+  MAGNETIC_INITIAL_BATCH,
+  MAGNETIC_POOL_LOW_WATER,
+  MAGNETIC_REMAINING_THRESHOLD,
+  MAGNETIC_STEP_BATCH,
+  parseEffort,
+  pickAdaptiveBatch,
+} from '../src/lib/magnetic-pacing';
 import type { DiscoverySettings } from '../src/lib/validations';
 
 type Sort = 'recommended' | 'new' | 'random';
+type EffortFilter = 'all' | 'quick' | 'high';
+type FeedEffort = 'low' | 'medium' | 'high';
 type Kind = 'feed' | 'saved' | 'manage' | 'led';
 interface Entry {
   html?: string;
@@ -25,11 +36,13 @@ const MAGNETIC_KEY = 'nr-magnetic';
 const app = document.getElementById('app')!;
 const cache = new Map<string, Entry>();
 let sort: Sort = (app.querySelector<HTMLElement>('[data-current-sort]')?.dataset.currentSort as Sort) || 'recommended';
+let effortFilter: EffortFilter =
+  (app.querySelector<HTMLElement>('[data-current-effort]')?.dataset.currentEffort as EffortFilter) || 'all';
 let magneticOn = (() => {
   try {
-    return localStorage.getItem(MAGNETIC_KEY) === 'on';
+    return localStorage.getItem(MAGNETIC_KEY) !== 'off';
   } catch {
-    return false;
+    return true;
   }
 })();
 let refreshStatus: string | null = null;
@@ -85,11 +98,13 @@ function kindOf(path: string): Kind {
   return path === '/saved' ? 'saved' : path.startsWith('/manage') ? 'manage' : path === '/led' ? 'led' : 'feed';
 }
 
-/** Cache key = the URL the server renders; "/" carries the client-only sort. */
+/** Cache key = the URL the server renders; "/" carries the client-only sort and effort filter. */
 function keyFor(url: URL): string {
   if (url.pathname !== '/') return url.pathname + url.search;
   const sp = new URLSearchParams(url.search);
   sp.set('sort', sort);
+  if (effortFilter !== 'all') sp.set('effort', effortFilter);
+  else sp.delete('effort');
   return `/?${sp}`;
 }
 
@@ -158,9 +173,14 @@ function prefetch(href: string) {
   const url = new URL(href, location.href);
   if (url.origin !== location.origin) return;
   const saved = sort;
-  if (url.pathname === '/' && location.pathname !== '/') sort = 'recommended';
+  const savedEffort = effortFilter;
+  if (url.pathname === '/' && location.pathname !== '/') {
+    sort = 'recommended';
+    effortFilter = 'all';
+  }
   load(keyFor(url)).catch(() => {});
   sort = saved;
+  effortFilter = savedEffort;
 }
 
 // ---------- swapping ----------
@@ -179,6 +199,7 @@ function swap(html: string, scroll: number | null) {
     for (const section of sections) if (section.open) openManageSections.add(section.dataset.manageSection!);
   }
   app.innerHTML = html;
+  resetMagneticBuffer();
   for (const section of $$<HTMLDetailsElement>('[data-manage-section]', app)) {
     section.open = openManageSections.has(section.dataset.manageSection!);
   }
@@ -202,7 +223,10 @@ function markPills(url: URL) {
 async function navigate(href: string, opts: { push?: boolean; scroll?: number | null; force?: boolean } = {}) {
   const url = new URL(href, location.href);
   const fromPath = location.pathname;
-  if (url.pathname === '/' && fromPath !== '/') sort = 'recommended';
+  if (url.pathname === '/' && fromPath !== '/') {
+    sort = 'recommended';
+    effortFilter = 'all';
+  }
   if (url.pathname !== '/' || url.searchParams.get('feedId') !== new URL(location.href).searchParams.get('feedId')) {
     refreshStatus = null;
   }
@@ -307,6 +331,126 @@ let magRaf = 0;
 let magNavObserver: ResizeObserver | null = null;
 let magNavEl: HTMLElement | null = null;
 
+// Magnetic adaptive 3-card buffer state (Hot and Shuffle only).
+const paceTracker = createPaceTracker();
+let magPool: HTMLElement[] = [];
+let magPoolQuery = '';
+let magPoolCursor: string | null = null;
+let magPoolFetching = false;
+let magPoolToken = -1;
+let magPoolActive = false;
+
+function resetMagneticBuffer() {
+  magPool = [];
+  magPoolQuery = '';
+  magPoolCursor = null;
+  magPoolFetching = false;
+  magPoolToken = -1;
+  magPoolActive = false;
+  paceTracker.reset(Date.now());
+}
+
+function initMagneticBuffer() {
+  const feedView = $('[data-view="feed"]', app);
+  const useBuffer = magneticOn && Boolean(feedView) && (sort === 'recommended' || sort === 'random');
+  if (!useBuffer) {
+    magPoolActive = false;
+    return;
+  }
+  if (magPoolActive && magPoolToken === navToken) return;
+
+  magPoolToken = navToken;
+  magPoolActive = true;
+  magPool = [];
+  magPoolFetching = false;
+  paceTracker.reset(Date.now());
+
+  const list = $('.feed-items', feedView!);
+  const sentinel = $<HTMLElement>('.sentinel', feedView!);
+  magPoolQuery = sentinel?.dataset.q ?? '';
+  magPoolCursor = sentinel?.dataset.cursor || null;
+  // While the magnetic buffer owns pagination, remove data-cursor so the generic sentinel observer won't double-fetch.
+  if (sentinel?.dataset.cursor) delete sentinel.dataset.cursor;
+
+  if (list) {
+    const rendered = $$<HTMLElement>('[data-testid="feed-card"]', list);
+    if (rendered.length > MAGNETIC_INITIAL_BATCH) {
+      for (let i = MAGNETIC_INITIAL_BATCH; i < rendered.length; i++) {
+        rendered[i].remove();
+        magPool.push(rendered[i]);
+      }
+    }
+  }
+
+  if (magPool.length < MAGNETIC_POOL_LOW_WATER && magPoolCursor) {
+    void refillMagneticPool();
+  }
+}
+
+function ensureMagneticBuffer(activeIdx: number) {
+  if (!magPoolActive) return;
+  const list = $('.feed-items', app);
+  if (!list) return;
+  const sentinel = $<HTMLElement>('.sentinel', list);
+  const now = Date.now();
+  paceTracker.checkDwellReset(now);
+  const effectivePace = effortFilter === 'high' ? 'normal' : paceTracker.pace;
+
+  let added = false;
+  while (magCards.length - 1 - activeIdx <= MAGNETIC_REMAINING_THRESHOLD && magPool.length > 0) {
+    const { picked, rest } = pickAdaptiveBatch(magPool, MAGNETIC_STEP_BATCH, effectivePace, (el) => parseEffort(el.dataset.effort));
+    magPool = rest;
+    if (picked.length === 0) break;
+    const frag = document.createDocumentFragment();
+    for (const card of picked) {
+      frag.appendChild(card);
+      magCards.push(card);
+    }
+    if (sentinel) sentinel.before(frag);
+    else list.appendChild(frag);
+    added = true;
+  }
+
+  if (added) {
+    watchVideos();
+    renderMagneticRail(Math.max(0, activeIdx), magCards.length);
+  }
+  if (magPool.length < MAGNETIC_POOL_LOW_WATER && magPoolCursor && !magPoolFetching) {
+    void refillMagneticPool();
+  }
+}
+
+async function refillMagneticPool() {
+  if (!magPoolActive || magPoolFetching || !magPoolCursor) return;
+  const token = navToken;
+  const cursor = magPoolCursor;
+  magPoolFetching = true;
+  try {
+    const res = await fetch(`/_f/items?${magPoolQuery}&cursor=${encodeURIComponent(cursor)}`);
+    if (res.status === 401) {
+      redirectToLogin();
+      return;
+    }
+    if (!res.ok) return;
+    if (reloadIfStale(res)) return;
+    const html = await res.text();
+    if (token !== navToken || !magPoolActive) return;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    const nextCards = $$<HTMLElement>('[data-testid="feed-card"]', tmp);
+    for (const card of nextCards) magPool.push(card);
+    magPoolCursor = tmp.querySelector<HTMLElement>('.sentinel')?.dataset.cursor || null;
+  } catch {
+    // Keep existing pool usable; the next swipe near the end will retry if cursor remains.
+    return;
+  } finally {
+    if (token === navToken) magPoolFetching = false;
+  }
+  if (token === navToken && magPoolActive) {
+    ensureMagneticBuffer(Math.max(0, magActiveIdx));
+  }
+}
+
 function syncMagneticToggle() {
   const toggle = $('[data-act="magnetic"]');
   if (!toggle) return;
@@ -317,8 +461,8 @@ function syncMagneticToggle() {
 function toggleMagnetic() {
   magneticOn = !magneticOn;
   try {
-    if (magneticOn) localStorage.setItem(MAGNETIC_KEY, 'on');
-    else localStorage.removeItem(MAGNETIC_KEY);
+    if (magneticOn) localStorage.removeItem(MAGNETIC_KEY);
+    else localStorage.setItem(MAGNETIC_KEY, 'off');
   } catch {
     // Ignore private-browsing storage errors; the in-memory toggle still works.
   }
@@ -344,15 +488,14 @@ function renderMagneticRail(idx: number, total: number) {
 
 function setMagneticActive(idx: number) {
   const total = magCards.length;
-  const counter = $('[data-testid="magnetic-counter"]');
   if (!total) {
     magActiveIdx = -1;
-    if (counter) counter.textContent = '';
     renderMagneticRail(0, 0);
     return;
   }
   const clamped = Math.max(0, Math.min(idx, total - 1));
-  if (magActiveIdx !== clamped) {
+  const changed = magActiveIdx !== clamped;
+  if (changed) {
     if (magActiveIdx >= 0 && magCards[magActiveIdx]) delete magCards[magActiveIdx].dataset.magActive;
     magActiveIdx = clamped;
   }
@@ -360,8 +503,11 @@ function setMagneticActive(idx: number) {
     if (i === clamped) magCards[i].dataset.magActive = 'true';
     else if (magCards[i].dataset.magActive) delete magCards[i].dataset.magActive;
   }
-  if (counter) counter.textContent = `${clamped + 1} / ${total}`;
   renderMagneticRail(clamped, total);
+  if (magPoolActive) {
+    if (changed) paceTracker.onCardActive(clamped, Date.now());
+    ensureMagneticBuffer(clamped);
+  }
 }
 
 function updateMagneticActive() {
@@ -370,6 +516,9 @@ function updateMagneticActive() {
   // Filter out any detached cards after optimistic Save/Hide.
   if (magCards.some((c) => !c.isConnected)) {
     magCards = $$<HTMLElement>('[data-view="feed"] [data-testid="feed-card"]', app);
+    if (!magCards.length && magPoolActive && magPool.length > 0) {
+      ensureMagneticBuffer(0);
+    }
     if (!magCards.length) {
       document.documentElement.classList.remove('feed-magnetic-on');
       setMagneticActive(-1);
@@ -459,8 +608,6 @@ function syncMagnetic() {
     observeMagneticNav(false);
     root.style.removeProperty('--mag-nav');
     root.style.removeProperty('--mag-nav-inner');
-    const counter = $('[data-testid="magnetic-counter"]');
-    if (counter) counter.textContent = '';
     for (const c of $$<HTMLElement>('[data-mag-active]', app)) delete c.dataset.magActive;
     return;
   }
@@ -475,6 +622,7 @@ function hydrate() {
     status.textContent = refreshStatus;
     status.hidden = false;
   }
+  initMagneticBuffer();
   syncMagnetic();
   watchVideos();
   syncLedPage();
@@ -572,6 +720,7 @@ function settleList(markers: Comment[], token: number) {
  * shown inline, only if the server rejects the request.
  */
 async function cardMutation(btn: HTMLButtonElement, card: HTMLElement, kind: 'save' | 'hide') {
+  paceTracker.onEngage(Date.now());
   const labels = kind === 'save' ? ['Saved!', 'Failed to save'] : ['Hidden', 'Failed to hide'];
   const err = $('.err', card)!;
   const prev = btn.textContent;
@@ -857,6 +1006,14 @@ function setSort(next: Sort) {
   $('[data-testid="shuffle-button"]')?.setAttribute('aria-pressed', String(next === 'random'));
 }
 
+/** Move the effort filter highlight right away (session-scoped, never rewrites feed settings). */
+function setEffortFilter(next: EffortFilter) {
+  effortFilter = next;
+  for (const b of $$('button[data-effort-filter]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.effortFilter === next));
+  }
+}
+
 async function refreshAll(btn: HTMLButtonElement) {
   const feedId = btn.dataset.feedId;
   const status = $('[data-testid="refresh-status"]')!;
@@ -930,11 +1087,34 @@ async function rowAction(act: string, btn: HTMLButtonElement) {
     api('POST', '/api/feed-items/refresh', { feedId: id }).catch(() => {});
     return;
   }
+  if (act === 'set-effort') {
+    const next = btn.dataset.effort as FeedEffort | undefined;
+    const prev = (row.dataset.effort as FeedEffort | undefined) ?? 'medium';
+    if (!next || next === prev) return;
+    const buttons = $$<HTMLButtonElement>('[data-act="set-effort"]', row);
+    const applyState = (val: FeedEffort) => {
+      row.dataset.effort = val;
+      for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.effort === val));
+    };
+    applyState(next);
+    for (const b of buttons) b.disabled = true;
+    try {
+      await api('PATCH', `/api/feeds/${id}`, { effort: next });
+      invalidate('feed', 'manage');
+    } catch {
+      applyState(prev);
+    } finally {
+      for (const b of buttons) b.disabled = false;
+    }
+    return;
+  }
   if (act === 'edit-feed') {
     const modal = openModal('edit-feed');
     const topics = (row.dataset.topics ?? '').split(',').filter(Boolean);
     $<HTMLInputElement>('input[name="id"]', modal)!.value = id;
     $('.feed-name', modal)!.textContent = row.dataset.name ?? '';
+    const effortSelect = $<HTMLSelectElement>('select[name="effort"]', modal);
+    if (effortSelect) effortSelect.value = row.dataset.effort || 'medium';
     for (const cb of $$<HTMLInputElement>('input[name="topics"]', modal)) cb.checked = topics.includes(cb.value);
     const youTube = row.dataset.kind === 'YOUTUBE';
     setYouTubeFields(modal, youTube);
@@ -1384,6 +1564,7 @@ async function discoveryAction(btn: HTMLButtonElement, action: 'try' | 'block' |
     invalidate('feed', 'manage');
     if (token !== navToken) return;
     if (cards.length && action === 'dismiss') {
+      if (feedId && magPool.length) magPool = magPool.filter((c) => c.dataset.trial !== feedId);
       settleList(markers, token);
     } else {
       const expanded = $('[data-testid="discovery-manager"] details[open]');
@@ -1490,11 +1671,22 @@ async function submitForm(form: HTMLFormElement) {
   submit.textContent = PENDING[name][0];
   try {
     if (name === 'add-feed') {
-      await api('POST', '/api/feeds', { name: str('name'), url: str('url'), topics, ...youTubeBody(modal, fd) });
+      await api('POST', '/api/feeds', {
+        name: str('name'),
+        url: str('url'),
+        topics,
+        effort: str('effort') || 'medium',
+        ...youTubeBody(modal, fd),
+      });
       invalidate('manage', 'feed');
     } else if (name === 'edit-feed') {
       const youTube = youTubeBody(modal, fd);
-      await api('PATCH', `/api/feeds/${str('id')}`, { topics, ...youTube, ...('includeShorts' in youTube ? { url: str('url') } : {}) });
+      await api('PATCH', `/api/feeds/${str('id')}`, {
+        topics,
+        effort: str('effort') || 'medium',
+        ...youTube,
+        ...('includeShorts' in youTube ? { url: str('url') } : {}),
+      });
       invalidate('manage', 'feed');
     } else if (name === 'add-saved-music') {
       let tags: string[] = [];
@@ -1575,11 +1767,14 @@ document.addEventListener('click', (e) => {
   const sheet = (e.target as HTMLElement).closest<HTMLElement>('[data-sheet]');
   if (sheet && viewer() && !me.metaKey && !me.ctrlKey && !me.shiftKey && me.button === 0) {
     e.preventDefault();
+    paceTracker.onEngage(Date.now());
     const card = sheet.closest('article');
     const title = sheet.classList.contains('sub') ? sheet.textContent!.trim() : (card && $('h3', card)?.textContent) || 'Reddit';
     openViewer(sheet.dataset.sheet!, title, sheet);
     return;
   }
+  const cardLink = (e.target as HTMLElement).closest<HTMLAnchorElement>('article[data-testid="feed-card"] a.cl');
+  if (cardLink) paceTracker.onEngage(Date.now());
   const a = navLink(e);
   if (a) {
     if (me.metaKey || me.ctrlKey || me.shiftKey || me.button !== 0) return;
@@ -1610,6 +1805,15 @@ document.addEventListener('click', (e) => {
     const next = sortBtn.dataset.sort as Sort;
     if (next === sort) return;
     setSort(next);
+    void navigate(location.href, { push: false });
+    return;
+  }
+
+  const effortBtn = target.closest<HTMLButtonElement>('button[data-effort-filter]');
+  if (effortBtn) {
+    const next = effortBtn.dataset.effortFilter as EffortFilter;
+    if (next === effortFilter) return;
+    setEffortFilter(next);
     void navigate(location.href, { push: false });
     return;
   }
@@ -1648,6 +1852,7 @@ document.addEventListener('click', (e) => {
       openTab('https://pressreleased.alwaysdata.net/');
       return;
     case 'yt':
+      paceTracker.onEngage(Date.now());
       return tapVideo(btn);
     case 'landscape':
       if (!landscapePushed && openLandscape(btn)) {
@@ -1664,8 +1869,10 @@ document.addEventListener('click', (e) => {
     case 'magnetic':
       return toggleMagnetic();
     case 'more':
+      paceTracker.onEngage(Date.now());
       return void toggleSummary(btn, card!);
     case 'preview':
+      paceTracker.onEngage(Date.now());
       return void toggleMusicPreview(btn, card!);
     case 'play-preview':
       return playPreviewTrack(btn);

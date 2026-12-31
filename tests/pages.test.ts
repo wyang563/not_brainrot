@@ -86,6 +86,10 @@ describe('GET /', () => {
       'refresh-button',
       'sort-recommended',
       'sort-new',
+      'effort-filter',
+      'effort-all',
+      'effort-quick',
+      'effort-high',
       'shuffle-button',
       'sentinel',
       'feed-card',
@@ -100,6 +104,34 @@ describe('GET /', () => {
     expect(body).toContain('Not Brain Rot');
     expect(body).toContain('rel="manifest" href="/manifest.json"');
     expect(body).toContain('name="apple-mobile-web-app-status-bar-style" content="black-translucent"');
+  });
+
+  it('renders Hot infinite-scroll cursor and effort filter state across / and /_f/items, plus Manage effort controls', async () => {
+    const low = createFeed({ name: 'Quick Feed', effort: 'low', url: 'https://quick.example/rss' });
+    const high = createFeed({ name: 'Deep Feed', effort: 'high', url: 'https://deep.example/rss' });
+    seedItems(low.id, 35);
+    seedItems(high.id, 5);
+
+    const page1 = await html('/?effort=quick');
+    expect(page1.body).toContain('data-current-effort="quick"');
+    expect(page1.body).toContain('data-testid="effort-quick" aria-pressed="true"');
+    expect(page1.body).toContain('data-effort="low"');
+    expect(page1.body).not.toContain('magnetic-counter');
+    expect(page1.body.match(/data-testid="feed-card"/g)).toHaveLength(30);
+    const cursorMatch = page1.body.match(/data-cursor="([^"]+)"/);
+    expect(cursorMatch?.[1]).toMatch(/^\d+:30$/);
+    expect(page1.body).toContain('data-q="sort=recommended&amp;effort=quick"');
+
+    const page2 = await html(`/_f/items?sort=recommended&effort=quick&cursor=${encodeURIComponent(cursorMatch![1])}`);
+    expect(page2.body.match(/data-testid="feed-card"/g)).toHaveLength(5);
+    expect(page2.body).not.toContain('Deep Feed');
+
+    const manage = await html('/manage');
+    expect(manage.body).toContain('data-testid="feed-effort-picker"');
+    expect(manage.body).toContain('data-testid="add-feed-effort"');
+    expect(manage.body).toContain('data-testid="edit-feed-effort"');
+    expect(manage.body).toContain('data-effort="low"');
+    expect(manage.body).toContain('data-effort="high"');
   });
 
   it("sends no Referrer-Policy (YouTube's player needs the Referer)", async () => {
@@ -459,8 +491,10 @@ describe('GET /saved and /manage', () => {
       expect(body, id).toContain(`data-testid="${id}"`);
     }
     expect(body).toContain('Magnetic feed view');
-    expect(body).toContain("localStorage.getItem('nr-magnetic')");
+    expect(body).toContain("localStorage.getItem('nr-magnetic')!=='off'");
+    expect(body).not.toContain('magnetic-counter');
     const tag = (id: string) => body.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`))![0];
+    expect(tag('magnetic-toggle')).toContain('aria-pressed="true"');
     expect(tag('move-topic-left-NEWS')).toContain('disabled=""'); // first chip
     expect(tag('move-topic-right-NEWS')).not.toContain('disabled=""');
     expect(body).not.toContain('data-testid="type-filter-row"');

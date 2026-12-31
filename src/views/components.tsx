@@ -409,6 +409,7 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
     <article
       data-testid="feed-card"
       data-topic={topic}
+      data-effort={item.effort}
       data-title={savedTitle}
       data-href={safeHref(item.link) ? undefined : item.link}
       data-trial={item.discovery ? item.feedId : undefined}

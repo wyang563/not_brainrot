@@ -32,8 +32,14 @@ button { -webkit-user-select: none; user-select: none; }
 .toolbar { @apply flex flex-wrap items-center font-pixel text-lg leading-none py-1; column-gap: 15px; color: #cccdd1; }
 .toolbar > button { @apply inline-flex items-center gap-1.5 disabled:opacity-50; min-height: 35px; }
 .seg { @apply flex ml-auto gap-1; }
-.seg button { @apply border border-border; min-width: 43px; height: 26px; }
-.seg button[aria-selected='true'] { @apply border-primary text-primary bg-accent; }
+.seg button { @apply border border-border px-1.5; min-width: 43px; height: 26px; }
+.seg button[aria-selected='true'], .seg button[aria-pressed='true'] { @apply border-primary text-primary bg-accent; }
+.effort-seg { margin-left: 0; }
+.effort-seg button { min-width: 38px; }
+.effort-picker { @apply flex items-center gap-1.5; }
+.effort-btn { font-size: .75rem; line-height: 1rem; padding: 0 .55rem; height: 1.7rem; border-radius: .375rem; border: 1px solid hsl(0 0% 18%); color: hsl(0 0% 62%); }
+.effort-btn[aria-pressed='true'] { @apply border-primary text-primary bg-accent; }
+.effort-btn:disabled { opacity: .5; }
 .shuffle[aria-pressed='true'], .feeds-btn { @apply text-primary; }
 .feeds-btn { @apply max-w-full; }
 .feeds-btn[data-active='true'] { @apply bg-accent px-2; }
@@ -196,7 +202,7 @@ button { -webkit-user-select: none; user-select: none; }
 }
 
 /* Magnetic Spotlight feed view (toggled in Manage): snug content-sized cards snapped to start with dimmed peeks. */
-.mag-counter, .mag-rail { display: none; }
+.mag-rail { display: none; }
 html.feed-magnetic-on {
   /* Use child scroll-margin-top instead of root scroll-padding-top: iOS Safari is unreliable with
      scroll-padding-top on html, and baking env(safe-area-inset-top) in avoids cold-start PWA clipping
@@ -205,7 +211,6 @@ html.feed-magnetic-on {
   scroll-snap-type: y mandatory;
 }
 html.feed-magnetic-on.yt-wide { scroll-snap-type: none; }
-html.feed-magnetic-on .mag-counter { display: inline; }
 html.feed-magnetic-on [data-view='feed'] .toolbar {
   scroll-snap-align: start;
   scroll-margin-top: var(--mag-offset);

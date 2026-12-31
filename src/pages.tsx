@@ -22,7 +22,7 @@ import { ledHub } from './lib/led/hub';
 import { getAutoLedLocation, getLedLocation } from './lib/led/location';
 import { listTopics } from './lib/topics';
 import { listCandidates, listTrials, readDiscoverySettings } from './lib/discovery';
-import type { SortOrder } from './lib/types';
+import type { EffortFilter, SortOrder } from './lib/types';
 import { decodeEntities, reflowText } from './lib/utils';
 import { LedPage } from './views/led';
 import { LoginPage } from './views/login';
@@ -52,11 +52,13 @@ pagesRouter.get('/', (c) => {
   const feedId = c.req.query('feedId') || undefined;
   const sortParam = c.req.query('sort') as SortOrder | undefined;
   const sort: SortOrder = sortParam === 'new' || sortParam === 'random' ? sortParam : 'recommended';
-  const q = parseFeedItemsQuery({ topic, feedId, sort });
+  const effortParam = c.req.query('effort') as EffortFilter | undefined;
+  const effort: EffortFilter = effortParam === 'quick' || effortParam === 'high' ? effortParam : 'all';
+  const q = parseFeedItemsQuery({ topic, feedId, sort, effort });
   const data = 'error' in q ? q : listFeedItems(q);
   const feeds = topic !== 'ALL' && !('error' in q) ? listActiveFeedsForTopic(topic) : [];
   const topics = listTopics();
-  return render(c, '/', topic, <FeedPage topic={topic} feedId={feedId} feeds={feeds} sort={sort} data={data} topics={topics} />, topics);
+  return render(c, '/', topic, <FeedPage topic={topic} feedId={feedId} feeds={feeds} sort={sort} effort={effort} data={data} topics={topics} />, topics);
 });
 
 pagesRouter.get('/saved', (c) => {
@@ -142,7 +144,7 @@ pagesRouter.get('/led', (c) => {
   );
 });
 
-/** Next page of cards for infinite scroll (New sort). */
+/** Next page of cards for infinite scroll (Hot, Shuffle and New). */
 pagesRouter.get('/_f/items', (c) => {
   const params = c.req.query();
   const q = parseFeedItemsQuery(params);

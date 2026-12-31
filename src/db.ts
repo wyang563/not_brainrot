@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS "Feed" (
   "name" TEXT NOT NULL,
   "url" TEXT NOT NULL,
   "sourceKind" TEXT NOT NULL DEFAULT 'RSS',
+  "effort" TEXT NOT NULL DEFAULT 'medium' CHECK ("effort" IN ('low', 'medium', 'high')),
   "isActive" BOOLEAN NOT NULL DEFAULT true,
   "fetchErrorCount" INTEGER NOT NULL DEFAULT 0,
   "lastFetched" DATETIME,
@@ -222,6 +223,7 @@ CREATE INDEX IF NOT EXISTS "SavedMusic_sourceUrl_idx" ON "SavedMusic"("sourceUrl
   addColumnIfMissing(conn, 'Feed', 'relatedScannedAt', 'INTEGER');
   addColumnIfMissing(conn, 'Feed', 'emptyStreak', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing(conn, 'Feed', 'lastSoloAttempt', 'INTEGER');
+  addColumnIfMissing(conn, 'Feed', 'effort', `TEXT NOT NULL DEFAULT 'medium' CHECK ("effort" IN ('low', 'medium', 'high'))`);
   removeImplicitYouTubeMusic(conn);
 }
 

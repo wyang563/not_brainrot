@@ -2,33 +2,35 @@ import { Hono } from 'hono';
 import { getDb } from '../db';
 import { fail, ok, parseJson } from '../lib/api';
 import { RefreshBodySchema, TopicSchema } from '../lib/validations';
-import { PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX, RANKED_LIST_SIZE } from '../lib/constants';
+import { EFFORT_FILTERS, HOT_PAGE_SIZE, PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX, RANKED_LIST_SIZE } from '../lib/constants';
 import { listFeedItems, type FeedItemsQuery } from '../lib/queries';
 import { refreshAllFeeds, refreshSingleFeed } from '../lib/feed-refresh';
-import type { SortOrder } from '../lib/types';
+import type { EffortFilter, SortOrder } from '../lib/types';
 
 export const feedItemsApi = new Hono();
 
 const SORTS: readonly SortOrder[] = ['recommended', 'new', 'random'];
+const RANK_CURSOR_RE = /^(\d+):(\d+)$/;
 
 /**
- * Validate the feed-items query string exactly like the reference route (spec §4.4).
- * Returns the parsed query or an error message.
+ * Validate the feed-items query string (spec §4.4).
+ * Hot and Shuffle paginate with `seed:offset` cursors; New paginates with ISO date cursors.
  */
 export function parseFeedItemsQuery(params: Record<string, string | undefined>): FeedItemsQuery | { error: string } {
   const sort = (params.sort ?? 'recommended') as SortOrder;
   if (!SORTS.includes(sort)) return { error: 'Invalid sort' };
 
-  // Hot and Shuffle (sort=random) never page, so they show their whole list; New pages on scroll.
-  const maxLimit = sort === 'new' ? PAGE_SIZE_MAX : RANKED_LIST_SIZE;
-  let limit = sort === 'new' ? PAGE_SIZE_DEFAULT : RANKED_LIST_SIZE;
+  const effort = (params.effort ?? 'all') as EffortFilter;
+  if (!EFFORT_FILTERS.includes(effort)) return { error: 'Invalid effort' };
+
+  let limit = sort === 'new' ? PAGE_SIZE_DEFAULT : HOT_PAGE_SIZE;
   if (params.limit) {
     const n = Number.parseInt(params.limit, 10);
     if (!Number.isFinite(n) || n < 1) return { error: 'Invalid limit' };
-    limit = Math.min(n, maxLimit);
+    limit = Math.min(n, PAGE_SIZE_MAX);
   }
 
-  const q: FeedItemsQuery = { sort, limit };
+  const q: FeedItemsQuery = { sort, limit, ...(effort !== 'all' && { effort }) };
   if (params.topic && params.topic !== 'ALL') {
     const t = TopicSchema.safeParse(params.topic);
     if (!t.success) return { error: 'Invalid topic' };
@@ -39,14 +41,29 @@ export function parseFeedItemsQuery(params: Record<string, string | undefined>):
     if (!feedId || feedId.length > 100) return { error: 'Invalid feedId' };
     q.feedId = feedId;
   }
-  if (sort === 'new' && params.cursor) {
-    const cursor = new Date(params.cursor);
-    if (Number.isNaN(cursor.getTime())) return { error: 'Invalid cursor' };
-    q.cursor = cursor;
-  }
-  if (params.cursorId !== undefined) {
-    if (!q.cursor || !params.cursorId.trim() || params.cursorId.length > 100) return { error: 'Invalid cursorId' };
-    q.cursorId = params.cursorId;
+  if (sort === 'new') {
+    if (params.cursor) {
+      const cursor = new Date(params.cursor);
+      if (Number.isNaN(cursor.getTime())) return { error: 'Invalid cursor' };
+      q.cursor = cursor;
+    }
+    if (params.cursorId !== undefined) {
+      if (!q.cursor || !params.cursorId.trim() || params.cursorId.length > 100) return { error: 'Invalid cursorId' };
+      q.cursorId = params.cursorId;
+    }
+  } else {
+    if (params.cursor) {
+      const m = RANK_CURSOR_RE.exec(params.cursor);
+      if (!m) return { error: 'Invalid cursor' };
+      const rankSeed = Number(m[1]);
+      const rankOffset = Number(m[2]);
+      if (!Number.isSafeInteger(rankSeed) || !Number.isSafeInteger(rankOffset) || rankOffset < 1 || rankOffset >= RANKED_LIST_SIZE) {
+        return { error: 'Invalid cursor' };
+      }
+      q.rankSeed = rankSeed;
+      q.rankOffset = rankOffset;
+    }
+    if (params.cursorId !== undefined) return { error: 'Invalid cursorId' };
   }
   return q;
 }

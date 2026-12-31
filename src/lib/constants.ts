@@ -1,6 +1,10 @@
 import type { FeedSourceKind } from './types';
 
 export const FEED_SOURCE_KINDS = ['RSS', 'LOCAL', 'REDDIT', 'YOUTUBE'] as const satisfies readonly FeedSourceKind[];
+export const FEED_EFFORTS = ['low', 'medium', 'high'] as const;
+export const DEFAULT_FEED_EFFORT = 'medium' as const;
+export const EFFORT_FILTERS = ['all', 'quick', 'high'] as const;
+export const EFFORT_TARGET_SHARES = { low: 0.35, medium: 0.4, high: 0.25 } as const;
 
 export const LOCAL_FEED_PREFIX = 'local/';
 
@@ -16,8 +20,9 @@ export const DEFAULT_TOPICS: { slug: string; label: string }[] = [
 ];
 
 export const PAGE_SIZE_DEFAULT = 50; // New: cards per page; fewer cards (and images) on the first paint
+export const HOT_PAGE_SIZE = 30; // Hot and Shuffle: cards per infinite-scroll page
 export const PAGE_SIZE_MAX = 100;
-export const RANKED_LIST_SIZE = 300; // Hot and Shuffle: posts ranked and shown, all on one page
+export const RANKED_LIST_SIZE = 1000; // Hot and Shuffle: max round-robin pool ranked for infinite scroll
 /** Shuffle is Hot with a fresh seed and this noise scale (Hot's is 0.07): about 7 of two taps' top 30 match. */
 export const SHUFFLE_NOISE_SCALE = 0.15;
 

@@ -188,8 +188,9 @@ describe('GET /api/feed-items', () => {
     expect(item.feedName).toBe('HN');
     expect(item.feedUrl).toBe(feed.url);
     expect(item.feedTopics).toEqual(['TECHNOLOGY']);
+    expect(item.effort).toBe('medium');
     expect(Object.keys(item).sort()).toEqual(
-      ['author', 'feedId', 'feedName', 'feedTopics', 'feedUrl', 'guid', 'id', 'link', 'media', 'publishedAt', 'summary', 'title', 'uploadedAt'].sort(),
+      ['author', 'effort', 'feedId', 'feedName', 'feedTopics', 'feedUrl', 'guid', 'id', 'link', 'media', 'publishedAt', 'summary', 'title', 'uploadedAt'].sort(),
     );
   });
 
@@ -335,19 +336,66 @@ describe('GET /api/feed-items', () => {
     expect(body.data.items.length).toBe(100);
   });
 
-  it('shows the whole list, up to 300 items, for Hot and Shuffle', async () => {
-    const feed = createFeed();
-    seedItems(feed.id, 320);
-    for (const sort of ['recommended', 'random']) {
-      expect((await GET(`?sort=${sort}`).then((r) => r.json())).data.items).toHaveLength(300);
-      expect((await GET(`?sort=${sort}&limit=999`).then((r) => r.json())).data.items).toHaveLength(300);
+  it('paginates Hot and Shuffle with seed:offset cursors without duplicates or gaps', async () => {
+    const feed = createFeed({ lastFetched: 123456 });
+    seedItems(feed.id, 75);
+
+    for (const sort of ['recommended', 'random'] as const) {
+      const seen: string[] = [];
+      let cursor: string | null = null;
+      let pages = 0;
+      do {
+        const qs: string = `?sort=${sort}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+        const body: { data: { items: { id: string }[]; nextCursor: string | null } } = await GET(qs).then((r) => r.json());
+        pages += 1;
+        seen.push(...body.data.items.map((i) => i.id));
+        cursor = body.data.nextCursor;
+      } while (cursor);
+
+      expect(pages).toBe(3); // 30 + 30 + 15
+      expect(seen).toHaveLength(75);
+      expect(new Set(seen).size).toBe(75);
     }
+
+    // Explicit limit is capped at PAGE_SIZE_MAX (100) for ranked sorts too.
+    seedItems(createFeed().id, 120);
+    expect((await GET('?sort=recommended&limit=999').then((r) => r.json())).data.items).toHaveLength(100);
+  });
+
+  it('filters by effort level (all, quick, high) in Hot and New', async () => {
+    const low = createFeed({ name: 'Low', effort: 'low', url: 'https://low.example/rss' });
+    const med = createFeed({ name: 'Med', effort: 'medium', url: 'https://med.example/rss' });
+    const high = createFeed({ name: 'High', effort: 'high', url: 'https://high.example/rss' });
+    seedItems(low.id, 2);
+    seedItems(med.id, 2);
+    seedItems(high.id, 2);
+
+    for (const sort of ['recommended', 'new'] as const) {
+      const all = (await GET(`?sort=${sort}&effort=all`).then((r) => r.json())).data.items as { effort: string }[];
+      expect(all).toHaveLength(6);
+
+      const quick = (await GET(`?sort=${sort}&effort=quick`).then((r) => r.json())).data.items as { effort: string }[];
+      expect(quick).toHaveLength(4);
+      expect(quick.every((i) => i.effort === 'low' || i.effort === 'medium')).toBe(true);
+
+      const deep = (await GET(`?sort=${sort}&effort=high`).then((r) => r.json())).data.items as { effort: string }[];
+      expect(deep).toHaveLength(2);
+      expect(deep.every((i) => i.effort === 'high')).toBe(true);
+    }
+
+    expect((await GET('?effort=extreme')).status).toBe(400);
   });
 
   it('returns 400 on invalid cursor', async () => {
     const res = await GET('?sort=new&cursor=not-a-date');
     expect(res.status).toBe(400);
     expect((await res.json()).error.message).toBe('Invalid cursor');
+
+    for (const bad of ['not-a-cursor', '123:0', '123:-5', '123:99999']) {
+      const r = await GET(`?sort=recommended&cursor=${encodeURIComponent(bad)}`);
+      expect(r.status).toBe(400);
+      expect((await r.json()).error.message).toBe('Invalid cursor');
+    }
   });
 
   it('returns 400 on invalid sort', async () => {

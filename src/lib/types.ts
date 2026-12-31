@@ -1,5 +1,7 @@
 /** REDDIT: a subreddit read through Redlib (src/redlib.ts). YOUTUBE: a channel read through the YouTube Data API. */
 export type FeedSourceKind = 'RSS' | 'LOCAL' | 'REDDIT' | 'YOUTUBE';
+export type FeedEffort = 'low' | 'medium' | 'high';
+export type EffortFilter = 'all' | 'quick' | 'high';
 
 export type Topic = string;
 
@@ -19,6 +21,7 @@ export interface FeedRow {
   name: string;
   url: string;
   sourceKind: string;
+  effort: string;
   isActive: number;
   fetchErrorCount: number;
   lastFetched: number | null;
@@ -41,6 +44,7 @@ export interface Feed {
   name: string;
   url: string;
   sourceKind: FeedSourceKind;
+  effort: FeedEffort;
   topics: Topic[];
   isActive: boolean;
   fetchErrorCount: number;
@@ -156,6 +160,7 @@ export interface FeedItem {
   feedName?: string;
   feedUrl?: string;
   feedTopics?: Topic[];
+  effort?: FeedEffort;
   media?: FeedItemMedia | null;
   /** A YouTube video's upload date (ISO), shown beside the card's time; null otherwise. */
   uploadedAt?: string | null;

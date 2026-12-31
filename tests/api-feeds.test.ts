@@ -90,8 +90,33 @@ describe('POST /api/feeds', () => {
     expect(res.status).toBe(201);
     expect(body.data.name).toBe('HN');
     expect(body.data.sourceKind).toBe('RSS');
+    expect(body.data.effort).toBe('medium');
     expect(body.data.topics).toEqual(['TECHNOLOGY']);
     expect(count('Feed')).toBe(1);
+  });
+
+  it('accepts an explicit effort level on create and updates effort via PATCH without refetching or deleting items', async () => {
+    const created = await json('POST', '/api/feeds', {
+      name: 'Deep Blog',
+      url: 'https://deep.example/rss.xml',
+      topics: ['TECHNOLOGY'],
+      effort: 'high',
+    });
+    expect(created.status).toBe(201);
+    const feed = (await created.json()).data;
+    expect(feed.effort).toBe('high');
+
+    seedItems(feed.id, 3);
+    vi.mocked(refreshSingleFeed).mockClear();
+
+    const patched = await json('PATCH', `/api/feeds/${feed.id}`, { effort: 'low' });
+    expect(patched.status).toBe(200);
+    expect((await patched.json()).data.effort).toBe('low');
+    expect(count('FeedItem', 'feedId = ?', feed.id)).toBe(3);
+    expect(refreshSingleFeed).not.toHaveBeenCalled();
+
+    const bad = await json('PATCH', `/api/feeds/${feed.id}`, { effort: 'ultra' });
+    expect(bad.status).toBe(400);
   });
 
   it('runs the initial fetch for the new feed before responding', async () => {

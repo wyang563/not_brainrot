@@ -3,7 +3,7 @@ import { SAVED_MUSIC_FEED_URL, TRIAL_GROUP_SIZE } from '../lib/constants';
 import type { Candidate, Trial } from '../lib/discovery';
 import type { DiscoverySettings } from '../lib/validations';
 import type { FeedDTO, FeedItemsPage, FeedOption, SavedLinkDTO } from '../lib/queries';
-import type { FilterType, SortOrder, TopicRecord, YouTubeFeedInfo } from '../lib/types';
+import type { EffortFilter, FeedEffort, FilterType, SortOrder, TopicRecord, YouTubeFeedInfo } from '../lib/types';
 import { PageDocument } from './document';
 import {
   EmptyState,
@@ -23,6 +23,13 @@ const TYPE_OPTIONS: { value: FilterType; label: string }[] = [
 ];
 
 const SORT_LABELS = { recommended: 'Hot', new: 'New' } as const;
+const EFFORT_FILTER_LABELS: Record<EffortFilter, string> = { all: 'All', quick: '≤Med', high: 'High' };
+const EFFORT_LABELS: Record<FeedEffort, string> = { low: 'Low', medium: 'Med', high: 'High' };
+const EFFORT_OPTIONS: { value: FeedEffort; label: string }[] = [
+  { value: 'low', label: 'Low effort (quick)' },
+  { value: 'medium', label: 'Medium effort' },
+  { value: 'high', label: 'High effort (deep)' },
+];
 
 /** URL for a topic view, optionally narrowed to a single feed on the Feed page. */
 function viewHref(type: FilterType, topic: string, feedId?: string): string {
@@ -61,7 +68,6 @@ export function NavBar({ path, topic, topics }: { path: string; topic: string; t
           Not Brain Rot
         </a>
         <div class="flex items-center gap-3">
-          <span class="mag-counter font-pixel text-base text-muted-foreground tabular-nums" data-testid="magnetic-counter"></span>
           <a
             href="/manage"
             data-nav
@@ -147,6 +153,7 @@ export function FeedPage({
   feedId,
   feeds = [],
   sort,
+  effort = 'all',
   data,
   topics,
 }: {
@@ -154,6 +161,7 @@ export function FeedPage({
   feedId?: string;
   feeds?: FeedOption[];
   sort: SortOrder;
+  effort?: EffortFilter;
   data: FeedItemsPage | { error: string };
   topics: TopicRecord[];
 }) {
@@ -161,11 +169,12 @@ export function FeedPage({
   const sp = new URLSearchParams({ sort });
   if (topic !== 'ALL') sp.set('topic', topic);
   if (feedId) sp.set('feedId', feedId);
+  if (effort !== 'all') sp.set('effort', effort);
   const showFeedsMenu = topic !== 'ALL' && feeds.length > 0;
   const selectedFeed = showFeedsMenu && feedId ? feeds.find((f) => f.id === feedId) : undefined;
   const isMusicView = topic === 'MUSIC' || selectedFeed?.url === SAVED_MUSIC_FEED_URL;
   return (
-    <div class="-mx-[3px]" data-testid="feed-list" data-view="feed" data-current-sort={sort}>
+    <div class="-mx-[3px]" data-testid="feed-list" data-view="feed" data-current-sort={sort} data-current-effort={effort}>
       <div class="toolbar">
         <button type="button" data-act="refresh" data-testid="refresh-button" data-feed-id={selectedFeed?.id}>
           {selectedFeed ? 'Refresh feed' : 'Refresh feeds'}
@@ -188,6 +197,18 @@ export function FeedPage({
               aria-selected={sort === s ? 'true' : 'false'}
             >
               {SORT_LABELS[s]}
+            </button>
+          ))}
+        </div>
+        <div class="seg effort-seg" role="group" aria-label="Effort filter" data-testid="effort-filter">
+          {(['all', 'quick', 'high'] as const).map((e) => (
+            <button
+              type="button"
+              data-effort-filter={e}
+              data-testid={`effort-${e}`}
+              aria-pressed={effort === e ? 'true' : 'false'}
+            >
+              {EFFORT_FILTER_LABELS[e]}
             </button>
           ))}
         </div>
@@ -591,6 +612,7 @@ function FeedsManager({ feeds }: { feeds: FeedDTO[] }) {
             data-name={feed.name}
             data-topics={feed.topics.join(',')}
             data-kind={feed.sourceKind}
+            data-effort={feed.effort}
             data-url={feed.url}
             data-start={feed.youtube?.startDate ?? undefined}
             data-end={feed.youtube?.endDate ?? undefined}
@@ -612,6 +634,21 @@ function FeedsManager({ feeds }: { feeds: FeedDTO[] }) {
                 {youTubeSettingsLabel(feed.youtube)}
               </div>
             )}
+            <div class="effort-picker" role="group" aria-label={`Effort level for ${feed.name}`} data-testid="feed-effort-picker">
+              <span class="text-xs text-muted-foreground mr-1">Effort</span>
+              {(['low', 'medium', 'high'] as const).map((level) => (
+                <button
+                  type="button"
+                  data-act="set-effort"
+                  data-effort={level}
+                  data-testid={`feed-effort-${level}`}
+                  aria-pressed={feed.effort === level ? 'true' : 'false'}
+                  class="effort-btn"
+                >
+                  {EFFORT_LABELS[level]}
+                </button>
+              ))}
+            </div>
             <div class="flex flex-wrap gap-2 mt-1">
               <button type="button" data-act="refresh-feed" disabled={!feed.isActive} class="row-btn">
                 Refresh
@@ -654,14 +691,14 @@ export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }:
           <div class="font-bold">Magnetic feed view</div>
           <div class="mt-1 text-sm text-muted-foreground">Snap each feed card to the top with dimmed neighbors (this device)</div>
         </div>
-        {/* Rendered off; the client sets aria-pressed/aria-checked from localStorage on every render (client/app.ts syncMagnetic). */}
+        {/* Rendered on; the client sets aria-pressed/aria-checked from localStorage on every render (client/app.ts syncMagnetic). */}
         <button
           type="button"
           role="switch"
           data-act="magnetic"
           data-testid="magnetic-toggle"
-          aria-pressed="false"
-          aria-checked="false"
+          aria-pressed="true"
+          aria-checked="true"
           aria-label="Magnetic feed view"
           class="autoplay-switch shrink-0"
         ></button>
@@ -706,12 +743,30 @@ export function ManagePage({ topics, feeds, authEnabled = false, ...discovery }:
           placeholder="https://example.com/rss.xml, https://www.youtube.com/@channel, https://www.reddit.com/r/sub or local/rym_music_recs"
           class={inputClass}
         />
+        <label class="field">
+          Effort
+          <select name="effort" data-testid="add-feed-effort" class={inputClass}>
+            {EFFORT_OPTIONS.map((opt) => (
+              <option value={opt.value} selected={opt.value === 'medium'}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
         <YouTubeFields />
         <TopicCheckboxList topics={topics} />
       </Modal>
       <Modal name="edit-feed" testId="edit-feed-modal" title="Edit feed">
         <input type="hidden" name="id" />
         <p class="feed-name text-xs text-muted-foreground break-all"></p>
+        <label class="field">
+          Effort
+          <select name="effort" data-testid="edit-feed-effort" class={inputClass}>
+            {EFFORT_OPTIONS.map((opt) => (
+              <option value={opt.value}>{opt.label}</option>
+            ))}
+          </select>
+        </label>
         <YouTubeFields withUrl />
         <TopicCheckboxList topics={topics} />
       </Modal>

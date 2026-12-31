@@ -1,6 +1,7 @@
 import { cuid, getDb } from '../src/db';
 import { createApp } from '../src/app';
 import { ensureDefaultTopics } from '../src/lib/topics';
+import type { FeedEffort } from '../src/lib/types';
 
 export function resetDb() {
   const db = getDb();
@@ -24,6 +25,7 @@ export function createFeed(
     name: string;
     url: string;
     sourceKind: string;
+    effort: FeedEffort;
     topic: string;
     topics: string[];
     isActive: boolean;
@@ -46,14 +48,15 @@ export function createFeed(
   };
   const now = ++createdAtTick;
   db.prepare(
-    `INSERT INTO "Feed" ("id", "name", "url", "sourceKind", "isActive", "fetchErrorCount", "createdAt", "updatedAt",
+    `INSERT INTO "Feed" ("id", "name", "url", "sourceKind", "effort", "isActive", "fetchErrorCount", "createdAt", "updatedAt",
        "publishedAfter", "publishedBefore", "includeShorts", "showRecent", "showArchive", "lastFetched")
-     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     feed.id,
     feed.name,
     feed.url,
     feed.sourceKind,
+    overrides.effort ?? 'medium',
     feed.isActive ? 1 : 0,
     now,
     now,

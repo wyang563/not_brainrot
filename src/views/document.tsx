@@ -39,7 +39,7 @@ export function PageDocument({
           {includeAppScript && (
             <script>
               {raw(
-                `try{if(localStorage.getItem('nr-magnetic')==='on'){var d=document.documentElement.classList;d.add('feed-magnetic');if(location.pathname==='/')d.add('feed-magnetic-on')}}catch(e){}`,
+                `try{if(localStorage.getItem('nr-magnetic')!=='off'){var d=document.documentElement.classList;d.add('feed-magnetic');if(location.pathname==='/')d.add('feed-magnetic-on')}}catch(e){}`,
               )}
             </script>
           )}

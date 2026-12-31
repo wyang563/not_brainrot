@@ -18,6 +18,7 @@ function item(input: {
   feedId: string;
   topic: string;
   bucket?: string;
+  effort?: 'low' | 'medium' | 'high';
   publishedAt: string;
   sourceRank?: number | null;
 }): RecommendationItem {
@@ -27,6 +28,7 @@ function item(input: {
     publishedAt: new Date(input.publishedAt),
     sourceRank: input.sourceRank ?? null,
     bucket: input.bucket ?? input.topic,
+    effort: input.effort,
     feed: {
       name: `Feed ${input.feedId}`,
       topic: input.topic,
@@ -211,5 +213,59 @@ describe('recommendItems', () => {
     );
 
     expect(ranked.map((x) => x.id)).toEqual(['news-0', 'recent-blog', 'news-1', 'year-old']);
+  });
+
+  it('paces low, medium, and high effort tiers across the stream and avoids adjacent high-effort items', () => {
+    const now = new Date('2026-04-17T12:00:00Z');
+    const candidates: RecommendationItem[] = [
+      ...Array.from({ length: 6 }, (_, i) =>
+        item({ id: `h${i}`, feedId: `fh${i}`, topic: 'NEWS', effort: 'high', sourceRank: 0, publishedAt: '2026-04-17T11:50:00Z' })),
+      ...Array.from({ length: 6 }, (_, i) =>
+        item({ id: `m${i}`, feedId: `fm${i}`, topic: 'NEWS', effort: 'medium', sourceRank: 0, publishedAt: '2026-04-17T11:40:00Z' })),
+      ...Array.from({ length: 6 }, (_, i) =>
+        item({ id: `l${i}`, feedId: `fl${i}`, topic: 'NEWS', effort: 'low', sourceRank: 0, publishedAt: '2026-04-17T11:30:00Z' })),
+    ];
+
+    const ranked = recommendItems(candidates, { now, applyBucketBalance: false });
+    const first8Efforts = ranked.slice(0, 8).map((x) => x.effort);
+    expect(first8Efforts).toContain('low');
+    expect(first8Efforts).toContain('medium');
+    expect(first8Efforts).toContain('high');
+    // No two high-effort items placed back-to-back while low/medium alternatives exist.
+    for (let i = 1; i < 12; i += 1) {
+      expect(ranked[i - 1].effort === 'high' && ranked[i].effort === 'high').toBe(false);
+    }
+  });
+
+  it('does not double-count recency when sourceRank is null', () => {
+    const now = new Date('2026-04-17T12:00:00Z');
+    const ranked = recommendItems(
+      [
+        item({ id: 'ranked-0', feedId: 'f1', topic: 'NEWS', sourceRank: 0, publishedAt: '2026-04-15T12:00:00Z' }),
+        item({ id: 'unranked-fresh', feedId: 'f2', topic: 'NEWS', sourceRank: null, publishedAt: '2026-04-17T11:55:00Z' }),
+      ],
+      { now, applyBucketBalance: false },
+    );
+    // ranked-0 gets popularity 1.0 (0.60); unranked-fresh gets neutral 0.5 (0.30) + recency 1.0 (0.15) = 0.45.
+    expect(ranked.map((x) => x.id)).toEqual(['ranked-0', 'unranked-fresh']);
+  });
+
+  it('returns an exact prefix when limit is set, keeping infinite-scroll pages consistent', () => {
+    const now = new Date('2026-04-17T12:00:00Z');
+    const candidates = Array.from({ length: 30 }, (_, i) =>
+      item({
+        id: `i${i}`,
+        feedId: `f${i % 10}`,
+        topic: i % 2 === 0 ? 'NEWS' : 'TECHNOLOGY',
+        effort: (['low', 'medium', 'high'] as const)[i % 3],
+        sourceRank: Math.floor(i / 10),
+        publishedAt: new Date(now.getTime() - i * 3_600_000).toISOString(),
+      }));
+
+    const full = recommendItems(candidates, { now, seed: 42 }).map((x) => x.id);
+    const page1 = recommendItems(candidates, { now, seed: 42, limit: 10 }).map((x) => x.id);
+    const page2 = recommendItems(candidates, { now, seed: 42, limit: 20 }).map((x) => x.id);
+    expect(page1).toEqual(full.slice(0, 10));
+    expect(page2).toEqual(full.slice(0, 20));
   });
 });

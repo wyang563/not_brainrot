@@ -1,3 +1,6 @@
+import { DEFAULT_FEED_EFFORT, EFFORT_TARGET_SHARES } from './constants';
+import type { FeedEffort } from './types';
+
 export interface RecommendationFeed {
   name: string;
   topic: string;
@@ -10,6 +13,8 @@ export interface RecommendationItem {
   sourceRank?: number | null;
   /** What Hot balances: 'YOUTUBE', 'REDDIT', or a topic slug. */
   bucket: string;
+  /** Feed-level effort tier; defaults to 'medium' when omitted. */
+  effort?: FeedEffort;
   feed: RecommendationFeed;
 }
 
@@ -30,6 +35,13 @@ export interface RecommendOptions {
   softBalanceStrength?: number;
   targetBlend?: number;
   applyBucketBalance?: boolean;
+  /** Soft pacing strength across low/medium/high effort tiers (no-op when only 1 tier exists). */
+  effortBalanceStrength?: number;
+  effortTargetShares?: Partial<Record<FeedEffort, number>>;
+  /** Extra penalty for placing two high-effort items back-to-back. */
+  adjacentHighPenalty?: number;
+  /** Stop greedy diversification once this many items have been placed. */
+  limit?: number;
   /** Seeds the per-item noise; without it there is no noise. */
   seed?: number;
   /** How much the noise moves each score (default 0.07). */
@@ -49,10 +61,13 @@ const DEFAULT_WEIGHTS: RecommendationWeights = {
 
 const RECENCY_HALF_LIFE_HOURS = 36;
 const POPULARITY_RANK_HALF_LIFE = 4;
+const DEFAULT_POPULARITY_FALLBACK = 0.5;
 const DEFAULT_TOPIC_AFFINITY = 0.5;
 const DEFAULT_FEED_REPEAT_PENALTY = 0.2;
 const DEFAULT_BALANCE_STRENGTH = 1;
 const DEFAULT_TARGET_BLEND = 0.3;
+const DEFAULT_EFFORT_BALANCE_STRENGTH = 0.6;
+const DEFAULT_ADJACENT_HIGH_PENALTY = 0.15;
 const STALE_AFTER_DAYS = 60;
 const STALE_HALF_LIFE_DAYS = 30;
 const DEFAULT_STALE_PENALTY = 0.5;
@@ -77,12 +92,12 @@ function staleness(item: RecommendationItem, now: Date): number {
   return daysPast <= 0 ? 0 : 1 - Math.exp(-(Math.LN2 / STALE_HALF_LIFE_DAYS) * daysPast);
 }
 
-function popularityScore(item: RecommendationItem, now: Date): number {
+function popularityScore(item: RecommendationItem): number {
   if (typeof item.sourceRank === 'number' && Number.isFinite(item.sourceRank) && item.sourceRank >= 0) {
     const decay = Math.LN2 / POPULARITY_RANK_HALF_LIFE;
     return Math.exp(-decay * item.sourceRank);
   }
-  return recencyScore(item, now);
+  return DEFAULT_POPULARITY_FALLBACK;
 }
 
 function topicAffinityByTopic(
@@ -139,16 +154,25 @@ function compareItems(a: RecommendationItem, b: RecommendationItem): number {
   return a.id.localeCompare(b.id);
 }
 
+interface EffortBalanceOptions {
+  strength: number;
+  targets: Record<FeedEffort, number>;
+  adjacentHighPenalty: number;
+}
+
 /**
  * Greedy, one position at a time: the best adjusted score wins. A feed loses `feedRepeatPenalty` for each item it
  * already has above, so the front of the list cycles through sources before any repeats. With bucket balance on, a
  * bucket also loses `strength × (projected share − target share)` once it is over its target. The target leans to an
  * equal share per bucket (`targetBlend` of the observed share), so a bucket with few feeds still gets front slots.
+ * When multiple effort tiers are present, the same soft-share pacing balances low/medium/high across infinite scroll.
  */
 function diversify<T extends RecommendationItem>(
   scored: ScoredItem<T>[],
   feedRepeatPenalty: number,
   bucketBalance: { strength: number; targetBlend: number } | null,
+  effortBalance: EffortBalanceOptions | null,
+  limit?: number,
 ): T[] {
   const buckets = scored.map((entry) => entry.item.bucket);
   const uniqueBuckets = [...new Set(buckets)];
@@ -164,12 +188,25 @@ function diversify<T extends RecommendationItem>(
     }
   }
 
+  const uniqueEfforts = [...new Set(scored.map((entry) => entry.item.effort ?? DEFAULT_FEED_EFFORT))];
+  const applyEffortBalance = Boolean(effortBalance && effortBalance.strength > 0 && uniqueEfforts.length > 1);
+  const targetShareByEffort: Partial<Record<FeedEffort, number>> = {};
+  if (applyEffortBalance && effortBalance) {
+    const rawSum = uniqueEfforts.reduce((sum, e) => sum + Math.max(0, effortBalance.targets[e] ?? 0), 0);
+    for (const effort of uniqueEfforts) {
+      targetShareByEffort[effort] = rawSum > 0 ? Math.max(0, effortBalance.targets[effort] ?? 0) / rawSum : 1 / uniqueEfforts.length;
+    }
+  }
+
   const pickedByFeed: Record<string, number> = {};
   const pickedByBucket: Record<string, number> = {};
+  const pickedByEffort: Partial<Record<FeedEffort, number>> = {};
+  let lastEffort: FeedEffort | null = null;
   const remaining = [...scored];
   const ranked: T[] = [];
+  const maxItems = limit !== undefined ? Math.min(limit, remaining.length) : remaining.length;
 
-  while (remaining.length > 0) {
+  while (remaining.length > 0 && ranked.length < maxItems) {
     const nextPosition = ranked.length + 1;
     let bestIndex = 0;
     let bestScore = Number.NEGATIVE_INFINITY;
@@ -182,6 +219,15 @@ function diversify<T extends RecommendationItem>(
         const target = targetShareByBucket[item.bucket] ?? uniform;
         adjusted -= bucketBalance.strength * Math.max(0, projectedShare - target);
       }
+      if (applyEffortBalance && effortBalance) {
+        const effort = item.effort ?? DEFAULT_FEED_EFFORT;
+        const projectedEffortShare = ((pickedByEffort[effort] ?? 0) + 1) / nextPosition;
+        const targetEffort = targetShareByEffort[effort] ?? (1 / uniqueEfforts.length);
+        adjusted -= effortBalance.strength * Math.max(0, projectedEffortShare - targetEffort);
+        if (effort === 'high' && lastEffort === 'high') {
+          adjusted -= effortBalance.adjacentHighPenalty;
+        }
+      }
 
       if (adjusted > bestScore || (adjusted === bestScore && compareItems(item, remaining[bestIndex].item) < 0)) {
         bestScore = adjusted;
@@ -190,8 +236,11 @@ function diversify<T extends RecommendationItem>(
     }
 
     const [picked] = remaining.splice(bestIndex, 1);
+    const pickedEffort = picked.item.effort ?? DEFAULT_FEED_EFFORT;
     pickedByFeed[picked.item.feedId] = (pickedByFeed[picked.item.feedId] ?? 0) + 1;
     pickedByBucket[picked.item.bucket] = (pickedByBucket[picked.item.bucket] ?? 0) + 1;
+    pickedByEffort[pickedEffort] = (pickedByEffort[pickedEffort] ?? 0) + 1;
+    lastEffort = pickedEffort;
     ranked.push(picked.item);
   }
 
@@ -232,12 +281,18 @@ export function recommendItems<T extends RecommendationItem>(
   const scored = items.map((item) => ({
     item,
     baseScore:
-      (weights.popularity * popularityScore(item, now))
+      (weights.popularity * popularityScore(item))
       + (weights.recency * recencyScore(item, now))
       + (weights.topicAffinity * (topicAffinity[item.feed.topic] ?? DEFAULT_TOPIC_AFFINITY))
       - (stalePenalty * staleness(item, now))
       + (seed === undefined ? 0 : noiseScale * gumbel(seed, item.id)),
   }));
+
+  const effortBalanceStrength = options.effortBalanceStrength ?? DEFAULT_EFFORT_BALANCE_STRENGTH;
+  const effortTargets: Record<FeedEffort, number> = {
+    ...EFFORT_TARGET_SHARES,
+    ...options.effortTargetShares,
+  };
 
   return diversify(
     scored,
@@ -248,5 +303,13 @@ export function recommendItems<T extends RecommendationItem>(
         targetBlend: options.targetBlend ?? DEFAULT_TARGET_BLEND,
       }
       : null,
+    effortBalanceStrength > 0
+      ? {
+        strength: effortBalanceStrength,
+        targets: effortTargets,
+        adjacentHighPenalty: options.adjacentHighPenalty ?? DEFAULT_ADJACENT_HIGH_PENALTY,
+      }
+      : null,
+    options.limit,
   );
 }

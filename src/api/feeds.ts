@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { getDb, cuid, type DB } from '../db';
 import { fail, ok, parseJson } from '../lib/api';
+import { DEFAULT_FEED_EFFORT } from '../lib/constants';
 import { CreateFeedSchema, isValidTopicFilter, UpdateFeedSchema } from '../lib/validations';
 import { refreshSingleFeed } from '../lib/feed-refresh';
 import { scanFollowedSubreddit } from '../lib/reddit-sidebar';
@@ -46,7 +47,7 @@ feedsApi.post('/', async (c) => {
   const parsed = await parseJson(c, CreateFeedSchema);
   if (!parsed.ok) return parsed.response;
   const db = getDb();
-  const { name, url, topics, startDate, endDate, includeShorts, recent, archive } = parsed.data;
+  const { name, url, topics, effort, startDate, endDate, includeShorts, recent, archive } = parsed.data;
 
   // Cheap checks first, so a request that fails anyway spends no YouTube quota on a handle lookup.
   const unknown = findUnknownTopics(topics);
@@ -82,14 +83,15 @@ feedsApi.post('/', async (c) => {
   const now = Date.now();
   db.transaction(() => {
     db.prepare(
-      `INSERT INTO "Feed" ("id", "name", "url", "sourceKind", "isActive", "fetchErrorCount", "createdAt", "updatedAt",
+      `INSERT INTO "Feed" ("id", "name", "url", "sourceKind", "effort", "isActive", "fetchErrorCount", "createdAt", "updatedAt",
          "publishedAfter", "publishedBefore", "includeShorts", "showRecent", "showArchive")
-       VALUES (?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       name,
       feedUrl,
       sourceKind,
+      effort ?? DEFAULT_FEED_EFFORT,
       now,
       now,
       options?.publishedAfter ?? null,
@@ -121,7 +123,7 @@ feedsApi.patch('/:id', async (c) => {
   const row = db.prepare('SELECT * FROM "Feed" WHERE "id" = ? AND discovery = 0').get(id) as FeedRow | undefined;
   if (!row) return fail(c, 'Feed not found', 'NOT_FOUND', 404);
 
-  const { topics, name, isActive, url, startDate, endDate, includeShorts, recent, archive } = parsed.data;
+  const { topics, name, effort, isActive, url, startDate, endDate, includeShorts, recent, archive } = parsed.data;
   if (topics) {
     const unknown = findUnknownTopics(topics);
     if (unknown.length > 0) return fail(c, unknownTopicsMessage(unknown), 'VALIDATION_ERROR', 400);
@@ -174,6 +176,10 @@ feedsApi.patch('/:id', async (c) => {
     if (name !== undefined) {
       sets.push('"name" = ?');
       args.push(name);
+    }
+    if (effort !== undefined) {
+      sets.push('"effort" = ?');
+      args.push(effort);
     }
     if (isActive !== undefined) {
       sets.push('"isActive" = ?');
