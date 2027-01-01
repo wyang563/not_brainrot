@@ -586,7 +586,8 @@ describe('Instagram feed API, refresh orchestration, media proxy, and cards', ()
     expect(html).toContain('ig-stage');
     expect(html).toContain('data-testid="instagram-reel-box"');
     expect(html).toContain('data-ig-video="/_ig/video/CxCardTest1"');
-    expect(html).toContain('poster="/_ig/poster/CxCardTest1.webp"');
+    expect(html).toContain('data-ig-poster="/_ig/poster/CxCardTest1.webp"');
+    expect(html).toContain('src="/_ig/poster/CxCardTest1.webp"');
     expect(html).toContain('0:34');
     expect(html).toContain('Kickflip down the stairs');
     expect(html).not.toContain('Longer description line that should stay hidden on Reel cards.');

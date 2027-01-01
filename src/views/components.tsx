@@ -341,9 +341,10 @@ function InstagramReelFacade({ media, title }: { media: InstagramMedia; title: s
         data-testid="instagram-reel-box"
         data-ig-shortcode={media.shortcode}
         data-ig-video={video}
+        data-ig-poster={poster}
         data-ig-embed={embed}
       >
-        <video class="ig-vid" muted playsinline loop preload="none" poster={poster}></video>
+        <img class="ig-poster" src={poster} alt="" loading="lazy" decoding="async" />
         <button
           type="button"
           data-act="ig-toggle"

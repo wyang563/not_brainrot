@@ -10,6 +10,7 @@ interface YTPlayer {
   playVideo(): void;
   pauseVideo(): void;
   mute(): void;
+  unMute(): void;
   isMuted(): boolean;
   getCurrentTime(): number;
   getVideoData(): { video_id: string };
@@ -20,7 +21,7 @@ interface YTPlayerOptions {
   videoId: string;
   width: string;
   height: string;
-  playerVars: { autoplay: 1; mute: 1; playsinline: 1; rel: 0; start: number; origin: string };
+  playerVars: { autoplay: 1; mute: 0 | 1; playsinline: 1; rel: 0; start: number; origin: string };
   events: {
     onReady(): void;
     onError(): void;
@@ -37,11 +38,49 @@ declare global {
 
 const FLIP_KEY = 'nr-yt-flip';
 const AUTOPLAY_KEY = 'nr-autoplay'; // localStorage: 'off' when switched off; absent means on
+const MUTED_KEY = 'nr-video-muted'; // localStorage: '0' unmuted, '1' muted; absent defaults to muted until user toggles
 const AUTOPLAY_SETTLE_MS = 100; // scrolling must rest this long before a video starts (or fire scrollend)
 // A glide after the finger lifts that has slowed below GLIDE_PX_PER_MS for GLIDE_MS picks before it fully stops.
 const GLIDE_PX_PER_MS = 0.25;
 const GLIDE_MS = 120;
 const PLAYER_TIMEOUT_MS = 5_000; // the API and its player must be ready by then, or this page uses per-card players
+const YT_MUTE_POLL_MS = 500;
+const YT_MUTE_SYNC_TIMEOUT_MS = 1_000;
+
+function readMutePref(): { muted: boolean; explicit: boolean } {
+  try {
+    const raw = localStorage.getItem(MUTED_KEY);
+    if (raw === '0') return { muted: false, explicit: true };
+    if (raw === '1') return { muted: true, explicit: true };
+  } catch {
+    // Storage can be unavailable in private browsing.
+  }
+  return { muted: true, explicit: false };
+}
+
+let { muted: preferredMuted, explicit: hasExplicitMutePref } = readMutePref();
+
+function setPreferredMuted(muted: boolean): void {
+  preferredMuted = muted;
+  hasExplicitMutePref = true;
+  try {
+    localStorage.setItem(MUTED_KEY, muted ? '1' : '0');
+  } catch {
+    // Storage can be unavailable in private browsing.
+  }
+}
+
+/**
+ * Desired mute state for starting a video: autoplay always follows the shared preference; an explicit tap starts
+ * unmuted (and remembers it) on first use before the user has explicitly chosen, otherwise follows the shared state.
+ */
+function desiredMuted(autoplayed: boolean): boolean {
+  if (!autoplayed && !hasExplicitMutePref) {
+    setPreferredMuted(false);
+    return false;
+  }
+  return preferredMuted;
+}
 
 let autoplayOn = localStorage.getItem(AUTOPLAY_KEY) !== 'off';
 /**
@@ -59,9 +98,17 @@ let currentIg: {
   video: HTMLVideoElement;
   autoplayed: boolean;
 } | null = null;
+// One shared <video> element reused across Instagram Reel cards so unmuting once unlocks audio across Reels on iOS.
+let igVideo: HTMLVideoElement | null = null;
+let igPlaySeq = 0;
 let mode: 'idle' | 'loading' | 'api' | 'frames' = 'idle';
 let yt: YTPlayer | null = null;
 let ytReady = false; // the player's onReady fired; before it, its methods don't exist
+let ytExpectedMuted: boolean | null = null; // last mute state we applied to YT; divergence means user clicked YouTube's button
+let ytPendingMute: boolean | null = null; // target mute state awaiting YouTube's async infoDelivery confirmation
+let ytSyncIgnoreUntil = 0;
+let ytMutePollTimer = 0;
+let applyingRvidMute = false;
 let stage: HTMLElement | null = null;
 let layer: HTMLElement | null = null;
 let landscape: { opener: HTMLButtonElement; top: number } | null = null;
@@ -86,6 +133,22 @@ let slowSince = 0; // when the glide went below GLIDE_PX_PER_MS (0: it hasn't)
 let timing: { id: string; at: number; wait: number } | null = null;
 
 const navBar = () => document.querySelector<HTMLElement>('[data-testid="nav-bar"]');
+
+function isMagneticMode(): boolean {
+  return document.documentElement.classList.contains('feed-magnetic-on');
+}
+
+function isPlayableInCurrentMode(el: Element): boolean {
+  if (!isMagneticMode()) return true;
+  const card = el.closest<HTMLElement>('[data-testid="feed-card"]');
+  return !card || card.dataset.magActive === 'true';
+}
+
+function pauseRedditVideosOutside(activeCard: HTMLElement | null): void {
+  for (const video of document.querySelectorAll<HTMLVideoElement>('#app video.rvid')) {
+    if (!video.paused && (!activeCard || !activeCard.contains(video))) video.pause();
+  }
+}
 
 // The API host and temporary iframe are siblings. Moving a live iframe between the feed
 // and a fullscreen container would reload it, and a card's clip-path would crop it.
@@ -113,7 +176,7 @@ function playerStage(): HTMLElement {
 /** Expand the playing frame in place, or start this thumbnail in the tap gesture. */
 export function openLandscape(opener: HTMLButtonElement): boolean {
   const box = opener.closest('article')?.querySelector<HTMLElement>('.yt-box');
-  if (!box || landscape || blocked()) return false;
+  if (!box || landscape || blocked() || !isPlayableInCurrentMode(box)) return false;
   clearTimeout(settleTimer);
   if (current?.box !== box) play(box, false);
   if (!current || current.box !== box) return false;
@@ -181,6 +244,38 @@ export function initYouTube(isBlocked: () => boolean): void {
   window.addEventListener('touchstart', () => (touching = true), { passive: true });
   for (const end of ['touchend', 'touchcancel']) window.addEventListener(end, () => (touching = false), { passive: true });
   window.addEventListener('resize', placeLayer);
+  // Prevent unfocused Reddit <video class="rvid"> playback in Magnetic mode, keep one video playing at a time,
+  // and sync mute state with the shared feed video preference.
+  document.addEventListener(
+    'play',
+    (e) => {
+      const target = e.target;
+      if (!(target instanceof HTMLVideoElement) || !target.classList.contains('rvid')) return;
+      if (!isPlayableInCurrentMode(target)) {
+        target.pause();
+        return;
+      }
+      stopPlayer();
+      pauseRedditVideosOutside(target.closest<HTMLElement>('[data-testid="feed-card"]'));
+      if (hasExplicitMutePref) {
+        applyingRvidMute = true;
+        target.muted = preferredMuted;
+        applyingRvidMute = false;
+      }
+    },
+    true,
+  );
+  document.addEventListener(
+    'volumechange',
+    (e) => {
+      if (applyingRvidMute) return;
+      const target = e.target;
+      if (!(target instanceof HTMLVideoElement) || !target.classList.contains('rvid')) return;
+      if (target.paused && target.currentTime === 0) return;
+      setPreferredMuted(target.muted || target.volume === 0);
+    },
+    true,
+  );
   // A size change can bring a box into frame without a scroll (More/Less, images above it).
   new ResizeObserver(() => {
     placeLayer();
@@ -273,57 +368,85 @@ export function toggleAutoplay(): void {
 export function tapVideo(btn: HTMLElement): void {
   clearTimeout(settleTimer);
   const box = btn.closest<HTMLElement>('.yt-box');
-  if (box) play(box, false);
+  if (box && isPlayableInCurrentMode(box)) play(box, false);
 }
 
-function syncInstagramMuteButton(box: HTMLElement, video: HTMLVideoElement, show: boolean): void {
+function syncInstagramMuteButton(box: HTMLElement, muted: boolean, show: boolean): void {
   const btn = box.querySelector<HTMLButtonElement>('[data-act="ig-mute"]');
   if (!btn) return;
   btn.hidden = !show;
-  btn.setAttribute('aria-pressed', String(video.muted));
-  btn.setAttribute('aria-label', video.muted ? 'Unmute Reel' : 'Mute Reel');
+  btn.setAttribute('aria-pressed', String(muted));
+  btn.setAttribute('aria-label', muted ? 'Unmute Reel' : 'Mute Reel');
+}
+
+function ensureIgVideo(): HTMLVideoElement {
+  if (igVideo) return igVideo;
+  const video = document.createElement('video');
+  video.className = 'ig-vid';
+  video.playsInline = true;
+  video.loop = true;
+  video.preload = 'auto';
+  video.muted = preferredMuted;
+  video.setAttribute('playsinline', '');
+  video.setAttribute('webkit-playsinline', '');
+  video.addEventListener('error', () => {
+    if (!currentIg || !video.getAttribute('src')) return;
+    const failedBox = currentIg.box;
+    failedBox.classList.add('ig-failed');
+    stopInstagram();
+  });
+  igVideo = video;
+  return video;
 }
 
 function stopInstagram(): void {
   if (!currentIg) return;
   const { box, video } = currentIg;
   currentIg = null;
+  igPlaySeq++;
   video.pause();
+  if (video.parentElement === box) video.remove();
   box.classList.remove('ig-playing');
-  syncInstagramMuteButton(box, video, false);
+  syncInstagramMuteButton(box, true, false);
 }
 
 function playInstagram(box: HTMLElement, autoplayed: boolean): void {
   if (box.classList.contains('ig-failed') || box.classList.contains('ig-embedded')) return;
-  const video = box.querySelector<HTMLVideoElement>('.ig-vid');
+  if (!isPlayableInCurrentMode(box)) return;
   const src = box.dataset.igVideo;
-  if (!video || !src) return;
+  if (!src) return;
   stopPlayer();
-  if (video.dataset.srcLoaded !== '1') {
-    video.dataset.srcLoaded = '1';
-    video.addEventListener(
-      'error',
-      () => {
-        box.classList.add('ig-failed');
-        if (currentIg?.box === box) stopInstagram();
-      },
-      { once: true },
-    );
+  const video = ensureIgVideo();
+  const overlay = box.querySelector('.ig-overlay');
+  if (video.parentElement !== box) {
+    if (overlay) box.insertBefore(video, overlay);
+    else box.prepend(video);
+  }
+  if (video.dataset.igSrc !== src) {
+    video.dataset.igSrc = src;
+    video.poster = box.dataset.igPoster ?? '';
     video.src = src;
   }
-  video.muted = autoplayed;
+  const wantMuted = desiredMuted(autoplayed);
+  video.muted = wantMuted;
   box.classList.add('ig-playing');
-  syncInstagramMuteButton(box, video, true);
+  syncInstagramMuteButton(box, wantMuted, true);
   currentIg = { box, video, autoplayed };
+  const seq = ++igPlaySeq;
   const attempt = video.play();
   if (attempt && typeof attempt.catch === 'function') {
-    attempt.catch(() => {
-      if (currentIg?.box !== box) return;
+    attempt.catch((err) => {
+      if (seq !== igPlaySeq || currentIg?.box !== box) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       if (!video.muted) {
+        // Browser blocked unmuted autoplay (e.g., cold load before first tap): fall back to muted without
+        // overwriting the user's persisted preference.
         video.muted = true;
-        syncInstagramMuteButton(box, video, true);
-        void video.play().catch(() => {
-          if (currentIg?.box === box) stopInstagram();
+        syncInstagramMuteButton(box, true, true);
+        void video.play().catch((retryErr) => {
+          if (seq !== igPlaySeq || currentIg?.box !== box) return;
+          if (retryErr instanceof DOMException && retryErr.name === 'AbortError') return;
+          stopInstagram();
         });
       } else {
         stopInstagram();
@@ -332,20 +455,23 @@ function playInstagram(box: HTMLElement, autoplayed: boolean): void {
   }
 }
 
-/** Tap on an Instagram Reel: start unmuted, unmute an autoplayed Reel in place, or pause an unmuted one. */
+/** Tap on an Instagram Reel: unmute an autoplayed muted Reel, pause an unmuted one, or start a stopped Reel. */
 export function tapInstagram(btn: HTMLElement): void {
   clearTimeout(settleTimer);
   const box = btn.closest<HTMLElement>('.ig-box');
-  if (!box) return;
+  if (!box || !isPlayableInCurrentMode(box)) return;
   if (currentIg?.box === box) {
     if (currentIg.video.paused) {
+      const wantMuted = desiredMuted(false);
+      currentIg.video.muted = wantMuted;
       box.classList.add('ig-playing');
-      syncInstagramMuteButton(box, currentIg.video, true);
+      syncInstagramMuteButton(box, wantMuted, true);
       void currentIg.video.play().catch(() => stopInstagram());
     } else if (currentIg.video.muted) {
+      setPreferredMuted(false);
       currentIg.video.muted = false;
       currentIg.autoplayed = false;
-      syncInstagramMuteButton(box, currentIg.video, true);
+      syncInstagramMuteButton(box, false, true);
     } else {
       stopInstagram();
     }
@@ -357,20 +483,22 @@ export function tapInstagram(btn: HTMLElement): void {
 /** Tap on the corner mute/unmute button of an Instagram Reel. */
 export function toggleInstagramMute(btn: HTMLElement): void {
   const box = btn.closest<HTMLElement>('.ig-box');
-  const video = box?.querySelector<HTMLVideoElement>('.ig-vid');
-  if (!box || !video) return;
-  video.muted = !video.muted;
-  if (currentIg?.box === box && !video.muted) currentIg.autoplayed = false;
-  syncInstagramMuteButton(box, video, true);
+  if (!box || currentIg?.box !== box) return;
+  const { video } = currentIg;
+  const nextMuted = !video.muted;
+  video.muted = nextMuted;
+  setPreferredMuted(nextMuted);
+  if (!nextMuted) currentIg.autoplayed = false;
+  syncInstagramMuteButton(box, nextMuted, true);
 }
 
 /** Fallback: load Instagram's /embed/ iframe inline when a Reel stream fails or came from a plain link. */
 export function loadInstagramEmbed(btn: HTMLElement): void {
   clearTimeout(settleTimer);
-  stopPlayer();
   const container = btn.closest<HTMLElement>('.ig-box, .ig-embed-wrap');
   const embedUrl = btn.dataset.igEmbed ?? container?.dataset.igEmbed;
-  if (!container || !embedUrl) return;
+  if (!container || !embedUrl || !isPlayableInCurrentMode(container)) return;
+  stopPlayer();
   container.classList.remove('ig-failed', 'ig-playing');
   container.classList.add('ig-embedded');
   const iframe = document.createElement('iframe');
@@ -383,6 +511,53 @@ export function loadInstagramEmbed(btn: HTMLElement): void {
   container.replaceChildren(iframe);
 }
 
+/** Apply a mute state to the YouTube layer player without letting async postMessage lag clobber preferredMuted. */
+function applyYouTubeMute(muted: boolean): void {
+  if (!yt || !ytReady) return;
+  ytExpectedMuted = muted;
+  if (muted) yt.mute();
+  else yt.unMute();
+  if (yt.isMuted() !== muted) {
+    ytPendingMute = muted;
+    ytSyncIgnoreUntil = performance.now() + YT_MUTE_SYNC_TIMEOUT_MS;
+  } else {
+    ytPendingMute = null;
+    ytSyncIgnoreUntil = 0;
+  }
+}
+
+/** Capture mute/unmute toggles made inside YouTube's iframe controls into the shared persisted preference. */
+function syncFromYouTubeMute(): void {
+  if (!yt || !ytReady || !current || current.fallback || ytExpectedMuted === null) return;
+  const actual = yt.isMuted();
+  if (ytPendingMute !== null) {
+    if (actual === ytPendingMute) {
+      ytPendingMute = null;
+      ytSyncIgnoreUntil = 0;
+    } else if (performance.now() >= ytSyncIgnoreUntil) {
+      ytExpectedMuted = actual;
+      ytPendingMute = null;
+      ytSyncIgnoreUntil = 0;
+    }
+    return;
+  }
+  if (actual !== ytExpectedMuted) {
+    ytExpectedMuted = actual;
+    setPreferredMuted(actual);
+  }
+}
+
+function startYouTubeMutePoll(): void {
+  stopYouTubeMutePoll();
+  ytMutePollTimer = window.setInterval(syncFromYouTubeMute, YT_MUTE_POLL_MS);
+}
+
+function stopYouTubeMutePoll(): void {
+  if (!ytMutePollTimer) return;
+  clearInterval(ytMutePollTimer);
+  ytMutePollTimer = 0;
+}
+
 /**
  * Stop the video wherever it plays: a per-card frame goes; the layer is paused (once ready) and hidden, its
  * position kept. A video still waiting for the API is just forgotten.
@@ -393,6 +568,8 @@ export function stopPlayer(): void {
   if (current.fallback) {
     current.fallback.remove();
   } else {
+    syncFromYouTubeMute();
+    stopYouTubeMutePoll();
     savePosition();
     if (yt && ytReady) yt.pauseVideo();
     if (layer) layer.hidden = true;
@@ -407,6 +584,19 @@ export function stopPlayerIn(el: Element): void {
   if ((current && el.contains(current.box)) || (currentIg && el.contains(currentIg.box))) stopPlayer();
 }
 
+/**
+ * Called by Magnetic mode whenever the focused card changes: immediately stops any video outside the newly
+ * focused card (YouTube, Instagram, or Reddit <video>), then schedules autoplay for the focused card.
+ */
+export function syncMagneticVideo(activeCard: HTMLElement | null): void {
+  if (!isMagneticMode()) return;
+  if (landscape) return;
+  if (current && (!activeCard || !activeCard.contains(current.box))) stopPlayer();
+  if (currentIg && (!activeCard || !activeCard.contains(currentIg.box))) stopPlayer();
+  pauseRedditVideosOutside(activeCard);
+  scheduleAutoplay();
+}
+
 /** Whether a video is playing or waiting to (a stale-view swap then waits: the user is watching). */
 export function playerLive(): boolean {
   return current !== null || currentIg !== null;
@@ -416,8 +606,9 @@ export function playerLive(): boolean {
 
 /**
  * The settle timer's (and scrollend's, and a slow glide's) work. Re-place the layer first (a box skipped by
- * content-visibility may have moved). Then, with autoplay on and nothing held, hidden or blocked: of the boxes at
- * least half visible under the nav (YouTube's rule), the one nearest the centre plays, unless the video is already
+ * content-visibility may have moved). Then, with autoplay on and nothing held, hidden or blocked: in Magnetic
+ * mode only a video inside the focused card (`data-mag-active="true"`) may play; otherwise, of the boxes at least
+ * half visible under the nav (YouTube's rule), the one nearest the centre plays, unless the video is already
  * there; none stops the video (it scrolled away).
  */
 function autoplayPick(): void {
@@ -427,11 +618,22 @@ function autoplayPick(): void {
   const bottom = window.innerHeight;
   let best: HTMLElement | null = null;
   let bestDistance = Infinity;
-  for (const box of nearFrame) {
-    const r = box.getBoundingClientRect();
-    if (Math.min(r.bottom, bottom) - Math.max(r.top, top) < r.height / 2) continue;
-    const distance = Math.abs((r.top + r.bottom) / 2 - (top + bottom) / 2);
-    if (distance < bestDistance) [best, bestDistance] = [box, distance];
+  if (isMagneticMode()) {
+    const activeCard = document.querySelector<HTMLElement>('#app [data-testid="feed-card"][data-mag-active="true"]');
+    const box = activeCard?.querySelector<HTMLElement>('.yt-box, .ig-box') ?? null;
+    if (box) {
+      const r = box.getBoundingClientRect();
+      if (r.height > 0 && Math.min(r.bottom, bottom) - Math.max(r.top, top) >= r.height / 2) {
+        best = box;
+      }
+    }
+  } else {
+    for (const box of nearFrame) {
+      const r = box.getBoundingClientRect();
+      if (Math.min(r.bottom, bottom) - Math.max(r.top, top) < r.height / 2) continue;
+      const distance = Math.abs((r.top + r.bottom) / 2 - (top + bottom) / 2);
+      if (distance < bestDistance) [best, bestDistance] = [box, distance];
+    }
   }
   if (!best) return stopPlayer();
   if (best.classList.contains('ig-box')) {
@@ -447,6 +649,7 @@ function autoplayPick(): void {
  * (loadApi starts it, if it is still the one).
  */
 function play(box: HTMLElement, autoplayed: boolean): void {
+  if (!isPlayableInCurrentMode(box)) return;
   const id = box.querySelector<HTMLElement>('[data-act="yt"]')?.dataset.id;
   if (!id) return;
   stopPlayer();
@@ -461,12 +664,14 @@ function play(box: HTMLElement, autoplayed: boolean): void {
 
 // ---------- the per-card player (fallback) ----------
 
-/** A temporary iframe over this card's thumbnail (`mute=1` when autoplayed). */
+/** A temporary iframe over this card's thumbnail (follows the shared mute preference). */
 function playInCard(): void {
   const btn = current?.box.querySelector<HTMLElement>('[data-act="yt"]');
   if (!current || !btn) return;
+  if (!isPlayableInCurrentMode(current.box)) return stopPlayer();
+  const wantMuted = desiredMuted(current.autoplayed);
   const iframe = document.createElement('iframe');
-  iframe.src = `https://www.youtube-nocookie.com/embed/${current.id}?autoplay=1&rel=0&playsinline=1${current.autoplayed ? '&mute=1' : ''}`;
+  iframe.src = `https://www.youtube-nocookie.com/embed/${current.id}?autoplay=1&rel=0&playsinline=1&mute=${wantMuted ? '1' : '0'}`;
   iframe.title = btn.getAttribute('aria-label') ?? 'YouTube video';
   iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share';
   iframe.allowFullscreen = true;
@@ -482,16 +687,22 @@ function playInCard(): void {
 
 /**
  * Lay the player over `current`'s box and play it from its saved position: create the player the first time,
- * later `loadVideoById` (which keeps the player's mute state). Nothing is drawn over the player (YouTube's rules).
+ * later apply the shared mute state and call `loadVideoById`. Nothing is drawn over the player (YouTube's rules).
  */
 function playInLayer(): void {
   if (!current) return;
+  if (!isPlayableInCurrentMode(current.box)) return stopPlayer();
   playerStage().hidden = false;
   layer!.hidden = false;
   placeLayer();
   const start = resumeAt.get(current.id) ?? 0;
-  if (!yt) createPlayer(start);
-  else if (ytReady) yt.loadVideoById({ videoId: current.id, startSeconds: start });
+  const wantMuted = desiredMuted(current.autoplayed);
+  if (!yt) createPlayer(start, wantMuted);
+  else if (ytReady) {
+    applyYouTubeMute(wantMuted);
+    yt.loadVideoById({ videoId: current.id, startSeconds: start });
+    startYouTubeMutePoll();
+  }
   // created but not ready yet: onReady loads `current`
 }
 
@@ -530,10 +741,10 @@ function fallBack(): void {
 }
 
 /**
- * The page's one YT.Player, inside the layer: youtube-nocookie host, muted autoplay inline (iOS), our origin for
- * the API's messages.
+ * The page's one YT.Player, inside the layer: youtube-nocookie host, inline autoplay following the shared mute
+ * preference, our origin for the API's messages.
  */
-function createPlayer(start: number): void {
+function createPlayer(start: number, initialMuted: boolean): void {
   if (!current || !layer || !window.YT) return;
   const created = current.id;
   const target = document.createElement('div');
@@ -543,16 +754,21 @@ function createPlayer(start: number): void {
     videoId: created,
     width: '100%',
     height: '100%',
-    playerVars: { autoplay: 1, mute: 1, playsinline: 1, rel: 0, start, origin: location.origin },
+    playerVars: { autoplay: 1, mute: initialMuted ? 1 : 0, playsinline: 1, rel: 0, start, origin: location.origin },
     events: {
       onReady: () => {
         ytReady = true;
         if (mode === 'frames') return player.pauseVideo(); // timed out meanwhile
-        if (!current || current.fallback) return player.pauseVideo();
+        if (!current || current.fallback || !isPlayableInCurrentMode(current.box)) return player.pauseVideo();
+        const wantMuted = desiredMuted(current.autoplayed);
+        ytExpectedMuted = player.isMuted();
+        if (ytExpectedMuted !== wantMuted) applyYouTubeMute(wantMuted);
         if (current.id !== created) player.loadVideoById({ videoId: current.id, startSeconds: resumeAt.get(current.id) ?? 0 });
+        startYouTubeMutePoll();
       },
       onError: onPlayerError,
       onStateChange: (e) => {
+        syncFromYouTubeMute();
         // 1: playing. Read with Safari's Web Inspector: is the lag our wait or YouTube's start?
         if (e.data !== 1 || !current || current.fallback || timing?.id !== current.id) return;
         console.info(`[yt] ${current.id}: ${timing.wait} ms after the last scroll, playing ${Math.round(performance.now() - timing.at)} ms later`);
@@ -576,12 +792,12 @@ function onPlayerError(): void {
 }
 
 /**
- * iOS refused to play with sound: mute and play (the user unmutes again). Already muted (Low Power Mode): leave
- * YouTube's play button showing.
+ * iOS refused to play with sound: mute and play without overwriting the user's persisted preference. Already muted
+ * (Low Power Mode): leave YouTube's play button showing.
  */
 function onAutoplayBlocked(): void {
-  if (yt && ytReady && !yt.isMuted()) {
-    yt.mute();
+  if (yt && ytReady && current && isPlayableInCurrentMode(current.box) && !yt.isMuted()) {
+    applyYouTubeMute(true);
     yt.playVideo();
   }
 }

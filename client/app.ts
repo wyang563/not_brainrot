@@ -4,7 +4,8 @@
 
 import {
   closeLandscape, flipLandscape, holdAutoplay, initYouTube, loadInstagramEmbed, openLandscape, playerLive,
-  scheduleAutoplay, stopPlayer, stopPlayerIn, tapInstagram, tapVideo, toggleAutoplay, toggleInstagramMute, watchVideos,
+  scheduleAutoplay, stopPlayer, stopPlayerIn, syncMagneticVideo, tapInstagram, tapVideo, toggleAutoplay,
+  toggleInstagramMute, watchVideos,
 } from './youtube';
 import { maybeBackgroundSyncLocation } from './led-location';
 import {
@@ -501,6 +502,7 @@ function setMagneticActive(idx: number) {
   if (!total) {
     magActiveIdx = -1;
     onMagneticCardActive(null);
+    syncMagneticVideo(null);
     renderMagneticRail(0, 0);
     return;
   }
@@ -515,6 +517,7 @@ function setMagneticActive(idx: number) {
     else if (magCards[i].dataset.magActive) delete magCards[i].dataset.magActive;
   }
   onMagneticCardActive(magCards[clamped]);
+  if (changed) syncMagneticVideo(magCards[clamped]);
   renderMagneticRail(clamped, total);
   if (magPoolActive) {
     if (changed) paceTracker.onCardActive(clamped, Date.now());
