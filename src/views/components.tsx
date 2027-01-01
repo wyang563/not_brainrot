@@ -393,7 +393,13 @@ function InstagramEmbedPrompt({ shortcode }: { shortcode: string }) {
 
 /** A post's images as on Reddit: one full width, or a gallery strip that swipes, with an "i / n" counter below it. */
 function RedditImages({ images }: { images: string[] }) {
-  if (images.length === 1) return <img class="rimg" src={shrunkImageSrc(images[0])} loading="lazy" decoding="async" alt="" />;
+  if (images.length === 1) {
+    return (
+      <div class="rmedia">
+        <img class="rimg" src={shrunkImageSrc(images[0])} loading="lazy" decoding="async" alt="" />
+      </div>
+    );
+  }
   return (
     <>
       <div class="gal">
@@ -573,14 +579,16 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
           </button>
         )}
         {media?.video ? (
-          <video
-            class="rvid"
-            controls
-            playsinline
-            preload="none"
-            poster={media.video.poster ? shrunkImageSrc(media.video.poster) : undefined}
-            src={media.video.src}
-          ></video>
+          <div class="rmedia">
+            <video
+              class="rvid"
+              controls
+              playsinline
+              preload="none"
+              poster={media.video.poster ? shrunkImageSrc(media.video.poster) : undefined}
+              src={media.video.src}
+            ></video>
+          </div>
         ) : media?.images.length ? (
           <RedditImages images={media.images} />
         ) : instagram ? (

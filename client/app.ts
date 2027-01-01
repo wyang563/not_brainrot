@@ -574,20 +574,25 @@ function stepMagnetic(delta: number) {
   setMagneticActive(next);
 }
 
-function updateMagneticNav() {
+function updateNavFrame() {
   const root = document.documentElement;
-  if (!root.classList.contains('feed-magnetic-on')) return;
   const nav = $('[data-testid="nav-bar"]');
   if (!nav) return;
   const rectH = nav.getBoundingClientRect().height;
   const padTop = parseFloat(getComputedStyle(nav).paddingTop) || 0;
   const totalH = Math.ceil(rectH);
   const innerH = Math.ceil(rectH - padTop);
-  if (totalH > 0) root.style.setProperty('--mag-nav', `${totalH}px`);
-  if (innerH > 0) root.style.setProperty('--mag-nav-inner', `${innerH}px`);
+  if (totalH > 0) {
+    root.style.setProperty('--nav-h', `${totalH}px`);
+    root.style.setProperty('--mag-nav', `${totalH}px`);
+  }
+  if (innerH > 0) {
+    root.style.setProperty('--nav-inner-h', `${innerH}px`);
+    root.style.setProperty('--mag-nav-inner', `${innerH}px`);
+  }
 }
 
-function observeMagneticNav(active: boolean) {
+function observeNavFrame(active: boolean) {
   const nav = active ? $('[data-testid="nav-bar"]') : null;
   if (nav === magNavEl) return;
   magNavObserver?.disconnect();
@@ -595,7 +600,7 @@ function observeMagneticNav(active: boolean) {
   if (!nav || typeof ResizeObserver === 'undefined') return;
   if (!magNavObserver) {
     magNavObserver = new ResizeObserver(() => {
-      updateMagneticNav();
+      updateNavFrame();
       scheduleMagneticUpdate();
     });
   }
@@ -612,22 +617,28 @@ function syncMagnetic() {
   const root = document.documentElement;
   root.classList.toggle('feed-magnetic', magneticOn);
   const feedView = $('[data-view="feed"]', app);
+  const onFeed = Boolean(feedView);
+  if (onFeed) {
+    updateNavFrame();
+    observeNavFrame(true);
+  } else {
+    observeNavFrame(false);
+    root.style.removeProperty('--nav-h');
+    root.style.removeProperty('--nav-inner-h');
+    root.style.removeProperty('--mag-nav');
+    root.style.removeProperty('--mag-nav-inner');
+  }
   magCards = feedView && magneticOn ? $$<HTMLElement>('[data-testid="feed-card"]', feedView) : [];
   const active = magneticOn && magCards.length > 0;
   root.classList.toggle('feed-magnetic-on', active);
   if (!active) {
     magActiveIdx = -1;
     onMagneticCardActive(null);
-    observeMagneticNav(false);
-    root.style.removeProperty('--mag-nav');
-    root.style.removeProperty('--mag-nav-inner');
     for (const c of $$<HTMLElement>('[data-mag-active]', app)) delete c.dataset.magActive;
-    watchNormalPassCards(app, Boolean(feedView));
+    watchNormalPassCards(app, onFeed);
     return;
   }
   watchNormalPassCards(app, false);
-  updateMagneticNav();
-  observeMagneticNav(true);
   updateMagneticActive();
 }
 
@@ -784,7 +795,6 @@ async function cardMutation(btn: HTMLButtonElement, card: HTMLElement, kind: 'sa
 // Fetch the whole text once per item. Article excerpts are replaced in place; YouTube descriptions
 // start fully collapsed and open below the player. Both panels stay outside the card's link.
 const fullSummaries = new Map<string, string>();
-const EXPANDED_CARD_FACTOR = 3;
 
 async function toggleSummary(btn: HTMLButtonElement, card: HTMLElement) {
   const excerpt = $('.sum', card);
@@ -812,12 +822,9 @@ async function toggleSummary(btn: HTMLButtonElement, card: HTMLElement) {
         text = await res.text();
         fullSummaries.set(id, text);
       }
-      // The excerpt's space plus (factor − 1) collapsed cards, so the expanded card is at most factor × as tall.
-      const height = (el: HTMLElement) => el.getBoundingClientRect().height;
-      const cap = (excerpt ? height(excerpt) : 0) + (EXPANDED_CARD_FACTOR - 1) * height(card);
+      // CSS flexbox caps the card to --card-frame-h and scrolls .sum-full inside the remaining space.
       full = document.createElement('div');
       full.className = 'sum-full';
-      full.style.maxHeight = `${cap}px`;
       full.textContent = text;
       if (excerpt) btn.before(full);
       else btn.closest('.yt-actions')!.after(full);
@@ -2132,16 +2139,16 @@ window.addEventListener('popstate', (e) => {
   void navigate(location.href, { push: false, scroll: (e.state as { y?: number } | null)?.y ?? 0 });
 });
 
-function onMagneticViewportChange() {
+function onViewportChange() {
+  if ($('[data-view="feed"]', app)) updateNavFrame();
   if (!document.documentElement.classList.contains('feed-magnetic-on')) return;
-  updateMagneticNav();
   scheduleMagneticUpdate();
 }
 
 window.addEventListener('scroll', scheduleMagneticUpdate, { passive: true });
-window.addEventListener('resize', onMagneticViewportChange);
-window.addEventListener('pageshow', onMagneticViewportChange);
-window.visualViewport?.addEventListener('resize', onMagneticViewportChange);
+window.addEventListener('resize', onViewportChange);
+window.addEventListener('pageshow', onViewportChange);
+window.visualViewport?.addEventListener('resize', onViewportChange);
 
 // ---------- boot ----------
 

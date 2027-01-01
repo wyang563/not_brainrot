@@ -186,7 +186,7 @@ try {
   } else throw new Error('expected a second page in New mode');
 
   // A cut summary: More shows the whole text in the card, Less puts the excerpt back.
-  // The expanded card is capped at 3× its collapsed height; the rest of the text scrolls inside it.
+  // The expanded card stays capped inside the viewport frame; the rest of the text scrolls inside it.
   await page.evaluate(() => window.scrollTo(0, 0));
   const longCard = page.locator('[data-testid=feed-card]', { hasText: 'Synthetic long summary' });
   assert.match(await longCard.locator('.sum').textContent(), /word59…$/);
@@ -198,13 +198,17 @@ try {
   assert.match(await panel.textContent(), /word1499$/);
   assert.equal(await longCard.locator('.sum').isHidden(), true);
   const expanded = (await longCard.boundingBox()).height;
-  assert.ok(expanded <= collapsed * 3 + 1 && expanded > collapsed * 2.5, `collapsed ${collapsed}px, expanded ${expanded}px`);
+  const maxFrame = await page.evaluate(() => {
+    const navH = document.querySelector('[data-testid=nav-bar]')?.getBoundingClientRect().height ?? 0;
+    return window.innerHeight - navH;
+  });
+  assert.ok(expanded <= maxFrame + 2 && expanded > collapsed, `collapsed ${collapsed}px, expanded ${expanded}px, frame ${maxFrame}px`);
   assert.ok(await panel.evaluate((el) => el.scrollHeight > el.clientHeight), 'panel scrolls');
   await longCard.locator('[data-act=more]').click();
   assert.equal(await panel.isHidden(), true);
   assert.match(await longCard.locator('.sum').textContent(), /word59…$/);
   assert.equal(await longCard.locator('[data-act=more]').textContent(), 'More');
-  ok('More expands a cut summary into a scrolling panel (card ≤ 3× tall), Less collapses it');
+  ok('More expands a cut summary into a scrolling panel inside the viewport frame, Less collapses it');
 
   await page.click('[data-testid=nav-manage-link]');
   await page.waitForSelector('[data-manage-section=topics] > summary');

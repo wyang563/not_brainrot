@@ -7,6 +7,16 @@
 @tailwind utilities;
 
 html, body { height: 100%; -webkit-tap-highlight-color: transparent; }
+:root {
+  --nav-h-eff: max(var(--nav-h, 0px), calc(var(--nav-inner-h, 111px) + env(safe-area-inset-top, 0px)));
+  /* Maximum feed card height: exact remaining phone window below the sticky nav and above the home indicator. */
+  --card-frame-h: calc(100dvh - var(--nav-h-eff) - env(safe-area-inset-bottom, 0px) - 16px);
+}
+@media (min-width: 641px) {
+  :root {
+    --card-frame-h: min(calc(100dvh - var(--nav-h-eff) - 16px), 780px);
+  }
+}
 html { color-scheme: dark; @apply bg-background; -webkit-text-size-adjust: 100%; }
 body { overscroll-behavior-y: none; }
 [hidden] { display: none !important; }
@@ -78,6 +88,64 @@ button { -webkit-user-select: none; user-select: none; }
 @layer components {
   .card { background: var(--topic); padding: 2px; content-visibility: auto; contain-intrinsic-size: auto 160px; }
   .tile { @apply bg-card; padding: 7px 10px 1px; overflow-wrap: anywhere; }
+  /* Feed cards never exceed the phone viewport frame; short cards stay snug, tall content flex-shrinks or scrolls inside. */
+  .card.fc {
+    display: flex;
+    flex-direction: column;
+    max-height: var(--card-frame-h);
+  }
+  .card.fc > .tile {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: calc(var(--card-frame-h) - 4px);
+    overflow: hidden;
+  }
+  .card.fc > .tile > .meta,
+  .card.fc > .tile > .notes,
+  .card.fc > .tile > .more,
+  .card.fc > .tile > .gal-n,
+  .card.fc > .tile > .yt-box,
+  .card.fc > .tile > .yt-actions,
+  .card.fc > .tile > .ext,
+  .card.fc > .tile > .acts {
+    flex: 0 0 auto;
+  }
+  .card.fc > .tile > .more { align-self: flex-start; }
+  .card.fc > .tile > .cl {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .card.fc > .tile > .cl > .meta,
+  .card.fc > .tile > .cl > h3,
+  .card.fc > .tile > .cl > .artist,
+  .card.fc > .tile > .cl > .mcard {
+    flex: 0 0 auto;
+  }
+  .card.fc > .tile > .cl > .sum,
+  .card.fc > .tile > .cl > .rym {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .card.fc.embed > .tile > .cl {
+    flex: 0 0 auto;
+  }
+  .card.fc.embed > .tile > .cl > h3 {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .card.fc.embed > .tile > .cl > .sum {
+    max-height: 5.5em;
+  }
   /* Inset the same two-step silhouette to give the topic frame square pixel corners. */
   .card, .tile {
     clip-path: polygon(
@@ -129,8 +197,15 @@ button { -webkit-user-select: none; user-select: none; }
   .card h3 { @apply text-foreground; font-size: 16px; line-height: 1.22; letter-spacing: -.33px; font-weight: 620; }
   .sc .cl:active h3 { @apply underline; }
   .sum { @apply mt-1 whitespace-pre-line; font-size: 13.5px; line-height: 1.35; color: #b5b6bc; }
-  /* The whole summary once expanded: a panel that scrolls itself past its max-height (set by the client). */
-  .sum-full { @apply mt-1 rounded-md px-3 py-2 text-sm text-muted-foreground leading-snug whitespace-pre-line overflow-y-auto; background: hsl(0 0% 100% / .04); }
+  /* The whole summary once expanded: fills remaining space inside --card-frame-h and scrolls inside the card. */
+  .sum-full {
+    @apply mt-1 rounded-md px-3 py-2 text-sm text-muted-foreground leading-snug whitespace-pre-line overflow-y-auto;
+    background: hsl(0 0% 100% / .04);
+    flex: 1 1 auto;
+    min-height: 3.5rem;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
   .more { @apply font-pixel text-lg text-primary py-1; }
   .more:active { opacity: .6; }
   .more:disabled { @apply opacity-50; }
@@ -143,7 +218,7 @@ button { -webkit-user-select: none; user-select: none; }
   .minfo { @apply min-w-0 flex-1; }
   .mreason { @apply mt-1.5 text-xs text-primary leading-snug; }
   .mmeta { @apply mt-0.5 text-xs text-muted-foreground leading-snug; }
-  .mtracks { @apply mt-2 rounded border border-border overflow-y-auto; max-height: 196px; background: hsl(0 0% 100% / .03); }
+  .mtracks { @apply mt-2 rounded border border-border overflow-y-auto; flex: 0 1 auto; min-height: 0; max-height: 196px; overscroll-behavior-y: contain; background: hsl(0 0% 100% / .03); }
   .mtracks-empty { @apply px-2.5 py-2 text-xs text-muted-foreground; }
   .mtrack { @apply relative flex items-center gap-2 w-full px-2.5 py-1.5 text-left text-xs text-foreground border-b border-border/60 last:border-b-0 overflow-hidden; }
   .mtrack:active { @apply bg-accent; }
@@ -192,11 +267,29 @@ button { -webkit-user-select: none; user-select: none; }
     .acts button { @apply gap-1; }
   }
   .ytm img { @apply h-4 w-4 shrink-0; }
-  /* Reddit post media, shown as on Reddit: contained, never taller than most of the screen. */
-  .rimg, .rvid { @apply mt-2 block w-full bg-black object-contain; min-height: 12rem; max-height: 70dvh; }
-  .gal { @apply mt-2 flex overflow-x-auto snap-x snap-mandatory; scrollbar-width: none; }
+  /* Reddit post media: flex-shrinks cleanly inside the card's remaining viewport height without clipping actions. */
+  .rmedia {
+    @apply mt-2 flex flex-col items-center justify-center bg-black overflow-hidden;
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+  .rmedia > .rimg, .rmedia > .rvid {
+    @apply block w-full bg-black object-contain;
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 100%;
+    height: auto;
+  }
+  .rimg, .rvid { @apply mt-2 block w-full bg-black object-contain; max-height: 100%; }
+  .rmedia > .rimg, .rmedia > .rvid { margin-top: 0; }
+  .gal {
+    @apply mt-2 flex overflow-x-auto snap-x snap-mandatory bg-black;
+    flex: 0 1 auto;
+    min-height: 0;
+    scrollbar-width: none;
+  }
   .gal::-webkit-scrollbar { display: none; }
-  .gal .rimg { @apply mt-0 shrink-0 snap-center rounded-none; }
+  .gal .rimg { @apply mt-0 shrink-0 snap-center rounded-none w-full h-full max-h-full object-contain; min-height: 0; }
   .gal-n { @apply block mt-1 text-xs text-muted-foreground; }
   .ext { @apply mt-2 inline-block text-xs text-primary; }
 }
@@ -207,7 +300,7 @@ html.feed-magnetic-on {
   /* Use child scroll-margin-top instead of root scroll-padding-top: iOS Safari is unreliable with
      scroll-padding-top on html, and baking env(safe-area-inset-top) in avoids cold-start PWA clipping
      when JS measures the nav bar before iOS resolves the top safe-area inset. */
-  --mag-offset: calc(max(var(--mag-nav, 0px), var(--mag-nav-inner, 111px) + env(safe-area-inset-top, 0px)) + 8px);
+  --mag-offset: calc(var(--nav-h-eff) + 8px);
   scroll-snap-type: y mandatory;
 }
 html.feed-magnetic-on.yt-wide { scroll-snap-type: none; }
@@ -250,17 +343,9 @@ html.feed-magnetic-on [data-view='feed'] .card.fc h3 {
 html.feed-magnetic-on [data-view='feed'] .card.fc .sum {
   line-height: 1.44;
 }
-html.feed-magnetic-on [data-view='feed'] .card.fc .rimg,
-html.feed-magnetic-on [data-view='feed'] .card.fc .rvid {
-  max-height: 54dvh;
-}
 html.feed-magnetic-on [data-view='feed'] .card.fc.ig-card .ig-stage {
   margin-left: -11px;
   margin-right: -11px;
-}
-html.feed-magnetic-on [data-view='feed'] .card.fc.ig-card .ig-box {
-  max-height: calc(100dvh - var(--mag-offset) - 104px);
-  max-width: calc((100dvh - var(--mag-offset) - 104px) * 9 / 16);
 }
 html.feed-magnetic-on [data-view='feed'] .card.fc .acts {
   margin-top: 7px;
@@ -306,15 +391,20 @@ html.feed-magnetic-on [data-view='feed'] .mag-rail {
 /* YouTube's minimum player size is 200×200 (an iPhone card's 16:9 box is ~187 px tall); the thumbnail crops. */
 .yt-box { min-height: 200px; }
 
-/* Instagram Reels native player: title-only header + maximized 9:16 edge-to-edge viewing window. */
-.card.ig-card { contain-intrinsic-size: auto 720px; }
-.card.ig-card h3 {
-  display: -webkit-box;
+/* Instagram Reels native player: title-only header + maximized viewing window strictly fitted inside --card-frame-h. */
+.card.fc.ig-card {
+  height: var(--card-frame-h);
+  contain-intrinsic-size: auto 640px;
+}
+.card.fc.ig-card > .tile {
+  flex: 1 1 auto;
+}
+.card.ig-card > .tile > .cl > h3 {
   -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 .ig-stage {
+  flex: 1 1 auto;
+  min-height: 0;
   margin: 6px -10px 0;
   background: #000;
   display: flex;
@@ -327,10 +417,8 @@ html.feed-magnetic-on [data-view='feed'] .mag-rail {
   align-items: center;
   justify-content: center;
   width: 100%;
-  max-width: calc((100dvh - 150px) * 9 / 16);
-  aspect-ratio: 9 / 16;
-  max-height: calc(100dvh - 150px);
-  min-height: 320px;
+  height: 100%;
+  max-width: calc(var(--card-frame-h) * 9 / 16);
 }
 .ig-vid {
   display: block;
@@ -422,8 +510,8 @@ html.feed-magnetic-on [data-view='feed'] .mag-rail {
 }
 .ig-box.ig-failed .ig-fallback-btn { display: inline-flex; align-items: center; }
 .ig-box.ig-failed .ig-overlay { pointer-events: none; }
-.ig-box.ig-embedded { width: 100%; max-width: 100%; aspect-ratio: auto; height: min(calc(100dvh - 150px), 760px); background: #000; }
-.ig-embed-frame { display: block; width: 100%; height: 100%; border: 0; min-height: 460px; background: #fff; }
+.ig-box.ig-embedded { width: 100%; max-width: 100%; height: 100%; background: #000; }
+.ig-embed-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
 .ig-embed-btn { @apply mt-1 h-9 px-3 border border-border text-xs text-primary; }
 .yt-actions { @apply flex flex-wrap items-center gap-x-3 font-pixel text-lg text-primary; }
 .yt-actions button { min-height: 40px; }
