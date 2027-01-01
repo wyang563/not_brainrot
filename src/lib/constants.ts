@@ -64,7 +64,28 @@ export const LISTENBRAINZ_ITEMS_PER_REFRESH = 30;
 export const LISTENBRAINZ_FRESH_RELEASES_URL = 'local/listenbrainz_fresh_releases';
 export const LISTENBRAINZ_FRESH_RELEASES_ITEMS = 15;
 export const SAVED_MUSIC_FEED_URL = 'local/saved_music';
+export const SAVED_FEED_ID_PREFIX = 'saved:';
+export const SAVED_LINKS_FEED_URL_PREFIX = 'local/saved_links/';
 export const STALE_SOURCE_RANK = 10_000;
+
+export function savedFeedIdForTopic(topic: string): string {
+  return `${SAVED_FEED_ID_PREFIX}${topic}`;
+}
+
+export function savedFeedUrlForTopic(topic: string): string {
+  return `${SAVED_LINKS_FEED_URL_PREFIX}${topic}`;
+}
+
+export function parseSavedFeedId(feedId: string | null | undefined): string | null {
+  if (!feedId || !feedId.startsWith(SAVED_FEED_ID_PREFIX)) return null;
+  const topic = feedId.slice(SAVED_FEED_ID_PREFIX.length);
+  return /^[A-Z0-9_]{1,50}$/.test(topic) ? topic : null;
+}
+
+export function isSavedFeedUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return url === SAVED_MUSIC_FEED_URL || url.startsWith(SAVED_LINKS_FEED_URL_PREFIX);
+}
 
 export const TELEMETRY_MAX_BATCH = 50;
 export const TELEMETRY_EXPOSURE_RETENTION_DAYS = 60;

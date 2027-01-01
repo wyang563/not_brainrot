@@ -42,6 +42,15 @@ describe('POST /api/feed-items/refresh', () => {
     expect((await res.json()).error).toEqual({ message: 'Feed not found', code: 'NOT_FOUND' });
   });
 
+  it('treats virtual saved:<TOPIC> refreshes as a no-op for valid topics and 404 for unknown topics', async () => {
+    const okRes = await json('POST', '/api/feed-items/refresh', { feedId: 'saved:TECHNOLOGY' });
+    expect(okRes.status).toBe(200);
+    expect((await okRes.json()).data).toEqual({ refreshed: 1, newItems: 0, failed: 0 });
+
+    const missingRes = await json('POST', '/api/feed-items/refresh', { feedId: 'saved:NOPE' });
+    expect(missingRes.status).toBe(404);
+  });
+
   it('refreshes all when no feedId given', async () => {
     const { refreshAllFeeds } = await import('../src/lib/feed-refresh');
     const res = await json('POST', '/api/feed-items/refresh', {});

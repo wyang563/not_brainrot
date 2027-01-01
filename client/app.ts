@@ -1992,6 +1992,7 @@ document.addEventListener('click', (e) => {
       return;
     }
     case 'delete-saved': {
+      markCardEngaged(card);
       const marker = detachCard(card!); // optimistic, like save/hide
       const token = navToken;
       api('DELETE', `/api/saved-links/${card!.dataset.id}`)
@@ -1999,10 +2000,14 @@ document.addEventListener('click', (e) => {
           invalidate('saved', 'feed', 'manage');
           settleList([marker], token);
         })
-        .catch(() => marker.replaceWith(card!));
+        .catch(() => {
+          marker.replaceWith(card!);
+          syncMagnetic();
+        });
       return;
     }
     case 'delete-saved-music': {
+      markCardEngaged(card);
       const marker = detachCard(card!);
       const token = navToken;
       const musicId = btn.dataset.musicId ?? card!.dataset.musicId;
@@ -2011,7 +2016,10 @@ document.addEventListener('click', (e) => {
           invalidate('saved', 'feed', 'manage');
           settleList([marker], token);
         })
-        .catch(() => marker.replaceWith(card!));
+        .catch(() => {
+          marker.replaceWith(card!);
+          syncMagnetic();
+        });
       return;
     }
     case 'delete-topic':

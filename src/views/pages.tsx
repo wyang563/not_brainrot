@@ -1,5 +1,5 @@
 import type { Child } from 'hono/jsx';
-import { SAVED_MUSIC_FEED_URL, TRIAL_GROUP_SIZE } from '../lib/constants';
+import { SAVED_LINKS_FEED_URL_PREFIX, SAVED_MUSIC_FEED_URL, TRIAL_GROUP_SIZE } from '../lib/constants';
 import type { Candidate, Trial } from '../lib/discovery';
 import type { TelemetryStats } from '../lib/telemetry';
 import type { DiscoverySettings } from '../lib/validations';
@@ -270,7 +270,9 @@ export function FeedPage({
             message={
               selectedFeed?.url === SAVED_MUSIC_FEED_URL
                 ? 'No saved music yet. Tap "+ Save music" or save an album from ListenBrainz.'
-                : 'No items match these filters yet.'
+                : selectedFeed?.url.startsWith(SAVED_LINKS_FEED_URL_PREFIX)
+                  ? 'No saved items in this topic yet.'
+                  : 'No items match these filters yet.'
             }
           />
         ) : (

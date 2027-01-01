@@ -1,5 +1,6 @@
 import { cuid, getDb } from '../db';
 import {
+  parseSavedFeedId,
   TELEMETRY_AFFINITY_PRIOR,
   TELEMETRY_EVENT_MAX_ROWS,
   TELEMETRY_EVENT_RETENTION_DAYS,
@@ -378,15 +379,38 @@ export function getTelemetryStats(now = Date.now()): TelemetryStats {
         `SELECT "id", "name" FROM "Feed" WHERE "discovery" = 0 AND "id" IN (${feedIds.map(() => '?').join(',')})`,
       )
       .all(...feedIds) as { id: string; name: string }[];
+    const seen = new Set<string>();
     for (const row of rows) {
       const entry = affinities.get(row.id);
       if (!entry) continue;
+      seen.add(row.id);
       topFeeds.push({
         feedId: row.id,
         feedName: row.name,
         affinity: Math.round(entry.affinity * 1000) / 1000,
         interactions: entry.interactions,
       });
+    }
+    const savedSlugs = feedIds
+      .filter((id) => !seen.has(id))
+      .map((id) => ({ id, slug: parseSavedFeedId(id) }))
+      .filter((x): x is { id: string; slug: string } => x.slug !== null);
+    if (savedSlugs.length > 0) {
+      const topicRows = db
+        .prepare(`SELECT "slug", "label" FROM "Topic" WHERE "slug" IN (${savedSlugs.map(() => '?').join(',')})`)
+        .all(...savedSlugs.map((x) => x.slug)) as { slug: string; label: string }[];
+      const labelBySlug = new Map(topicRows.map((t) => [t.slug, t.label]));
+      for (const { id, slug } of savedSlugs) {
+        const entry = affinities.get(id);
+        const label = labelBySlug.get(slug);
+        if (!entry || !label) continue;
+        topFeeds.push({
+          feedId: id,
+          feedName: `Saved (${label})`,
+          affinity: Math.round(entry.affinity * 1000) / 1000,
+          interactions: entry.interactions,
+        });
+      }
     }
     topFeeds.sort((a, b) => b.affinity - a.affinity || b.interactions - a.interactions || a.feedName.localeCompare(b.feedName));
   }

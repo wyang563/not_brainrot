@@ -256,12 +256,34 @@ describe('GET /', () => {
     expect(singleFeed.body).toContain(`data-q="sort=new&amp;topic=NEWS&amp;feedId=${alpha.id}"`);
   });
 
-  it('excludes saved items from the rendered stream', async () => {
+  it('replaces saved items with Saved feed cards in All/topic streams while excluding them from the source feed', async () => {
     const feed = createFeed({ topic: 'NEWS' });
     seedItems(feed.id, 2);
-    await json('POST', '/api/saved-links', { url: `https://example.com/items/${feed.id}-0`, title: 'S', topic: 'NEWS' });
+    const saveRes = await json('POST', '/api/saved-links', {
+      url: `https://example.com/items/${feed.id}-0`,
+      title: 'S',
+      topic: 'NEWS',
+      notes: 'Keep handy',
+    });
+    const savedId = (await saveRes.json()).data.id as string;
+
+    // Source feed excludes the saved item.
+    const sourceFeed = await html(`/?topic=NEWS&feedId=${feed.id}`);
+    expect(sourceFeed.body.match(/data-testid="feed-card"/g)).toHaveLength(1);
+
+    // All and topic streams show 1 regular card + 1 Saved card (with Delete, not Save/Hide).
     const { body } = await html('/');
-    expect(body.match(/data-testid="feed-card"/g)).toHaveLength(1);
+    expect(body.match(/data-testid="feed-card"/g)).toHaveLength(2);
+    expect(body).toContain('data-saved-link-card="1"');
+    expect(body).toContain('data-source-feed="saved:NEWS"');
+    expect(body).toContain(`data-id="${savedId}"`);
+    expect(body).toContain(`data-content-key="saved:saved-link-${savedId}"`);
+    expect(body).toContain('Keep handy');
+    expect(body).toContain('data-act="delete-saved"');
+
+    // Topic feeds picker exposes the Saved virtual feed.
+    const newsPage = await html('/?topic=NEWS');
+    expect(newsPage.body).toContain('data-testid="feed-pill-saved:NEWS"');
   });
 
   it('returns only nav + main (no <html>) for X-Partial requests', async () => {

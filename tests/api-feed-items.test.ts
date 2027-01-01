@@ -271,21 +271,169 @@ describe('GET /api/feed-items', () => {
     }
   });
 
-  it('excludes saved and hidden links in every sort mode', async () => {
+  it('excludes hidden links and replaces saved items with per-topic Saved feed cards', async () => {
     const feed = createFeed({ topic: 'NEWS' });
     seedItems(feed.id, 4);
     const savedUrl = `https://example.com/items/${feed.id}-0`;
     const hiddenUrl = `https://example.com/items/${feed.id}-1`;
-    expect((await json('POST', '/api/saved-links', { url: savedUrl, title: 'S', topic: 'NEWS' })).status).toBe(201);
+    const saveRes = await json('POST', '/api/saved-links', { url: savedUrl, title: 'S', topic: 'NEWS', notes: 'Worth rereading' });
+    expect(saveRes.status).toBe(201);
+    const savedId = (await saveRes.json()).data.id as string;
     expect((await json('POST', '/api/hidden-links', { url: hiddenUrl })).status).toBe(201);
 
     for (const sort of ['new', 'recommended', 'random'] as const) {
-      const body = await GET(`?sort=${sort}`).then((r) => r.json());
-      const links = body.data.items.map((i: { link: string }) => i.link);
-      expect(links).toHaveLength(2);
-      expect(links).not.toContain(savedUrl);
-      expect(links).not.toContain(hiddenUrl);
+      // Original feed excludes both saved and hidden URLs.
+      const originalOnly = (await GET(`?topic=NEWS&feedId=${feed.id}&sort=${sort}`).then((r) => r.json())).data.items as {
+        link: string;
+        feedId: string;
+      }[];
+      expect(originalOnly.map((i) => i.link)).toHaveLength(2);
+      expect(originalOnly.map((i) => i.link)).not.toContain(savedUrl);
+      expect(originalOnly.map((i) => i.link)).not.toContain(hiddenUrl);
+
+      // All feed and topic feed exclude hidden URLs and surface the saved link once under saved:NEWS.
+      for (const qs of [`?sort=${sort}`, `?topic=NEWS&sort=${sort}`]) {
+        const items = (await GET(qs).then((r) => r.json())).data.items as {
+          id: string;
+          link: string;
+          feedId: string;
+          feedName: string;
+          media: { kind: string; savedLinkId: string; notes: string | null } | null;
+        }[];
+        expect(items).toHaveLength(3);
+        expect(items.map((i) => i.link)).not.toContain(hiddenUrl);
+        const savedCards = items.filter((i) => i.link === savedUrl);
+        expect(savedCards).toHaveLength(1);
+        expect(savedCards[0]).toMatchObject({
+          id: `saved-item-${savedId}`,
+          feedId: 'saved:NEWS',
+          feedName: 'Saved',
+          media: { kind: 'saved_link', savedLinkId: savedId, notes: 'Worth rereading' },
+        });
+      }
     }
+
+    // Other topics do not include NEWS saved links.
+    const musicItems = (await GET('?topic=MUSIC').then((r) => r.json())).data.items;
+    expect(musicItems).toHaveLength(0);
+  });
+
+  it('scopes saved feed items to their topic and All, supports feedId=saved:<TOPIC>, and mixes cleanly in New pagination', async () => {
+    const techFeed = createFeed({ name: 'Tech RSS', topic: 'TECHNOLOGY', url: 'https://tech.example/rss' });
+    const t0 = Date.UTC(2026, 5, 1, 12, 0, 0);
+    insertItem(techFeed.id, {
+      id: 'tech-a',
+      guid: 'tech-a',
+      title: 'Tech A',
+      link: 'https://tech.example/a',
+      publishedAt: new Date(t0),
+      sourceRank: 0,
+    });
+    insertItem(techFeed.id, {
+      id: 'tech-b',
+      guid: 'tech-b',
+      title: 'Tech B',
+      link: 'https://tech.example/b',
+      publishedAt: new Date(t0 - 60_000),
+      sourceRank: 1,
+    });
+
+    const techSave = (await (await json('POST', '/api/saved-links', {
+      url: 'https://saved.example/tech-1',
+      title: 'Saved Tech',
+      topic: 'TECHNOLOGY',
+    })).json()).data as { id: string };
+    const sciSave = (await (await json('POST', '/api/saved-links', {
+      url: 'https://saved.example/sci-1',
+      title: 'Saved Science',
+      topic: 'SCIENCE',
+    })).json()).data as { id: string };
+    // Put Saved Tech right between Tech A and Tech B to test interleaved New pagination.
+    getDb().prepare('UPDATE "SavedLink" SET "savedAt" = ? WHERE "id" = ?').run(t0 - 30_000, techSave.id);
+    getDb().prepare('UPDATE "SavedLink" SET "savedAt" = ? WHERE "id" = ?').run(t0 - 90_000, sciSave.id);
+
+    const page1 = (await GET('?topic=TECHNOLOGY&sort=new&limit=2').then((r) => r.json())).data;
+    expect(page1.items.map((i: { title: string }) => i.title)).toEqual(['Tech A', 'Saved Tech']);
+    expect(page1.nextCursor).toBeTruthy();
+
+    const page2 = (await GET(`?topic=TECHNOLOGY&sort=new&limit=2&cursor=${encodeURIComponent(page1.nextCursor)}`).then((r) => r.json())).data;
+    expect(page2.items.map((i: { title: string }) => i.title)).toEqual(['Tech B']);
+    expect(page2.nextCursor).toBeNull();
+
+    // Direct saved:<TOPIC> filter shows only that topic's saved items and respects topic mismatch.
+    const savedOnly = (await GET('?topic=TECHNOLOGY&feedId=saved:TECHNOLOGY&sort=recommended').then((r) => r.json())).data.items;
+    expect(savedOnly.map((i: { title: string }) => i.title)).toEqual(['Saved Tech']);
+    const mismatch = (await GET('?topic=SCIENCE&feedId=saved:TECHNOLOGY').then((r) => r.json())).data.items;
+    expect(mismatch).toHaveLength(0);
+
+    // All feed includes saved items from every topic.
+    const allItems = (await GET('?sort=new').then((r) => r.json())).data.items as { title: string }[];
+    expect(allItems.map((i) => i.title)).toEqual(['Tech A', 'Saved Tech', 'Tech B', 'Saved Science']);
+  });
+
+  it('applies the same pass cooldown and time-based decay to saved feed items as regular feeds', async () => {
+    const feed = createFeed({ name: 'Tech Feed', topic: 'TECHNOLOGY', url: 'https://tech-cool.example/rss', lastFetched: 99 });
+    const now = Date.now();
+    const ytUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    insertItem(feed.id, {
+      id: 'peer-item',
+      guid: 'peer-guid',
+      title: 'Peer Article',
+      link: 'https://tech-cool.example/peer',
+      publishedAt: new Date(now),
+      sourceRank: 0,
+    });
+    insertItem(feed.id, {
+      id: 'source-yt',
+      guid: 'source-yt-guid',
+      title: 'Saved Video',
+      link: ytUrl,
+      publishedAt: new Date(now),
+      sourceRank: 1,
+    });
+
+    // Save the YouTube item from the feed (records `save` on `yt:dQw4w9WgXcQ`, NOT on the saved card key).
+    const saveRes = await json('POST', '/api/saved-links', { url: ytUrl, title: 'Saved Video', topic: 'TECHNOLOGY' });
+    expect(saveRes.status).toBe(201);
+    const savedId = (await saveRes.json()).data.id as string;
+    const savedContentKey = `saved:saved-link-${savedId}`;
+
+    // Boost the saved feed so Saved Video ranks first before cooldown.
+    await json('POST', '/api/events', {
+      events: Array.from({ length: 20 }, (_, i) => ({
+        eventType: 'open',
+        contentKey: `saved:saved-link-prev-${i}`,
+        feedId: 'saved:TECHNOLOGY',
+        topic: 'TECHNOLOGY',
+      })),
+    });
+
+    const beforeCooldown = (await GET('?topic=TECHNOLOGY&sort=recommended').then((r) => r.json())).data.items as { id: string }[];
+    expect(beforeCooldown.map((i) => i.id)).toEqual([`saved-item-${savedId}`, 'peer-item']);
+
+    // Passing the saved card across 4 sessions cools it below the regular peer item (-0.36).
+    for (let s = 1; s <= 4; s += 1) {
+      await json('POST', '/api/events', {
+        events: [
+          {
+            eventType: 'pass',
+            contentKey: savedContentKey,
+            feedId: 'saved:TECHNOLOGY',
+            sessionId: `saved-sess-${s}`,
+          },
+        ],
+      });
+    }
+    const afterCooldown = (await GET('?topic=TECHNOLOGY&sort=recommended').then((r) => r.json())).data.items as { id: string }[];
+    expect(afterCooldown.map((i) => i.id)).toEqual(['peer-item', `saved-item-${savedId}`]);
+
+    // Clear telemetry and verify time-based decay (staleness + recency) demotes an old saved item below a fresh peer.
+    await json('DELETE', '/api/events');
+    getDb()
+      .prepare('UPDATE "SavedLink" SET "savedAt" = ? WHERE "id" = ?')
+      .run(now - 120 * 86_400_000, savedId);
+    const afterAgeDecay = (await GET('?topic=TECHNOLOGY&sort=recommended').then((r) => r.json())).data.items as { id: string }[];
+    expect(afterAgeDecay.map((i) => i.id)).toEqual(['peer-item', `saved-item-${savedId}`]);
   });
 
   it('paginates with cursor', async () => {

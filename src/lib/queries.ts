@@ -1,5 +1,13 @@
 import { getDb, bool, toDate } from '../db';
-import { DEFAULT_FEED_EFFORT, RANKED_LIST_SIZE, SAVED_MUSIC_FEED_URL, SHUFFLE_NOISE_SCALE } from './constants';
+import {
+  DEFAULT_FEED_EFFORT,
+  parseSavedFeedId,
+  RANKED_LIST_SIZE,
+  SAVED_MUSIC_FEED_URL,
+  savedFeedIdForTopic,
+  savedFeedUrlForTopic,
+  SHUFFLE_NOISE_SCALE,
+} from './constants';
 import { computeContentKey } from './content-key';
 import { mixReddit, recommendItems } from './recommendation';
 import { computeFeedAffinities, getExposureMap } from './telemetry';
@@ -8,7 +16,19 @@ import { parseYouTubeFeedUrl } from './youtube-api';
 import { archiveInfo, type ArchiveInfo } from './youtube-archive';
 import { youTubeOptionsFromRow, youTubeSettingsFromOptions } from './youtube-feeds';
 import { mapSavedMusicRow } from './saved-music';
-import type { EffortFilter, Feed, FeedEffort, FeedItem, FeedItemMedia, FeedRow, SavedLink, SavedMusic, SortOrder } from './types';
+import type {
+  EffortFilter,
+  Feed,
+  FeedEffort,
+  FeedItem,
+  FeedItemMedia,
+  FeedRow,
+  SavedLink,
+  SavedLinkMedia,
+  SavedMusic,
+  SavedMusicMedia,
+  SortOrder,
+} from './types';
 
 function normalizeEffort(value: string | null | undefined): FeedEffort {
   return value === 'low' || value === 'high' ? value : DEFAULT_FEED_EFFORT;
@@ -95,14 +115,21 @@ export interface FeedOption {
 
 /** Active feeds belonging to a topic, alphabetically by name (for the feed picker menu). */
 export function listActiveFeedsForTopic(topic: string): FeedOption[] {
-  return getDb()
+  const db = getDb();
+  const rows = db
     .prepare(
       `SELECT f."id", f."name", f."url" FROM "Feed" f
-       WHERE f."isActive" = 1 AND f.discovery = 0
+       WHERE f."isActive" = 1 AND f.discovery = 0 AND f."url" != ?
          AND EXISTS (SELECT 1 FROM "FeedTopic" ft WHERE ft."feedId" = f."id" AND ft."topicSlug" = ?)
        ORDER BY LOWER(f."name") ASC, f."id" ASC`,
     )
-    .all(topic) as FeedOption[];
+    .all(SAVED_MUSIC_FEED_URL, topic) as FeedOption[];
+  const hasSaved = Boolean(db.prepare('SELECT 1 FROM "SavedLink" WHERE "topic" = ? LIMIT 1').get(topic));
+  if (hasSaved) {
+    rows.push({ id: savedFeedIdForTopic(topic), name: 'Saved', url: savedFeedUrlForTopic(topic) });
+    rows.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+  return rows;
 }
 
 export function getFeed(id: string): FeedDTO | null {
@@ -144,6 +171,136 @@ interface ItemRow {
   media: string | null;
   uploadedAt: number | null;
   sourceKind: string;
+  feedRank?: number;
+}
+
+type SavedFeedItemRow = ItemRow & { savedTopic: string };
+
+/**
+ * Compile SavedLink (+ optional SavedMusic) rows into virtual per-topic feed rows so saved items
+ * appear in their topic feeds and in All with the exact same ranking, decay, and pass cooldown as regular feeds.
+ */
+function listSavedFeedItemRows(q: FeedItemsQuery): SavedFeedItemRow[] {
+  if (q.effort === 'high') return [];
+  const savedFeedTopic = parseSavedFeedId(q.feedId);
+  if (q.feedId && !savedFeedTopic) return [];
+  const topicFiltered = Boolean(q.topic && q.topic !== 'ALL');
+  if (savedFeedTopic && topicFiltered && q.topic !== savedFeedTopic) return [];
+
+  const filterTopic = savedFeedTopic ?? (topicFiltered ? q.topic : undefined);
+  const where: string[] = [];
+  const args: unknown[] = [];
+  if (filterTopic) {
+    where.push('s."topic" = ?');
+    args.push(filterTopic);
+  }
+  const ranked = q.sort === 'recommended' || q.sort === 'random';
+  if (!ranked && q.cursor) {
+    where.push(q.cursorId ? `(s."savedAt", 'saved-item-' || s."id") < (?, ?)` : 's."savedAt" < ?');
+    args.push(q.cursor.getTime());
+    if (q.cursorId) args.push(q.cursorId);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const joinTopic = `INNER JOIN "Topic" t ON t."slug" = s."topic"`;
+
+  type RankedSavedLinkRow = SavedLinkRow & { feedRank?: number };
+  let rows: RankedSavedLinkRow[];
+  if (ranked) {
+    rows = getDb()
+      .prepare(
+        `SELECT * FROM (
+           SELECT s.*,
+                  m."id" AS musicId,
+                  m."title" AS musicTitle,
+                  m."artist" AS musicArtist,
+                  m."album" AS musicAlbum,
+                  m."kind" AS musicKind,
+                  m."source" AS musicSource,
+                  m."sourceUrl" AS musicSourceUrl,
+                  m."spotifyUrl" AS musicSpotifyUrl,
+                  m."youtubeMusicUrl" AS musicYoutubeMusicUrl,
+                  m."musicbrainzUrl" AS musicMusicbrainzUrl,
+                  m."releaseGroupMbid" AS musicReleaseGroupMbid,
+                  m."artistMbid" AS musicArtistMbid,
+                  m."coverUrl" AS musicCoverUrl,
+                  m."releaseDate" AS musicReleaseDate,
+                  m."tags" AS musicTags,
+                  m."notes" AS musicNotes,
+                  m."savedAt" AS musicSavedAt,
+                  m."updatedAt" AS musicUpdatedAt,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY s."topic" ORDER BY s."savedAt" DESC, s.rowid DESC
+                  ) AS feedRank
+             FROM "SavedLink" s
+             ${joinTopic}
+             LEFT JOIN "SavedMusic" m ON m."savedLinkId" = s."id"
+             ${whereSql}
+         ) ORDER BY feedRank ASC, "savedAt" DESC, "id" ASC LIMIT ?`,
+      )
+      .all(...args, RANKED_LIST_SIZE) as RankedSavedLinkRow[];
+  } else {
+    rows = getDb()
+      .prepare(
+        `${SAVED_LINK_WITH_MUSIC_SELECT.replace('FROM "SavedLink" s', `FROM "SavedLink" s\n    ${joinTopic}`)}
+         ${whereSql}
+         ORDER BY s."savedAt" DESC, ('saved-item-' || s."id") DESC
+         LIMIT ?`,
+      )
+      .all(...args, q.limit + 1) as RankedSavedLinkRow[];
+  }
+
+  return rows.map((r) => {
+    const saved = mapSavedLink(r);
+    const music = saved.music ?? null;
+    const feedId = savedFeedIdForTopic(saved.topic);
+    const feedUrl = savedFeedUrlForTopic(saved.topic);
+    const publishedAt = toDate(r.savedAt).getTime();
+    const media: SavedMusicMedia | SavedLinkMedia = music
+      ? {
+          kind: 'saved_music',
+          savedMusicId: music.id,
+          savedLinkId: saved.id,
+          musicKind: music.kind,
+          source: music.source,
+          album: music.album,
+          coverUrl: music.coverUrl,
+          spotifyUrl: music.spotifyUrl,
+          youtubeMusicUrl: music.youtubeMusicUrl,
+          musicbrainzUrl: music.musicbrainzUrl,
+          releaseGroupMbid: music.releaseGroupMbid,
+          artistMbid: music.artistMbid,
+          releaseDate: music.releaseDate,
+          tags: music.tags,
+          notes: music.notes,
+        }
+      : {
+          kind: 'saved_link',
+          savedLinkId: saved.id,
+          notes: saved.notes,
+        };
+    const summary = music
+      ? [music.album, music.tags.join(', ') || null, music.releaseDate, music.notes].filter(Boolean).join(' | ') || null
+      : null;
+    return {
+      id: `saved-item-${saved.id}`,
+      feedId,
+      guid: `saved-link-${saved.id}`,
+      title: music ? music.title : saved.title,
+      link: music ? music.sourceUrl : saved.url,
+      summary,
+      author: music ? music.artist : null,
+      publishedAt,
+      sourceRank: r.feedRank !== undefined ? r.feedRank - 1 : null,
+      feedName: 'Saved',
+      feedUrl,
+      feedEffort: DEFAULT_FEED_EFFORT,
+      media: JSON.stringify(media),
+      uploadedAt: null,
+      sourceKind: 'LOCAL',
+      feedRank: r.feedRank,
+      savedTopic: saved.topic,
+    };
+  });
 }
 
 const ITEM_COLUMNS = `i."id", i."feedId", i."guid", i."title", i."link", i."summary", i."author",
@@ -235,11 +392,38 @@ export function listFeedItems(q: FeedItemsQuery): FeedItemsPage {
     take = q.limit + 1;
   }
 
+  const savedFeedTopic = parseSavedFeedId(q.feedId);
   const settings = q.sort === 'recommended' && !q.feedId ? readDiscoverySettings() : null;
   const query = db.prepare(sql);
-  const rows = query.all(...args, 0, take) as ItemRow[];
-  const trialRows = settings?.enabled ? query.all(...args, 1, take) as ItemRow[] : [];
-  const topics = topicsByFeed([...rows, ...trialRows].map((r) => r.feedId));
+  const regularRows = savedFeedTopic ? [] : (query.all(...args, 0, take) as ItemRow[]);
+  const savedRows = listSavedFeedItemRows(q);
+  const trialRows = settings?.enabled ? (query.all(...args, 1, take) as ItemRow[]) : [];
+
+  let rows: ItemRow[];
+  if (savedRows.length === 0) {
+    rows = regularRows;
+  } else if (regularRows.length === 0) {
+    rows = savedRows;
+  } else if (ranked) {
+    rows = [...regularRows, ...savedRows]
+      .sort(
+        (a, b) =>
+          (a.feedRank ?? 0) - (b.feedRank ?? 0) ||
+          (a.sourceRank ?? Number.MAX_SAFE_INTEGER) - (b.sourceRank ?? Number.MAX_SAFE_INTEGER) ||
+          b.publishedAt - a.publishedAt ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      )
+      .slice(0, RANKED_LIST_SIZE);
+  } else {
+    rows = [...regularRows, ...savedRows]
+      .sort((a, b) => b.publishedAt - a.publishedAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0))
+      .slice(0, q.limit + 1);
+  }
+
+  const topics = topicsByFeed([...regularRows, ...trialRows].map((r) => r.feedId));
+  for (const r of savedRows) {
+    if (!topics.has(r.feedId)) topics.set(r.feedId, [r.savedTopic]);
+  }
   const topicsOf = (r: ItemRow) => topics.get(r.feedId) ?? [];
 
   if (ranked) {

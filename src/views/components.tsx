@@ -17,6 +17,7 @@ import {
   isInstagramMedia,
   isMusicMedia,
   isRedditMedia,
+  isSavedLinkMedia,
   isSavedMusicMedia,
   type InstagramMedia,
   type SavedMusicSource,
@@ -429,6 +430,7 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
   const isRym = item.feedUrl === RYM_FEED_URL || item.guid.startsWith('rym-album-');
   const music = isMusicMedia(item.media) ? item.media : null;
   const savedMusic = isSavedMusicMedia(item.media) ? item.media : null;
+  const savedLink = isSavedLinkMedia(item.media) ? item.media : null;
   const isMusicCard =
     isRym ||
     Boolean(music) ||
@@ -451,7 +453,7 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
   const text = isMusicCard || isInstagramCard ? null : item.summary?.trim();
   const videoDescription = kind === 'youtube' && !!youTubeId && !!text;
   const summary = text && !videoDescription ? summaryExcerpt(text) : null;
-  const name = item.feedName || (isRym ? 'Rate Your Music' : music ? 'ListenBrainz' : savedMusic ? 'Saved Music' : 'Unknown');
+  const name = item.feedName || (isRym ? 'Rate Your Music' : music ? 'ListenBrainz' : savedMusic ? 'Saved Music' : savedLink ? 'Saved' : 'Unknown');
   const savedTitle = music && item.author ? `${item.author} - ${shownTitle}` : raw.title !== shownTitle ? raw.title : undefined;
   const savedMusicSubtitle = savedMusic
     ? [
@@ -507,6 +509,8 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
       data-href={safeHref(item.link) ? undefined : item.link}
       data-trial={item.discovery ? item.feedId : undefined}
       data-saved-music-card={savedMusic ? '1' : undefined}
+      data-saved-link-card={savedLink ? '1' : undefined}
+      data-id={savedLink?.savedLinkId}
       data-music-id={savedMusic?.savedMusicId}
       class={`card fc${savedMusic ? ' smc' : ''}${instagram ? ' ig-card' : ''}${youTubeId || media?.images.length || media?.video || instagram ? ' embed' : ''}${item.discovery ? ' dc' : ''}`}
       aria-label={item.discovery ? 'Recommended post' : undefined}
@@ -572,7 +576,7 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
             </>
           )}
         </a>
-        {savedMusic?.notes && <p class="notes">{savedMusic.notes}</p>}
+        {(savedMusic?.notes || savedLink?.notes) && <p class="notes">{savedMusic?.notes ?? savedLink?.notes}</p>}
         {summary?.cut && (
           <button data-act="more" data-id={item.id} aria-expanded="false" class="more">
             More
@@ -616,6 +620,21 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
                 spotifyUrl={savedMusic.spotifyUrl}
                 youtubeMusicUrl={savedMusic.youtubeMusicUrl}
               />
+            </>
+          ) : savedLink ? (
+            <>
+              <button
+                data-act="delete-saved"
+                data-testid="saved-link-delete"
+                class="d"
+              >
+                Delete
+              </button>
+              {replies}
+              <div class="tools">
+                <button data-act="archive" data-testid="archive-feed-item-btn">archive.*</button>
+                <button data-act="press">press released</button>
+              </div>
             </>
           ) : (
             <>

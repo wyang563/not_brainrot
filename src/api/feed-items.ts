@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import { getDb } from '../db';
 import { fail, ok, parseJson } from '../lib/api';
 import { RefreshBodySchema, TopicSchema } from '../lib/validations';
-import { EFFORT_FILTERS, HOT_PAGE_SIZE, PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX, RANKED_LIST_SIZE } from '../lib/constants';
+import { EFFORT_FILTERS, HOT_PAGE_SIZE, PAGE_SIZE_DEFAULT, PAGE_SIZE_MAX, parseSavedFeedId, RANKED_LIST_SIZE } from '../lib/constants';
+import { topicExists } from '../lib/topics';
 import { listFeedItems, type FeedItemsQuery } from '../lib/queries';
 import { refreshAllFeeds, refreshSingleFeed } from '../lib/feed-refresh';
 import type { EffortFilter, SortOrder } from '../lib/types';
@@ -80,6 +81,11 @@ feedItemsApi.post('/refresh', async (c) => {
 
   const { feedId } = parsed.data;
   if (feedId) {
+    const savedTopic = parseSavedFeedId(feedId);
+    if (savedTopic) {
+      if (!topicExists(savedTopic)) return fail(c, 'Feed not found', 'NOT_FOUND', 404);
+      return ok(c, { refreshed: 1, newItems: 0, failed: 0 });
+    }
     if (!getDb().prepare('SELECT 1 FROM "Feed" WHERE "id" = ? AND discovery = 0').get(feedId)) {
       return fail(c, 'Feed not found', 'NOT_FOUND', 404);
     }

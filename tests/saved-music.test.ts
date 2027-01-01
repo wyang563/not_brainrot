@@ -363,22 +363,29 @@ describe('saved-music API, sync, and pages', () => {
     expect(savedHtml).toContain('Heard on vinyl');
     expect(savedHtml).not.toContain('archive.*');
 
-    // Does NOT pollute unfiltered / or /?topic=MUSIC (because it's in SavedLink).
+    // Appears in unfiltered All (/), Music topic (/?topic=MUSIC), and Saved feed filter without duplicating.
     const allFeedHtml = await (await request('/')).text();
-    expect(allFeedHtml).not.toContain('Everything In Its Right Place');
-    const musicAllHtml = await (await request('/?topic=MUSIC')).text();
-    expect(musicAllHtml).not.toContain('Everything In Its Right Place');
-    // Saved Music feed IS listed in Music -> Feeds menu.
-    expect(musicAllHtml).toContain(`data-testid="feed-pill-${savedFeed!.id}"`);
-    expect(musicAllHtml).toContain('Saved Music');
+    expect(allFeedHtml).toContain('Everything In Its Right Place');
+    expect(allFeedHtml).toContain('data-saved-music-card="1"');
+    expect(allFeedHtml).toContain('data-source-feed="saved:MUSIC"');
+    expect(allFeedHtml.match(/Everything In Its Right Place/g)).toHaveLength(1);
 
-    // Selecting Saved Music feed shows the compiled music card with Delete (not Save/Hide).
-    const savedMusicFeedHtml = await (await request(`/?topic=MUSIC&feedId=${savedFeed!.id}`)).text();
-    expect(savedMusicFeedHtml).toContain('data-saved-music-card="1"');
-    expect(savedMusicFeedHtml).toContain('Everything In Its Right Place');
-    expect(savedMusicFeedHtml).toContain('data-act="delete-saved-music"');
-    expect(savedMusicFeedHtml).not.toContain('data-act="save"');
-    expect(savedMusicFeedHtml).not.toContain('data-act="hide"');
+    const musicAllHtml = await (await request('/?topic=MUSIC')).text();
+    expect(musicAllHtml).toContain('Everything In Its Right Place');
+    expect(musicAllHtml.match(/Everything In Its Right Place/g)).toHaveLength(1);
+    // Saved virtual feed IS listed in Music -> Feeds menu (without duplicating Saved Music).
+    expect(musicAllHtml).toContain('data-testid="feed-pill-saved:MUSIC"');
+    expect(musicAllHtml).not.toContain(`data-testid="feed-pill-${savedFeed!.id}"`);
+
+    // Selecting either saved:MUSIC or legacy local/saved_music feed shows the compiled music card with Delete (not Save/Hide).
+    for (const feedId of ['saved:MUSIC', savedFeed!.id]) {
+      const savedMusicFeedHtml = await (await request(`/?topic=MUSIC&feedId=${feedId}`)).text();
+      expect(savedMusicFeedHtml).toContain('data-saved-music-card="1"');
+      expect(savedMusicFeedHtml).toContain('Everything In Its Right Place');
+      expect(savedMusicFeedHtml).toContain('data-act="delete-saved-music"');
+      expect(savedMusicFeedHtml).not.toContain('data-act="save"');
+      expect(savedMusicFeedHtml).not.toContain('data-act="hide"');
+    }
 
     // PATCH updates both SavedMusic, SavedLink, and FeedItem.
     const patchRes = await json('PATCH', `/api/saved-music/${created.id}`, {

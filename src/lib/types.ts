@@ -151,7 +151,14 @@ export interface InstagramMedia {
   playCount: number | null;
 }
 
-export type FeedItemMedia = RedditMedia | MusicMedia | SavedMusicMedia | InstagramMedia;
+/** Metadata for a saved link card rendered in the feed stream. Stored as JSON in FeedItem.media. */
+export interface SavedLinkMedia {
+  kind: 'saved_link';
+  savedLinkId: string;
+  notes: string | null;
+}
+
+export type FeedItemMedia = RedditMedia | MusicMedia | SavedMusicMedia | SavedLinkMedia | InstagramMedia;
 
 export function isMusicMedia(media: FeedItemMedia | null | undefined): media is MusicMedia {
   return Boolean(media && 'kind' in media && media.kind === 'music');
@@ -159,6 +166,10 @@ export function isMusicMedia(media: FeedItemMedia | null | undefined): media is 
 
 export function isSavedMusicMedia(media: FeedItemMedia | null | undefined): media is SavedMusicMedia {
   return Boolean(media && 'kind' in media && media.kind === 'saved_music');
+}
+
+export function isSavedLinkMedia(media: FeedItemMedia | null | undefined): media is SavedLinkMedia {
+  return Boolean(media && 'kind' in media && media.kind === 'saved_link');
 }
 
 export function isInstagramMedia(media: FeedItemMedia | null | undefined): media is InstagramMedia {

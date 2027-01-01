@@ -41,6 +41,25 @@ describe('computeContentKey', () => {
     expect(key).toBe('local:feed-local-1:lb-rg-xyz');
   });
 
+  it('uses saved:<guid> for saved feed items even when the link is YouTube or Reddit', () => {
+    expect(
+      computeContentKey({
+        link: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        feedId: 'saved:TECHNOLOGY',
+        feedUrl: 'local/saved_links/TECHNOLOGY',
+        guid: 'saved-link-abc',
+      }),
+    ).toBe('saved:saved-link-abc');
+    expect(
+      computeContentKey({
+        link: 'https://www.reddit.com/r/music/comments/abc123/post/',
+        feedId: 'saved-music-feed',
+        feedUrl: 'local/saved_music',
+        guid: 'saved-music-xyz',
+      }),
+    ).toBe('saved:saved-music-xyz');
+  });
+
   it('canonicalizes http(s) URLs by stripping tracking params, www, hash, and trailing slash', () => {
     const k1 = computeContentKey({
       link: 'https://www.Example.com/post/hello/?utm_source=rss&b=2&fbclid=xyz&a=1#comments',
@@ -259,6 +278,19 @@ describe('pruning, affinity decay, stats, and clear history', () => {
     expect(stats.eventCount).toBe(6);
     expect(stats.countsByType).toEqual({ open: 1, play: 0, save: 3, hide: 2 });
     expect(stats.topFeeds[0].feedName).toBe('Liked Feed');
+
+    // Virtual saved feeds also resolve human-readable topic names in stats.
+    ingestTelemetryEvents(
+      Array.from({ length: 4 }, (_, i) => ({
+        eventType: 'open' as const,
+        contentKey: `saved:saved-link-${i}`,
+        feedId: 'saved:TECHNOLOGY',
+        ts: now,
+      })),
+      now,
+    );
+    const statsWithSaved = (await (await request('/api/events/stats')).json()).data;
+    expect(statsWithSaved.topFeeds.some((f: { feedId: string; feedName: string }) => f.feedId === 'saved:TECHNOLOGY' && f.feedName === 'Saved (Tech)')).toBe(true);
 
     const delRes = await json('DELETE', '/api/events');
     expect(delRes.status).toBe(200);

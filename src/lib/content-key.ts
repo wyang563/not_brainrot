@@ -1,4 +1,4 @@
-import { LOCAL_FEED_PREFIX } from './constants';
+import { isSavedFeedUrl, LOCAL_FEED_PREFIX } from './constants';
 import { extractRedditPost, extractYouTubeId } from './embed';
 
 const TRACKING_PARAMS = new Set([
@@ -61,6 +61,12 @@ export interface ContentKeyInput {
  */
 export function computeContentKey(input: ContentKeyInput): string {
   const link = input.link.trim();
+
+  // Saved feed cards track exposure independently from the original feed item's save event,
+  // including for YouTube/Reddit URLs, so pass cooldown applies just like a regular feed.
+  if (isSavedFeedUrl(input.feedUrl) && input.guid) {
+    return `saved:${input.guid}`.slice(0, MAX_KEY_LENGTH);
+  }
 
   const ytId = extractYouTubeId(link);
   if (ytId) return `yt:${ytId}`;
