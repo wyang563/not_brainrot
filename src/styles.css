@@ -251,9 +251,16 @@ html.feed-magnetic-on [data-view='feed'] .card.fc .sum {
   line-height: 1.44;
 }
 html.feed-magnetic-on [data-view='feed'] .card.fc .rimg,
-html.feed-magnetic-on [data-view='feed'] .card.fc .rvid,
-html.feed-magnetic-on [data-view='feed'] .card.fc .ig-box {
+html.feed-magnetic-on [data-view='feed'] .card.fc .rvid {
   max-height: 54dvh;
+}
+html.feed-magnetic-on [data-view='feed'] .card.fc.ig-card .ig-stage {
+  margin-left: -11px;
+  margin-right: -11px;
+}
+html.feed-magnetic-on [data-view='feed'] .card.fc.ig-card .ig-box {
+  max-height: calc(100dvh - var(--mag-offset) - 104px);
+  max-width: calc((100dvh - var(--mag-offset) - 104px) * 9 / 16);
 }
 html.feed-magnetic-on [data-view='feed'] .card.fc .acts {
   margin-top: 7px;
@@ -299,19 +306,37 @@ html.feed-magnetic-on [data-view='feed'] .mag-rail {
 /* YouTube's minimum player size is 200×200 (an iPhone card's 16:9 box is ~187 px tall); the thumbnail crops. */
 .yt-box { min-height: 200px; }
 
-/* Instagram Reels native player: vertical video contained cleanly without swallowing the viewport. */
+/* Instagram Reels native player: title-only header + maximized 9:16 edge-to-edge viewing window. */
+.card.ig-card { contain-intrinsic-size: auto 720px; }
+.card.ig-card h3 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ig-stage {
+  margin: 6px -10px 0;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
 .ig-box {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: min(68dvh, 520px);
-  min-height: 240px;
+  width: 100%;
+  max-width: calc((100dvh - 150px) * 9 / 16);
+  aspect-ratio: 9 / 16;
+  max-height: calc(100dvh - 150px);
+  min-height: 320px;
 }
 .ig-vid {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   background: #000;
 }
 .ig-overlay {
@@ -397,7 +422,7 @@ html.feed-magnetic-on [data-view='feed'] .mag-rail {
 }
 .ig-box.ig-failed .ig-fallback-btn { display: inline-flex; align-items: center; }
 .ig-box.ig-failed .ig-overlay { pointer-events: none; }
-.ig-box.ig-embedded { height: min(74dvh, 620px); background: #000; }
+.ig-box.ig-embedded { width: 100%; max-width: 100%; aspect-ratio: auto; height: min(calc(100dvh - 150px), 760px); background: #000; }
 .ig-embed-frame { display: block; width: 100%; height: 100%; border: 0; min-height: 460px; background: #fff; }
 .ig-embed-btn { @apply mt-1 h-9 px-3 border border-border text-xs text-primary; }
 .yt-actions { @apply flex flex-wrap items-center gap-x-3 font-pixel text-lg text-primary; }

@@ -566,7 +566,7 @@ describe('Instagram feed API, refresh orchestration, media proxy, and cards', ()
           code: 'CxCardTest1',
           pk: '7770001',
           taken_at: Math.floor(Date.now() / 1000) - 600,
-          caption: { text: 'Kickflip down the stairs' },
+          caption: { text: 'Kickflip down the stairs\nLonger description line that should stay hidden on Reel cards.' },
           video_duration: 34,
           video_versions: [{ width: 720, height: 1280, url: 'https://cdn.example.com/kickflip.mp4' }],
           image_versions2: { candidates: [{ width: 405, height: 720, url: 'https://cdn.example.com/kickflip.jpg' }] },
@@ -582,10 +582,14 @@ describe('Instagram feed API, refresh orchestration, media proxy, and cards', ()
     expect(res.status).toBe(200);
     expect(res.headers.get('content-security-policy')).toContain('https://www.instagram.com');
     const html = await res.text();
+    expect(html).toContain('ig-card');
+    expect(html).toContain('ig-stage');
     expect(html).toContain('data-testid="instagram-reel-box"');
     expect(html).toContain('data-ig-video="/_ig/video/CxCardTest1"');
     expect(html).toContain('poster="/_ig/poster/CxCardTest1.webp"');
     expect(html).toContain('0:34');
     expect(html).toContain('Kickflip down the stairs');
+    expect(html).not.toContain('Longer description line that should stay hidden on Reel cards.');
+    expect(html).not.toContain('class="sum"');
   });
 });

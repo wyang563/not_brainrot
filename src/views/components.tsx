@@ -334,46 +334,48 @@ function InstagramReelFacade({ media, title }: { media: InstagramMedia; title: s
   const embed = instagramEmbedUrl(media.shortcode);
   const duration = formatReelDuration(media.duration);
   return (
-    <div
-      class="ig-box mt-2 w-full overflow-hidden bg-black relative"
-      data-testid="instagram-reel-box"
-      data-ig-shortcode={media.shortcode}
-      data-ig-video={video}
-      data-ig-embed={embed}
-    >
-      <video class="ig-vid" muted playsinline loop preload="none" poster={poster}></video>
-      <button
-        type="button"
-        data-act="ig-toggle"
-        aria-label={`Play or unmute: ${title}`}
-        class="ig-overlay"
-      >
-        <span class="ig-play" aria-hidden="true"></span>
-      </button>
-      {duration && <span class="ig-dur" aria-hidden="true">{duration}</span>}
-      <button
-        type="button"
-        data-act="ig-mute"
-        aria-label="Unmute Reel"
-        aria-pressed="true"
-        class="ig-mute"
-        hidden
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true" class="ig-icon-muted">
-          <path d="M11 5L6 9H2v6h4l5 4V5zM22 9l-6 6M16 9l6 6" />
-        </svg>
-        <svg viewBox="0 0 24 24" aria-hidden="true" class="ig-icon-unmuted">
-          <path d="M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
-        </svg>
-      </button>
-      <button
-        type="button"
-        data-act="ig-embed"
+    <div class="ig-stage">
+      <div
+        class="ig-box relative overflow-hidden bg-black"
+        data-testid="instagram-reel-box"
+        data-ig-shortcode={media.shortcode}
+        data-ig-video={video}
         data-ig-embed={embed}
-        class="ig-fallback-btn"
       >
-        Load Instagram embed
-      </button>
+        <video class="ig-vid" muted playsinline loop preload="none" poster={poster}></video>
+        <button
+          type="button"
+          data-act="ig-toggle"
+          aria-label={`Play or unmute: ${title}`}
+          class="ig-overlay"
+        >
+          <span class="ig-play" aria-hidden="true"></span>
+        </button>
+        {duration && <span class="ig-dur" aria-hidden="true">{duration}</span>}
+        <button
+          type="button"
+          data-act="ig-mute"
+          aria-label="Unmute Reel"
+          aria-pressed="true"
+          class="ig-mute"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="ig-icon-muted">
+            <path d="M11 5L6 9H2v6h4l5 4V5zM22 9l-6 6M16 9l6 6" />
+          </svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="ig-icon-unmuted">
+            <path d="M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          data-act="ig-embed"
+          data-ig-embed={embed}
+          class="ig-fallback-btn"
+        >
+          Load Instagram embed
+        </button>
+      </div>
     </div>
   );
 }
@@ -435,11 +437,12 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
   const media = reddit && isRedditMedia(item.media) ? item.media : null;
   const instagram = isInstagramMedia(item.media) ? item.media : null;
   const igLinkRef = !instagram && kind === 'instagram' ? extractInstagramReel(item.link) : null;
+  const isInstagramCard = Boolean(instagram || igLinkRef);
   const youTubeId = kind === 'youtube' ? extractYouTubeId(item.link) : media?.url ? extractYouTubeId(media.url) : null;
   const rym = isRym ? parseRymMusicRec(item) : null;
   const shownTitle = rym ? rym.albumTitle : item.title;
-  // For direct YouTube links the summary is a video description. A Reddit embed has its own post text.
-  const text = isMusicCard ? null : item.summary?.trim();
+  // For direct YouTube links the summary is a video description. Instagram Reels show title + maximized video only.
+  const text = isMusicCard || isInstagramCard ? null : item.summary?.trim();
   const videoDescription = kind === 'youtube' && !!youTubeId && !!text;
   const summary = text && !videoDescription ? summaryExcerpt(text) : null;
   const name = item.feedName || (isRym ? 'Rate Your Music' : music ? 'ListenBrainz' : savedMusic ? 'Saved Music' : 'Unknown');
@@ -499,7 +502,7 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
       data-trial={item.discovery ? item.feedId : undefined}
       data-saved-music-card={savedMusic ? '1' : undefined}
       data-music-id={savedMusic?.savedMusicId}
-      class={`card fc${savedMusic ? ' smc' : ''}${youTubeId || media?.images.length || media?.video || instagram ? ' embed' : ''}${item.discovery ? ' dc' : ''}`}
+      class={`card fc${savedMusic ? ' smc' : ''}${instagram ? ' ig-card' : ''}${youTubeId || media?.images.length || media?.video || instagram ? ' embed' : ''}${item.discovery ? ' dc' : ''}`}
       aria-label={item.discovery ? 'Recommended post' : undefined}
       style={`--topic:${topicColor(topic)}`}
     >
