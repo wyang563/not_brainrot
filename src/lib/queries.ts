@@ -282,10 +282,11 @@ export function listFeedItems(q: FeedItemsQuery): FeedItemsPage {
         effort: normalizeEffort(r.feedEffort),
         passCount: exp?.passCount ?? 0,
         opened: exp ? exp.openedAt !== null : false,
-        // YouTube and Reddit are buckets of their own; any other feed is in its topic's (spec §6).
-        bucket: r.sourceKind === 'YOUTUBE' || r.sourceKind === 'REDDIT'
-          ? r.sourceKind
-          : (topicFiltered ? q.topic! : topicsOf(r)[0] ?? ''),
+        // YouTube, Reddit and Instagram are buckets of their own; any other feed is in its topic's (spec §6).
+        bucket:
+          r.sourceKind === 'YOUTUBE' || r.sourceKind === 'REDDIT' || r.sourceKind === 'INSTAGRAM'
+            ? r.sourceKind
+            : (topicFiltered ? q.topic! : topicsOf(r)[0] ?? ''),
         feed: { name: r.feedName, topic: topicsOf(r)[0] ?? '' },
         row: r,
       };

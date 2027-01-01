@@ -3,6 +3,9 @@ import { getDb, cuid } from '../db';
 import type { FeedFetcher, NormalizedItem } from './rss-fetcher';
 import {
   FETCH_CONCURRENCY,
+  INSTAGRAM_FEED_ITEMS,
+  INSTAGRAM_PAUSE_MS,
+  INSTAGRAM_REFRESH_COOLDOWN_MS,
   LISTENBRAINZ_FEED_URL,
   LISTENBRAINZ_FRESH_RELEASES_ITEMS,
   LISTENBRAINZ_FRESH_RELEASES_URL,
@@ -26,12 +29,21 @@ import {
   type LocalFeedProviderRegistry,
 } from './local-feeds/registry';
 import { defaultPageFetcher, fetchRedlibRss, fetchSubredditItems, parseSubredditFeedUrl, type PageFetcher, type SubredditFeed } from './reddit-feeds';
-import type { FeedRow, FeedSourceKind } from './types';
+import {
+  defaultInstagramFetcher,
+  fetchInstagramReels,
+  instagramCookie,
+  parseInstagramProfileUrl,
+  type ExistingInstagramReel,
+  type InstagramFetcher,
+} from './instagram-feeds';
+import { isInstagramMedia, type FeedRow, type FeedSourceKind, type InstagramMedia } from './types';
 import { HttpStatusError } from './utils';
 import { DiscoveryConflict, drawCandidates, freeTrialSlots, listCandidates, readDiscoverySettings, reconcileTrials, startTrial } from './discovery';
 import { SidebarUnavailable } from './reddit-sidebar';
 import { redlibUrl } from '../redlib';
 import { warmCoverArtCache } from '../image-cache';
+import { warmInstagramPosterCache } from '../instagram-media';
 import { extractYouTubeId } from './embed';
 import { pruneTelemetry } from './telemetry';
 import { parseYouTubeFeedUrl, type JsonFetcher } from './youtube-api';
@@ -57,6 +69,12 @@ export interface RefreshOptions {
   concurrency?: number;
   /** Data API JSON fetch for YOUTUBE archive fills (tests stub it). */
   youTubeFetcher?: JsonFetcher;
+  /** HTTP fetch for INSTAGRAM creator feeds (tests stub it). */
+  instagramFetcher?: InstagramFetcher;
+  /** Bypass the per-creator cooldown during refreshAllFeeds (tests or explicit force). */
+  forceInstagram?: boolean;
+  /** Override pacing delay between Instagram creator requests (defaults to 0 in Vitest, INSTAGRAM_PAUSE_MS otherwise). */
+  instagramPauseMs?: number;
 }
 
 /** Upsert on (feedId, guid), mark unseen items stale, return the number of new rows. */
@@ -109,6 +127,7 @@ function pruneFeed(feedId: string, keep: number): void {
 
 function pruneLimitForFeed(feed: FeedRow): number {
   if (feed.discovery) return TRIAL_ITEMS;
+  if (feed.sourceKind === 'INSTAGRAM') return INSTAGRAM_FEED_ITEMS;
   if (feed.url === RYM_FEED_URL) return RYM_ITEMS_PER_REFRESH;
   if (feed.url === LISTENBRAINZ_FEED_URL) return LISTENBRAINZ_ITEMS_PER_REFRESH;
   if (feed.url === LISTENBRAINZ_FRESH_RELEASES_URL) return LISTENBRAINZ_FRESH_RELEASES_ITEMS;
@@ -116,7 +135,15 @@ function pruneLimitForFeed(feed: FeedRow): number {
 }
 
 function resolveFeedSourceKind(sourceKind: string): FeedSourceKind {
-  if (sourceKind === 'RSS' || sourceKind === 'LOCAL' || sourceKind === 'REDDIT' || sourceKind === 'YOUTUBE') return sourceKind;
+  if (
+    sourceKind === 'RSS' ||
+    sourceKind === 'LOCAL' ||
+    sourceKind === 'REDDIT' ||
+    sourceKind === 'YOUTUBE' ||
+    sourceKind === 'INSTAGRAM'
+  ) {
+    return sourceKind;
+  }
   throw new Error(`Unsupported feed source kind: ${sourceKind}`);
 }
 
@@ -175,6 +202,40 @@ async function fetchNormalizedItems(feed: FeedRow, options: RefreshOptions): Pro
     const sub = parseSubredditFeedUrl(feed.url);
     if (!sub) throw new Error(`Invalid subreddit URL: ${feed.url}`);
     return fetchSubredditItems(sub, base, options.fetcher ?? fetchRedlibRss, options.pageFetcher ?? defaultPageFetcher, now);
+  }
+
+  if (sourceKind === 'INSTAGRAM') {
+    const profile = parseInstagramProfileUrl(feed.url);
+    if (!profile) throw new Error(`Invalid Instagram profile URL: ${feed.url}`);
+    const existingRows = getDb()
+      .prepare('SELECT "guid", "title", "summary", "publishedAt", "uploadedAt", "media" FROM "FeedItem" WHERE "feedId" = ?')
+      .all(feed.id) as {
+      guid: string;
+      title: string;
+      summary: string | null;
+      publishedAt: number;
+      uploadedAt: number | null;
+      media: string | null;
+    }[];
+    const existingByShortcode = new Map<string, ExistingInstagramReel>();
+    for (const row of existingRows) {
+      if (!row.media) continue;
+      try {
+        const parsed = JSON.parse(row.media) as InstagramMedia;
+        if (isInstagramMedia(parsed)) {
+          existingByShortcode.set(parsed.shortcode, {
+            title: row.title,
+            summary: row.summary,
+            publishedAt: new Date(row.publishedAt),
+            uploadedAt: row.uploadedAt === null ? null : new Date(row.uploadedAt),
+            media: parsed,
+          });
+        }
+      } catch {
+        // ignore invalid JSON
+      }
+    }
+    return fetchInstagramReels(profile, now, options.instagramFetcher ?? defaultInstagramFetcher, existingByShortcode);
   }
 
   const parsed = await fetcher(feed.url);
@@ -250,16 +311,26 @@ async function refreshLoadedFeed(feed: FeedRow, options: RefreshOptions): Promis
     const newItems = storeItems(feed, items);
     if (!process.env.VITEST) {
       const coverUrls: string[] = [];
+      const igPosters: { shortcode: string; posterUrl: string | null }[] = [];
       for (const item of items) {
         if (!item.media) continue;
         try {
-          const parsed = JSON.parse(item.media) as { kind?: string; coverUrl?: string | null };
+          const parsed = JSON.parse(item.media) as {
+            kind?: string;
+            coverUrl?: string | null;
+            shortcode?: string;
+            posterUrl?: string | null;
+          };
           if (parsed.kind === 'music' && parsed.coverUrl) coverUrls.push(parsed.coverUrl);
+          else if (parsed.kind === 'instagram' && parsed.shortcode) {
+            igPosters.push({ shortcode: parsed.shortcode, posterUrl: parsed.posterUrl ?? null });
+          }
         } catch {
           // ignore non-JSON media
         }
       }
       if (coverUrls.length > 0) void warmCoverArtCache(coverUrls);
+      if (igPosters.length > 0) void warmInstagramPosterCache(igPosters);
     }
     return { newItems, ok: true };
   } catch (err) {
@@ -403,16 +474,74 @@ async function refreshReddit(feeds: FeedRow[], options: RefreshOptions): Promise
   return results;
 }
 
-// An overlapping cron and manual refresh share the same serialized Reddit run.
+/**
+ * Refresh INSTAGRAM creators serially with pacing, per-creator cooldown (so hourly cron doesn't hammer Meta), and
+ * early stop on 401/403/429 (matching refreshReddit's anti-ban guard).
+ */
+async function refreshInstagram(feeds: FeedRow[], options: RefreshOptions): Promise<FeedRefreshResult[]> {
+  if (feeds.length === 0) return [];
+  const results: FeedRefreshResult[] = [];
+  const pauseMs = options.instagramPauseMs ?? (process.env.VITEST ? 0 : INSTAGRAM_PAUSE_MS);
+  const cutoff = Date.now() - INSTAGRAM_REFRESH_COOLDOWN_MS;
+  let blocked = false;
+  let started = false;
+
+  for (const feed of feeds) {
+    if (!options.forceInstagram && feed.lastFetched !== null && feed.lastFetched > cutoff && feed.fetchErrorCount === 0) {
+      results.push({ ok: true, newItems: 0 });
+      continue;
+    }
+    if (blocked) {
+      results.push({ ok: false, newItems: 0 });
+      continue;
+    }
+    if (started && pauseMs > 0) await new Promise((resolve) => setTimeout(resolve, pauseMs));
+    started = true;
+    try {
+      if (!instagramCookie()) throw new Error('INSTAGRAM_COOKIE is not set');
+      const items = await fetchNormalizedItems(feed, options);
+      const newItems = storeItems(feed, items);
+      if (!process.env.VITEST) {
+        const posters: { shortcode: string; posterUrl: string | null }[] = [];
+        for (const item of items) {
+          if (!item.media) continue;
+          try {
+            const parsed = JSON.parse(item.media) as { kind?: string; shortcode?: string; posterUrl?: string | null };
+            if (parsed.kind === 'instagram' && parsed.shortcode) {
+              posters.push({ shortcode: parsed.shortcode, posterUrl: parsed.posterUrl ?? null });
+            }
+          } catch {
+            // ignore non-JSON media
+          }
+        }
+        if (posters.length > 0) void warmInstagramPosterCache(posters);
+      }
+      results.push({ ok: true, newItems });
+    } catch (err) {
+      if (err instanceof HttpStatusError && (err.status === 401 || err.status === 403 || err.status === 429)) {
+        blocked = true;
+      }
+      results.push(recordFailure(feed, err));
+    }
+  }
+  return results;
+}
+
+// An overlapping cron and manual refresh share the same serialized Reddit and Instagram runs.
 let redditRun: Promise<FeedRefreshResult[]> | undefined;
+let instagramRun: Promise<FeedRefreshResult[]> | undefined;
 
 export async function refreshAllFeeds(options: RefreshOptions = {}): Promise<RefreshResult> {
   const limit = pLimit(options.concurrency ?? FETCH_CONCURRENCY);
   const feeds = getDb().prepare('SELECT * FROM "Feed" WHERE "isActive" = 1 AND discovery=0 ORDER BY url').all() as FeedRow[];
   const reddit = feeds.filter((feed) => feed.sourceKind === 'REDDIT');
+  const instagram = feeds.filter((feed) => feed.sourceKind === 'INSTAGRAM');
   redditRun ??= refreshReddit(reddit, options).finally(() => { redditRun = undefined; });
-  const others = feeds.filter((feed) => feed.sourceKind !== 'REDDIT').map((feed) => limit(() => refreshLoadedFeed(feed, options)));
-  const results = (await Promise.all([redditRun, ...others])).flat();
+  instagramRun ??= refreshInstagram(instagram, options).finally(() => { instagramRun = undefined; });
+  const others = feeds
+    .filter((feed) => feed.sourceKind !== 'REDDIT' && feed.sourceKind !== 'INSTAGRAM')
+    .map((feed) => limit(() => refreshLoadedFeed(feed, options)));
+  const results = (await Promise.all([redditRun, instagramRun, ...others])).flat();
   pruneTelemetry(Date.now(), { checkpoint: true });
   return results.reduce<RefreshResult>(
     (acc, r) => ({

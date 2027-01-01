@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { detectEmbedKind, extractYouTubeId, extractRedditPost } from '../src/lib/embed';
+import { detectEmbedKind, extractInstagramReel, extractYouTubeId, extractRedditPost } from '../src/lib/embed';
 
 describe('detectEmbedKind', () => {
   it.each([
@@ -14,6 +14,9 @@ describe('detectEmbedKind', () => {
     ['https://old.reddit.com/r/typescript/comments/abc123/hello/', 'reddit'],
     ['https://np.reddit.com/r/typescript/comments/abc123/hello/', 'reddit'],
     ['https://m.reddit.com/r/typescript/comments/abc123/hello/', 'reddit'],
+    ['https://www.instagram.com/reel/Cx12345AbCd/', 'instagram'],
+    ['https://instagram.com/creator/', 'instagram'],
+    ['https://m.instagram.com/p/Cx12345AbCd/', 'instagram'],
     ['https://news.ycombinator.com/item?id=1', null],
     ['https://example.com/video?v=dQw4w9WgXcQ', null],
     ['not a url', null],
@@ -93,5 +96,26 @@ describe('extractRedditPost', () => {
     [''],
   ])('returns null for %s', (link) => {
     expect(extractRedditPost(link)).toBeNull();
+  });
+});
+
+describe('extractInstagramReel', () => {
+  it.each([
+    ['https://www.instagram.com/reel/Cx12345AbCd/', { shortcode: 'Cx12345AbCd' }],
+    ['https://instagram.com/reels/Cx12345AbCd?igsh=xyz', { shortcode: 'Cx12345AbCd' }],
+    ['https://m.instagram.com/p/Cx12345AbCd/', { shortcode: 'Cx12345AbCd' }],
+    ['https://www.instagram.com/tv/Cx12345AbCd/', { shortcode: 'Cx12345AbCd' }],
+  ])('extracts shortcode from %s', (link, expected) => {
+    expect(extractInstagramReel(link)).toEqual(expected);
+  });
+
+  it.each([
+    ['https://www.instagram.com/creator/'],
+    ['https://www.instagram.com/explore/'],
+    ['https://www.instagram.com/reel/ab/'],
+    ['https://example.com/reel/Cx12345AbCd/'],
+    ['not a url'],
+  ])('returns null for %s', (link) => {
+    expect(extractInstagramReel(link)).toBeNull();
   });
 });

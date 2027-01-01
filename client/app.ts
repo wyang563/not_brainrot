@@ -3,8 +3,8 @@
 // forms.
 
 import {
-  closeLandscape, flipLandscape, holdAutoplay, initYouTube, openLandscape, playerLive, scheduleAutoplay,
-  stopPlayer, stopPlayerIn, tapVideo, toggleAutoplay, watchVideos,
+  closeLandscape, flipLandscape, holdAutoplay, initYouTube, loadInstagramEmbed, openLandscape, playerLive,
+  scheduleAutoplay, stopPlayer, stopPlayerIn, tapInstagram, tapVideo, toggleAutoplay, toggleInstagramMute, watchVideos,
 } from './youtube';
 import { maybeBackgroundSyncLocation } from './led-location';
 import {
@@ -1881,6 +1881,12 @@ document.addEventListener('click', (e) => {
       paceTracker.onEngage(Date.now());
       recordCardPlay(card);
       return tapVideo(btn);
+    case 'ig-toggle':
+      return tapInstagram(btn);
+    case 'ig-mute':
+      return toggleInstagramMute(btn);
+    case 'ig-embed':
+      return loadInstagramEmbed(btn);
     case 'landscape':
       paceTracker.onEngage(Date.now());
       recordCardPlay(card);

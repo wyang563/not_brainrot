@@ -15,6 +15,7 @@ import { eventsApi } from './api/events';
 import { ledApi } from './api/led';
 import { pagesRouter } from './pages';
 import { imageCache } from './image-cache';
+import { instagramMedia } from './instagram-media';
 import { redlibProxy } from './redlib';
 import { requireAppAuth } from './lib/auth';
 
@@ -31,7 +32,7 @@ export const CSP = [
   "img-src 'self' data: https: blob:",
   "font-src 'self' data:",
   "connect-src 'self' ws: wss:",
-  "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com",
+  "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://www.instagram.com",
   // Nothing frames our pages, so a link inside a Redlib frame that reaches one of them can't nest the app.
   "frame-ancestors 'none'",
   "media-src 'self' https:",
@@ -162,6 +163,7 @@ export function createApp(opts: { staticRoots?: string[] } = {}): Hono {
   app.use('*', requireAppAuth);
   // After compress, so Redlib's HTML, CSS and JS are compressed too; non-Redlib paths fall through.
   app.use('*', imageCache); // /_img/…: Reddit images, shrunk and cached
+  app.use('*', instagramMedia); // /_ig/…: Instagram Reel posters and Range video proxy
   app.use('*', redlibProxy);
 
   app.use('/api/*', async (c, next) => {

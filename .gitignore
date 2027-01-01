@@ -14,6 +14,7 @@ dist/
 data/listenbrainz_seeds.json
 data/nes-roms/
 data/img-cache/
+data/ig-poster-cache/
 coverage/
 .DS_Store
 .vscode/

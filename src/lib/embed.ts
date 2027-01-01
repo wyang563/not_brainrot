@@ -1,4 +1,4 @@
-export type EmbedKind = 'youtube' | 'reddit' | null;
+export type EmbedKind = 'youtube' | 'reddit' | 'instagram' | null;
 
 /** Hosts of YouTube pages; youtube-feeds.ts reads channel URLs on them too. */
 export const YOUTUBE_HOSTS = new Set([
@@ -19,6 +19,13 @@ export const REDDIT_HOSTS = new Set([
   'i.reddit.com',
 ]);
 
+export const INSTAGRAM_HOSTS = new Set([
+  'instagram.com',
+  'www.instagram.com',
+  'm.instagram.com',
+  'instagr.am',
+]);
+
 function parseUrl(link: string): URL | null {
   try {
     return new URL(link);
@@ -33,6 +40,7 @@ export function detectEmbedKind(link: string): EmbedKind {
   const host = url.hostname.toLowerCase();
   if (YOUTUBE_HOSTS.has(host)) return 'youtube';
   if (REDDIT_HOSTS.has(host)) return 'reddit';
+  if (INSTAGRAM_HOSTS.has(host)) return 'instagram';
   return null;
 }
 
@@ -88,4 +96,25 @@ export function extractRedditPost(link: string): RedditPost | null {
   if (!REDDIT_POST_ID.test(postId)) return null;
 
   return { subreddit, postId, slug };
+}
+
+const INSTAGRAM_SHORTCODE = /^[A-Za-z0-9_-]{5,32}$/;
+
+export interface InstagramReelRef {
+  shortcode: string;
+}
+
+export function extractInstagramReel(link: string): InstagramReelRef | null {
+  const url = parseUrl(link);
+  if (!url) return null;
+  if (!INSTAGRAM_HOSTS.has(url.hostname.toLowerCase())) return null;
+
+  const segments = url.pathname.split('/').filter(Boolean);
+  if (segments.length < 2) return null;
+  const first = segments[0].toLowerCase();
+  if (first !== 'reel' && first !== 'reels' && first !== 'p' && first !== 'tv') return null;
+
+  const shortcode = segments[1];
+  if (!INSTAGRAM_SHORTCODE.test(shortcode)) return null;
+  return { shortcode };
 }

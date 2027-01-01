@@ -1,4 +1,5 @@
 import { LOCAL_FEED_PREFIX } from '../constants';
+import { parseInstagramProfileUrl } from '../instagram-feeds';
 import { parseSubredditFeedUrl } from '../reddit-feeds';
 import type { FeedSourceKind } from '../types';
 import { parseYouTubeFeedUrl } from '../youtube-api';
@@ -54,6 +55,7 @@ export function parseLocalFeedUrl(url: string): string | null {
 export function inferFeedSourceKind(url: string): FeedSourceKind {
   if (parseLocalFeedUrl(url)) return 'LOCAL';
   if (parseSubredditFeedUrl(url)) return 'REDDIT';
+  if (parseInstagramProfileUrl(url)) return 'INSTAGRAM';
   return parseYouTubeFeedUrl(url) ? 'YOUTUBE' : 'RSS';
 }
 

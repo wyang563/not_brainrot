@@ -168,7 +168,7 @@ describe('GET /', () => {
   it('sets the Content-Security-Policy header on pages, API and static responses', async () => {
     expect((await request('/')).headers.get('Content-Security-Policy')).toBe(CSP);
     expect((await request('/api/topics')).headers.get('Content-Security-Policy')).toBe(CSP);
-    expect(CSP).toContain("frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com;");
+    expect(CSP).toContain("frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://www.instagram.com;");
     expect(CSP).toContain("frame-ancestors 'none'");
   });
 

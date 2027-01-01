@@ -787,7 +787,7 @@ export function ManagePage({ topics, feeds, telemetry, authEnabled = false, ...d
       <div class="rounded-lg border border-border bg-card p-4 flex items-center justify-between gap-3">
         <div>
           <div class="font-bold">Autoplay videos</div>
-          <div class="mt-1 text-sm text-muted-foreground">Automatically play YouTube videos as you scroll (this device)</div>
+          <div class="mt-1 text-sm text-muted-foreground">Automatically play YouTube and Instagram videos as you scroll (this device)</div>
         </div>
         {/* Rendered on; the client sets aria-pressed/aria-checked from localStorage on every render (client/youtube.ts watchVideos). */}
         <button
@@ -821,7 +821,7 @@ export function ManagePage({ topics, feeds, telemetry, authEnabled = false, ...d
           autocapitalize="off"
           autocorrect="off"
           spellcheck={false}
-          placeholder="https://example.com/rss.xml, https://www.youtube.com/@channel, https://www.reddit.com/r/sub or local/rym_music_recs"
+          placeholder="https://example.com/rss.xml, youtube.com/@channel, reddit.com/r/sub, instagram.com/user, or local/…"
           class={inputClass}
         />
         <label class="field">

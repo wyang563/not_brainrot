@@ -1,6 +1,6 @@
 import type { FeedSourceKind } from './types';
 
-export const FEED_SOURCE_KINDS = ['RSS', 'LOCAL', 'REDDIT', 'YOUTUBE'] as const satisfies readonly FeedSourceKind[];
+export const FEED_SOURCE_KINDS = ['RSS', 'LOCAL', 'REDDIT', 'YOUTUBE', 'INSTAGRAM'] as const satisfies readonly FeedSourceKind[];
 export const FEED_EFFORTS = ['low', 'medium', 'high'] as const;
 export const DEFAULT_FEED_EFFORT = 'medium' as const;
 export const EFFORT_FILTERS = ['all', 'quick', 'high'] as const;
@@ -51,6 +51,11 @@ export const REDDIT_GROUP_SIZE = 6;
 export const REDDIT_PAUSE_MS = 1000;
 export const REDDIT_EMPTY_LIMIT = 3;
 export const REDDIT_SOLO_INTERVAL_MS = 86_400_000;
+
+export const INSTAGRAM_FEED_ITEMS = 15;
+export const INSTAGRAM_PAUSE_MS = 1500;
+/** Skip re-fetching an Instagram creator during full refreshes if it was fetched within this window. */
+export const INSTAGRAM_REFRESH_COOLDOWN_MS = 3 * 3_600_000;
 
 export const RYM_FEED_URL = 'local/rym_music_recs';
 export const RYM_ITEMS_PER_REFRESH = 30;

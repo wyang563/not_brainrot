@@ -5,17 +5,20 @@ import {
   RYM_FEED_URL,
   SAVED_MUSIC_FEED_URL,
 } from '../lib/constants';
-import { detectEmbedKind, extractRedditPost, extractYouTubeId } from '../lib/embed';
+import { detectEmbedKind, extractInstagramReel, extractRedditPost, extractYouTubeId } from '../lib/embed';
 import { computeContentKey } from '../lib/content-key';
+import { instagramEmbedUrl, instagramPosterSrc, instagramVideoSrc } from '../lib/instagram-feeds';
 import { youtubeMusicSearchUrl } from '../lib/music-resolver';
 import type { FeedItemDTO, SavedLinkDTO } from '../lib/queries';
 import { redlibThreadPath } from '../lib/reddit-feeds';
 import { cachedCoverSrc, shrunkImageSrc } from '../image-cache';
 import { redlibUrl } from '../redlib';
 import {
+  isInstagramMedia,
   isMusicMedia,
   isRedditMedia,
   isSavedMusicMedia,
+  type InstagramMedia,
   type SavedMusicSource,
   type TopicRecord,
 } from '../lib/types';
@@ -317,6 +320,75 @@ function YouTubeFacade({ id, title, descriptionId }: { id: string; title: string
   );
 }
 
+function formatReelDuration(seconds: number | null): string | null {
+  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return null;
+  const total = Math.round(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+function InstagramReelFacade({ media, title }: { media: InstagramMedia; title: string }) {
+  const poster = instagramPosterSrc(media.shortcode);
+  const video = instagramVideoSrc(media.shortcode);
+  const embed = instagramEmbedUrl(media.shortcode);
+  const duration = formatReelDuration(media.duration);
+  return (
+    <div
+      class="ig-box mt-2 w-full overflow-hidden bg-black relative"
+      data-testid="instagram-reel-box"
+      data-ig-shortcode={media.shortcode}
+      data-ig-video={video}
+      data-ig-embed={embed}
+    >
+      <video class="ig-vid" muted playsinline loop preload="none" poster={poster}></video>
+      <button
+        type="button"
+        data-act="ig-toggle"
+        aria-label={`Play or unmute: ${title}`}
+        class="ig-overlay"
+      >
+        <span class="ig-play" aria-hidden="true"></span>
+      </button>
+      {duration && <span class="ig-dur" aria-hidden="true">{duration}</span>}
+      <button
+        type="button"
+        data-act="ig-mute"
+        aria-label="Unmute Reel"
+        aria-pressed="true"
+        class="ig-mute"
+        hidden
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true" class="ig-icon-muted">
+          <path d="M11 5L6 9H2v6h4l5 4V5zM22 9l-6 6M16 9l6 6" />
+        </svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true" class="ig-icon-unmuted">
+          <path d="M11 5L6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        data-act="ig-embed"
+        data-ig-embed={embed}
+        class="ig-fallback-btn"
+      >
+        Load Instagram embed
+      </button>
+    </div>
+  );
+}
+
+function InstagramEmbedPrompt({ shortcode }: { shortcode: string }) {
+  const embed = instagramEmbedUrl(shortcode);
+  return (
+    <div class="ig-embed-wrap mt-2" data-ig-shortcode={shortcode} data-ig-embed={embed}>
+      <button type="button" data-act="ig-embed" data-ig-embed={embed} class="ig-embed-btn">
+        Load Instagram Reel
+      </button>
+    </div>
+  );
+}
+
 /** A post's images as on Reddit: one full width, or a gallery strip that swipes, with an "i / n" counter below it. */
 function RedditImages({ images }: { images: string[] }) {
   if (images.length === 1) return <img class="rimg" src={shrunkImageSrc(images[0])} loading="lazy" decoding="async" alt="" />;
@@ -361,6 +433,8 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
   const reddit = kind === 'reddit' && redlibUrl() ? extractRedditPost(item.link) : null;
   const thread = reddit && redlibThreadPath(reddit);
   const media = reddit && isRedditMedia(item.media) ? item.media : null;
+  const instagram = isInstagramMedia(item.media) ? item.media : null;
+  const igLinkRef = !instagram && kind === 'instagram' ? extractInstagramReel(item.link) : null;
   const youTubeId = kind === 'youtube' ? extractYouTubeId(item.link) : media?.url ? extractYouTubeId(media.url) : null;
   const rym = isRym ? parseRymMusicRec(item) : null;
   const shownTitle = rym ? rym.albumTitle : item.title;
@@ -425,7 +499,7 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
       data-trial={item.discovery ? item.feedId : undefined}
       data-saved-music-card={savedMusic ? '1' : undefined}
       data-music-id={savedMusic?.savedMusicId}
-      class={`card fc${savedMusic ? ' smc' : ''}${youTubeId || media?.images.length || media?.video ? ' embed' : ''}${item.discovery ? ' dc' : ''}`}
+      class={`card fc${savedMusic ? ' smc' : ''}${youTubeId || media?.images.length || media?.video || instagram ? ' embed' : ''}${item.discovery ? ' dc' : ''}`}
       aria-label={item.discovery ? 'Recommended post' : undefined}
       style={`--topic:${topicColor(topic)}`}
     >
@@ -506,6 +580,10 @@ export function FeedCard({ item: raw, now, topicLabel }: { item: FeedItemDTO; no
           ></video>
         ) : media?.images.length ? (
           <RedditImages images={media.images} />
+        ) : instagram ? (
+          <InstagramReelFacade media={instagram} title={item.title} />
+        ) : igLinkRef ? (
+          <InstagramEmbedPrompt shortcode={igLinkRef.shortcode} />
         ) : (
           youTubeId && <YouTubeFacade id={youTubeId} title={item.title} descriptionId={videoDescription ? item.id : undefined} />
         )}

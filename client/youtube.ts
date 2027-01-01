@@ -54,6 +54,11 @@ let current: {
   autoplayed: boolean;
   fallback?: HTMLIFrameElement;
 } | null = null;
+let currentIg: {
+  box: HTMLElement;
+  video: HTMLVideoElement;
+  autoplayed: boolean;
+} | null = null;
 let mode: 'idle' | 'loading' | 'api' | 'frames' = 'idle';
 let yt: YTPlayer | null = null;
 let ytReady = false; // the player's onReady fired; before it, its methods don't exist
@@ -195,6 +200,7 @@ export function watchVideos(): void {
     toggle.setAttribute('aria-checked', String(autoplayOn));
   }
   if (current && !current.box.isConnected) stopPlayer();
+  if (currentIg && !currentIg.box.isConnected) stopPlayer();
   videoObserver?.disconnect();
   videoObserver = null;
   nearFrame.clear();
@@ -210,7 +216,7 @@ export function watchVideos(): void {
     },
     { rootMargin: '100% 0px' },
   );
-  for (const box of document.querySelectorAll<HTMLElement>('#app .yt-box')) videoObserver.observe(box);
+  for (const box of document.querySelectorAll<HTMLElement>('#app .yt-box, #app .ig-box')) videoObserver.observe(box);
 }
 
 /**
@@ -259,7 +265,7 @@ export function toggleAutoplay(): void {
   autoplayOn = !autoplayOn;
   if (autoplayOn) localStorage.removeItem(AUTOPLAY_KEY);
   else localStorage.setItem(AUTOPLAY_KEY, 'off');
-  if (!autoplayOn && current?.autoplayed) stopPlayer();
+  if (!autoplayOn && (current?.autoplayed || currentIg?.autoplayed)) stopPlayer();
   watchVideos();
 }
 
@@ -270,11 +276,119 @@ export function tapVideo(btn: HTMLElement): void {
   if (box) play(box, false);
 }
 
+function syncInstagramMuteButton(box: HTMLElement, video: HTMLVideoElement, show: boolean): void {
+  const btn = box.querySelector<HTMLButtonElement>('[data-act="ig-mute"]');
+  if (!btn) return;
+  btn.hidden = !show;
+  btn.setAttribute('aria-pressed', String(video.muted));
+  btn.setAttribute('aria-label', video.muted ? 'Unmute Reel' : 'Mute Reel');
+}
+
+function stopInstagram(): void {
+  if (!currentIg) return;
+  const { box, video } = currentIg;
+  currentIg = null;
+  video.pause();
+  box.classList.remove('ig-playing');
+  syncInstagramMuteButton(box, video, false);
+}
+
+function playInstagram(box: HTMLElement, autoplayed: boolean): void {
+  if (box.classList.contains('ig-failed') || box.classList.contains('ig-embedded')) return;
+  const video = box.querySelector<HTMLVideoElement>('.ig-vid');
+  const src = box.dataset.igVideo;
+  if (!video || !src) return;
+  stopPlayer();
+  if (video.dataset.srcLoaded !== '1') {
+    video.dataset.srcLoaded = '1';
+    video.addEventListener(
+      'error',
+      () => {
+        box.classList.add('ig-failed');
+        if (currentIg?.box === box) stopInstagram();
+      },
+      { once: true },
+    );
+    video.src = src;
+  }
+  video.muted = autoplayed;
+  box.classList.add('ig-playing');
+  syncInstagramMuteButton(box, video, true);
+  currentIg = { box, video, autoplayed };
+  const attempt = video.play();
+  if (attempt && typeof attempt.catch === 'function') {
+    attempt.catch(() => {
+      if (currentIg?.box !== box) return;
+      if (!video.muted) {
+        video.muted = true;
+        syncInstagramMuteButton(box, video, true);
+        void video.play().catch(() => {
+          if (currentIg?.box === box) stopInstagram();
+        });
+      } else {
+        stopInstagram();
+      }
+    });
+  }
+}
+
+/** Tap on an Instagram Reel: start unmuted, unmute an autoplayed Reel in place, or pause an unmuted one. */
+export function tapInstagram(btn: HTMLElement): void {
+  clearTimeout(settleTimer);
+  const box = btn.closest<HTMLElement>('.ig-box');
+  if (!box) return;
+  if (currentIg?.box === box) {
+    if (currentIg.video.paused) {
+      box.classList.add('ig-playing');
+      syncInstagramMuteButton(box, currentIg.video, true);
+      void currentIg.video.play().catch(() => stopInstagram());
+    } else if (currentIg.video.muted) {
+      currentIg.video.muted = false;
+      currentIg.autoplayed = false;
+      syncInstagramMuteButton(box, currentIg.video, true);
+    } else {
+      stopInstagram();
+    }
+    return;
+  }
+  playInstagram(box, false);
+}
+
+/** Tap on the corner mute/unmute button of an Instagram Reel. */
+export function toggleInstagramMute(btn: HTMLElement): void {
+  const box = btn.closest<HTMLElement>('.ig-box');
+  const video = box?.querySelector<HTMLVideoElement>('.ig-vid');
+  if (!box || !video) return;
+  video.muted = !video.muted;
+  if (currentIg?.box === box && !video.muted) currentIg.autoplayed = false;
+  syncInstagramMuteButton(box, video, true);
+}
+
+/** Fallback: load Instagram's /embed/ iframe inline when a Reel stream fails or came from a plain link. */
+export function loadInstagramEmbed(btn: HTMLElement): void {
+  clearTimeout(settleTimer);
+  stopPlayer();
+  const container = btn.closest<HTMLElement>('.ig-box, .ig-embed-wrap');
+  const embedUrl = btn.dataset.igEmbed ?? container?.dataset.igEmbed;
+  if (!container || !embedUrl) return;
+  container.classList.remove('ig-failed', 'ig-playing');
+  container.classList.add('ig-embedded');
+  const iframe = document.createElement('iframe');
+  iframe.className = 'ig-embed-frame';
+  iframe.src = embedUrl;
+  iframe.title = 'Instagram Reel';
+  iframe.allow = 'autoplay; encrypted-media; picture-in-picture';
+  iframe.allowFullscreen = true;
+  iframe.loading = 'lazy';
+  container.replaceChildren(iframe);
+}
+
 /**
  * Stop the video wherever it plays: a per-card frame goes; the layer is paused (once ready) and hidden, its
  * position kept. A video still waiting for the API is just forgotten.
  */
 export function stopPlayer(): void {
+  stopInstagram();
   if (!current) return;
   if (current.fallback) {
     current.fallback.remove();
@@ -290,12 +404,12 @@ export function stopPlayer(): void {
 
 /** A card leaving the list: stop the video if it plays in that card. */
 export function stopPlayerIn(el: Element): void {
-  if (current && el.contains(current.box)) stopPlayer();
+  if ((current && el.contains(current.box)) || (currentIg && el.contains(currentIg.box))) stopPlayer();
 }
 
 /** Whether a video is playing or waiting to (a stale-view swap then waits: the user is watching). */
 export function playerLive(): boolean {
-  return current !== null;
+  return current !== null || currentIg !== null;
 }
 
 // ---------- choosing a video ----------
@@ -320,6 +434,10 @@ function autoplayPick(): void {
     if (distance < bestDistance) [best, bestDistance] = [box, distance];
   }
   if (!best) return stopPlayer();
+  if (best.classList.contains('ig-box')) {
+    if (currentIg?.box !== best) playInstagram(best, true);
+    return;
+  }
   if (current?.box !== best) play(best, true);
 }
 

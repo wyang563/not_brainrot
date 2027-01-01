@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { FEED_EFFORTS, LOCAL_FEED_PREFIX, TELEMETRY_MAX_BATCH } from './constants';
 import { detectEmbedKind } from './embed';
+import { instagramFeedUrl, parseInstagramProfileUrl } from './instagram-feeds';
 import { hasLocalFeedProvider, parseLocalFeedUrl } from './local-feeds/registry';
 import { parseSubredditFeedUrl, subredditFeedUrl } from './reddit-feeds';
 import { parseYouTubeChannelUrl } from './youtube-api';
@@ -55,11 +56,22 @@ const FeedUrlSchema = z
         message: 'YouTube feeds must be a channel URL, like https://www.youtube.com/@name',
       });
     }
+
+    // Instagram creator feeds must point to a profile (or its /reels/ tab), not an individual Reel or post.
+    if (detectEmbedKind(value) === 'instagram' && !parseInstagramProfileUrl(value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Instagram feeds must be a profile URL, like https://www.instagram.com/username/',
+      });
+    }
   })
-  // One stored form per subreddit, so the duplicate check catches reddit.com/r/X vs www.reddit.com/r/x/.
+  // One stored form per subreddit or Instagram creator, so duplicate checks catch URL variants.
   .transform((value) => {
     const sub = parseSubredditFeedUrl(value);
-    return sub ? subredditFeedUrl(sub) : value;
+    if (sub) return subredditFeedUrl(sub);
+    const ig = parseInstagramProfileUrl(value);
+    if (ig) return instagramFeedUrl(ig);
+    return value;
   });
 export const TopicSchema = z
   .string()

@@ -1,5 +1,5 @@
-/** REDDIT: a subreddit read through Redlib (src/redlib.ts). YOUTUBE: a channel read through the YouTube Data API. */
-export type FeedSourceKind = 'RSS' | 'LOCAL' | 'REDDIT' | 'YOUTUBE';
+/** REDDIT: a subreddit read through Redlib (src/redlib.ts). YOUTUBE: a channel read through the YouTube Data API. INSTAGRAM: a creator's Reels read with INSTAGRAM_COOKIE. */
+export type FeedSourceKind = 'RSS' | 'LOCAL' | 'REDDIT' | 'YOUTUBE' | 'INSTAGRAM';
 export type FeedEffort = 'low' | 'medium' | 'high';
 export type EffortFilter = 'all' | 'quick' | 'high';
 
@@ -134,7 +134,24 @@ export interface SavedMusicMedia {
   notes: string | null;
 }
 
-export type FeedItemMedia = RedditMedia | MusicMedia | SavedMusicMedia;
+/** Metadata for an Instagram Reel card. Stored as JSON in FeedItem.media. */
+export interface InstagramMedia {
+  kind: 'instagram';
+  shortcode: string;
+  mediaId: string | null;
+  username: string;
+  posterUrl: string | null;
+  videoUrl: string | null;
+  videoExpiresAt: number | null;
+  width: number | null;
+  height: number | null;
+  duration: number | null;
+  likeCount: number | null;
+  commentCount: number | null;
+  playCount: number | null;
+}
+
+export type FeedItemMedia = RedditMedia | MusicMedia | SavedMusicMedia | InstagramMedia;
 
 export function isMusicMedia(media: FeedItemMedia | null | undefined): media is MusicMedia {
   return Boolean(media && 'kind' in media && media.kind === 'music');
@@ -142,6 +159,10 @@ export function isMusicMedia(media: FeedItemMedia | null | undefined): media is 
 
 export function isSavedMusicMedia(media: FeedItemMedia | null | undefined): media is SavedMusicMedia {
   return Boolean(media && 'kind' in media && media.kind === 'saved_music');
+}
+
+export function isInstagramMedia(media: FeedItemMedia | null | undefined): media is InstagramMedia {
+  return Boolean(media && 'kind' in media && media.kind === 'instagram');
 }
 
 export function isRedditMedia(media: FeedItemMedia | null | undefined): media is RedditMedia {
