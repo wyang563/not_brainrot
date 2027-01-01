@@ -234,7 +234,7 @@ CREATE TABLE IF NOT EXISTS "InteractionEvent" (
   "feedId" TEXT,
   "topic" TEXT,
   "effort" TEXT CHECK ("effort" IS NULL OR "effort" IN ('low', 'medium', 'high')),
-  "eventType" TEXT NOT NULL CHECK ("eventType" IN ('open', 'play', 'save', 'hide'))
+  "eventType" TEXT NOT NULL CHECK ("eventType" IN ('view', 'open', 'play', 'save', 'hide'))
 );
 CREATE INDEX IF NOT EXISTS "InteractionEvent_ts_idx" ON "InteractionEvent"("ts");
 CREATE INDEX IF NOT EXISTS "InteractionEvent_feedId_ts_idx" ON "InteractionEvent"("feedId", "ts");
@@ -252,7 +252,37 @@ CREATE INDEX IF NOT EXISTS "InteractionEvent_contentKey_idx" ON "InteractionEven
   addColumnIfMissing(conn, 'Feed', 'emptyStreak', 'INTEGER NOT NULL DEFAULT 0');
   addColumnIfMissing(conn, 'Feed', 'lastSoloAttempt', 'INTEGER');
   addColumnIfMissing(conn, 'Feed', 'effort', `TEXT NOT NULL DEFAULT 'medium' CHECK ("effort" IN ('low', 'medium', 'high'))`);
+  migrateInteractionEventTypes(conn);
   removeImplicitYouTubeMusic(conn);
+}
+
+/** Expand legacy InteractionEvent.eventType CHECK constraint to allow 'view' while preserving existing rows. */
+function migrateInteractionEventTypes(conn: DB): void {
+  const row = conn
+    .prepare(`SELECT "sql" FROM sqlite_master WHERE "type" = 'table' AND "name" = 'InteractionEvent'`)
+    .get() as { sql?: string } | undefined;
+  if (!row?.sql || row.sql.includes("'view'")) return;
+  conn.transaction(() => {
+    conn.exec(`
+CREATE TABLE "InteractionEvent_new" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "ts" INTEGER NOT NULL,
+  "sessionId" TEXT,
+  "contentKey" TEXT NOT NULL,
+  "feedId" TEXT,
+  "topic" TEXT,
+  "effort" TEXT CHECK ("effort" IS NULL OR "effort" IN ('low', 'medium', 'high')),
+  "eventType" TEXT NOT NULL CHECK ("eventType" IN ('view', 'open', 'play', 'save', 'hide'))
+);
+INSERT INTO "InteractionEvent_new" ("id", "ts", "sessionId", "contentKey", "feedId", "topic", "effort", "eventType")
+SELECT "id", "ts", "sessionId", "contentKey", "feedId", "topic", "effort", "eventType" FROM "InteractionEvent";
+DROP TABLE "InteractionEvent";
+ALTER TABLE "InteractionEvent_new" RENAME TO "InteractionEvent";
+CREATE INDEX IF NOT EXISTS "InteractionEvent_ts_idx" ON "InteractionEvent"("ts");
+CREATE INDEX IF NOT EXISTS "InteractionEvent_feedId_ts_idx" ON "InteractionEvent"("feedId", "ts");
+CREATE INDEX IF NOT EXISTS "InteractionEvent_contentKey_idx" ON "InteractionEvent"("contentKey");
+`);
+  })();
 }
 
 /** Older ordinary YouTube saves generated a music row with a different, normalized source URL.

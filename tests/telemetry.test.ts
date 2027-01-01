@@ -276,7 +276,7 @@ describe('pruning, affinity decay, stats, and clear history', () => {
     const stats = (await statsRes.json()).data;
     expect(stats.enabled).toBe(true);
     expect(stats.eventCount).toBe(6);
-    expect(stats.countsByType).toEqual({ open: 1, play: 0, save: 3, hide: 2 });
+    expect(stats.countsByType).toEqual({ view: 0, open: 1, play: 0, save: 3, hide: 2 });
     expect(stats.topFeeds[0].feedName).toBe('Liked Feed');
 
     // Virtual saved feeds also resolve human-readable topic names in stats.
@@ -296,5 +296,73 @@ describe('pruning, affinity decay, stats, and clear history', () => {
     expect(delRes.status).toBe(200);
     expect(count('InteractionEvent')).toBe(0);
     expect(count('ItemExposure')).toBe(0);
+  });
+
+  it('records >10s view events as positive interactions, marks exposure opened, and boosts feed affinity', async () => {
+    const redditFeed = createFeed({ name: 'r/art', url: 'https://www.reddit.com/r/art/', sourceKind: 'REDDIT' });
+    const key = 'reddit:abc123';
+
+    const res = await json('POST', '/api/events', {
+      events: [
+        { eventType: 'pass', contentKey: key, feedId: redditFeed.id, sessionId: 'sess-1' },
+        { eventType: 'view', contentKey: key, feedId: redditFeed.id, topic: 'TECHNOLOGY', effort: 'low', sessionId: 'sess-2' },
+        { eventType: 'pass', contentKey: key, feedId: redditFeed.id, sessionId: 'sess-3' },
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect(count('InteractionEvent')).toBe(1);
+
+    // View marks ItemExposure as opened so subsequent passes don't increment passCount
+    const exp = getExposureMap([key]).get(key);
+    expect(exp?.passCount).toBe(1);
+    expect(exp?.openedAt).toBeTypeOf('number');
+
+    // View contributes positive affinity (+0.25 weight)
+    const affinity = computeFeedAffinities().get(redditFeed.id);
+    expect(affinity?.interactions).toBe(1);
+    expect(affinity?.affinity).toBeGreaterThan(0.5);
+
+    const stats = (await (await request('/api/events/stats')).json()).data;
+    expect(stats.eventCount).toBe(1);
+    expect(stats.countsByType).toEqual({ view: 1, open: 0, play: 0, save: 0, hide: 0 });
+  });
+});
+
+describe('legacy InteractionEvent schema migration', () => {
+  it('migrates an existing InteractionEvent table without view in its CHECK constraint while keeping rows', async () => {
+    const { migrate } = await import('../src/db');
+    const Database = (await import('better-sqlite3')).default;
+
+    const conn = new Database(':memory:');
+    try {
+      conn.exec(`
+        CREATE TABLE "InteractionEvent" (
+          "id" TEXT NOT NULL PRIMARY KEY,
+          "ts" INTEGER NOT NULL,
+          "sessionId" TEXT,
+          "contentKey" TEXT NOT NULL,
+          "feedId" TEXT,
+          "topic" TEXT,
+          "effort" TEXT CHECK ("effort" IS NULL OR "effort" IN ('low', 'medium', 'high')),
+          "eventType" TEXT NOT NULL CHECK ("eventType" IN ('open', 'play', 'save', 'hide'))
+        );
+        INSERT INTO "InteractionEvent" ("id", "ts", "sessionId", "contentKey", "feedId", "topic", "effort", "eventType")
+        VALUES ('ev-1', 1700000000000, 's1', 'url:https://ex.com/a', 'f1', 'NEWS', 'medium', 'open');
+      `);
+
+      migrate(conn);
+      conn
+        .prepare(
+          'INSERT INTO "InteractionEvent" ("id", "ts", "sessionId", "contentKey", "feedId", "topic", "effort", "eventType") VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .run('ev-2', 1700000001000, 's1', 'reddit:xyz123', 'f2', 'NEWS', 'low', 'view');
+      const rows = conn.prepare('SELECT "id", "eventType" FROM "InteractionEvent" ORDER BY "id" ASC').all();
+      expect(rows).toEqual([
+        { id: 'ev-1', eventType: 'open' },
+        { id: 'ev-2', eventType: 'view' },
+      ]);
+    } finally {
+      conn.close();
+    }
   });
 });

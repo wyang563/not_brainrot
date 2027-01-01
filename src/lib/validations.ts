@@ -235,7 +235,7 @@ export const RefreshBodySchema = z.object({
   feedId: z.string().optional(),
 });
 
-export const TelemetryEventTypeSchema = z.enum(['pass', 'open', 'play', 'save', 'hide']);
+export const TelemetryEventTypeSchema = z.enum(['pass', 'view', 'open', 'play', 'save', 'hide']);
 export type TelemetryEventType = z.infer<typeof TelemetryEventTypeSchema>;
 
 export const TelemetryEventSchema = z.object({

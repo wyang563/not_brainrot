@@ -690,7 +690,7 @@ function FeedsManager({ feeds }: { feeds: FeedDTO[] }) {
 
 function TelemetryManager({ telemetry }: { telemetry: TelemetryStats }) {
   const hasHistory = telemetry.eventCount > 0 || telemetry.exposureCount > 0;
-  const { open, play, save, hide } = telemetry.countsByType;
+  const { view, open, play, save, hide } = telemetry.countsByType;
   return (
     <ManageSection
       id="telemetry"
@@ -702,7 +702,7 @@ function TelemetryManager({ telemetry }: { telemetry: TelemetryStats }) {
           <div>
             <div class="font-bold">Track reading activity</div>
             <div class="mt-0.5 text-xs text-muted-foreground">
-              Records opens, plays, saves, hides, and skipped items locally (capped &amp; auto-pruned)
+              Records views (&gt;10s), opens, plays, saves, hides, and skipped items locally (capped &amp; auto-pruned)
             </div>
           </div>
           <button
@@ -722,7 +722,7 @@ function TelemetryManager({ telemetry }: { telemetry: TelemetryStats }) {
           </div>
           {telemetry.eventCount > 0 && (
             <div>
-              {open} opens · {play} plays · {save} saves · {hide} hides
+              {view} views · {open} opens · {play} plays · {save} saves · {hide} hides
             </div>
           )}
         </div>

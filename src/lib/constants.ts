@@ -88,6 +88,7 @@ export function isSavedFeedUrl(url: string | null | undefined): boolean {
 }
 
 export const TELEMETRY_MAX_BATCH = 50;
+export const TELEMETRY_VIEW_DWELL_MS = 10_000;
 export const TELEMETRY_EXPOSURE_RETENTION_DAYS = 60;
 export const TELEMETRY_EXPOSURE_MAX_ROWS = 10_000;
 export const TELEMETRY_EVENT_RETENTION_DAYS = 90;

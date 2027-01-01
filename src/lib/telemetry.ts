@@ -15,10 +15,13 @@ import type { TelemetryEventInput, TelemetrySettings } from './validations';
 const DAY_MS = 86_400_000;
 const PRUNE_EVERY_WRITES = 250;
 
-const EVENT_WEIGHTS: Record<'open' | 'play' | 'save' | 'hide', number> = {
+type StoredInteractionType = 'view' | 'open' | 'play' | 'save' | 'hide';
+
+const EVENT_WEIGHTS: Record<StoredInteractionType, number> = {
   save: 1.0,
   open: 0.3,
   play: 0.3,
+  view: 0.25,
   hide: -0.8,
 };
 
@@ -118,7 +121,7 @@ export function ingestTelemetryEvents(events: readonly TelemetryEventInput[], no
           normalizeEffortOrNull(ev.effort),
           ev.eventType,
         );
-        if (ev.eventType === 'open' || ev.eventType === 'play' || ev.eventType === 'save') {
+        if (ev.eventType === 'view' || ev.eventType === 'open' || ev.eventType === 'play' || ev.eventType === 'save') {
           markOpened.run(ev.contentKey, feedId, ts, ts);
         }
       }
@@ -289,7 +292,7 @@ export interface FeedAffinityEntry {
 export function computeFeedAffinities(now = Date.now()): Map<string, FeedAffinityEntry> {
   const rows = getDb()
     .prepare('SELECT "feedId", "eventType", "ts" FROM "InteractionEvent" WHERE "feedId" IS NOT NULL')
-    .all() as { feedId: string; eventType: 'open' | 'play' | 'save' | 'hide'; ts: number }[];
+    .all() as { feedId: string; eventType: StoredInteractionType; ts: number }[];
 
   const halfLifeMs = TELEMETRY_HALF_LIFE_DAYS * DAY_MS;
   const acc = new Map<string, { weighted: number; decayedCount: number; interactions: number }>();
@@ -349,7 +352,7 @@ export interface TelemetryStats {
   enabled: boolean;
   exposureCount: number;
   eventCount: number;
-  countsByType: { open: number; play: number; save: number; hide: number };
+  countsByType: { view: number; open: number; play: number; save: number; hide: number };
   topFeeds: { feedId: string; feedName: string; affinity: number; interactions: number }[];
 }
 
@@ -359,9 +362,9 @@ export function getTelemetryStats(now = Date.now()): TelemetryStats {
   const exposureCount = db.prepare('SELECT COUNT(*) FROM "ItemExposure"').pluck().get() as number;
   const grouped = db
     .prepare('SELECT "eventType", COUNT(*) AS n FROM "InteractionEvent" GROUP BY "eventType"')
-    .all() as { eventType: 'open' | 'play' | 'save' | 'hide'; n: number }[];
+    .all() as { eventType: StoredInteractionType; n: number }[];
 
-  const countsByType = { open: 0, play: 0, save: 0, hide: 0 };
+  const countsByType = { view: 0, open: 0, play: 0, save: 0, hide: 0 };
   let eventCount = 0;
   for (const g of grouped) {
     if (g.eventType in countsByType) {

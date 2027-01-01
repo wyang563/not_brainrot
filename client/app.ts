@@ -9,6 +9,8 @@ import {
 } from './youtube';
 import { maybeBackgroundSyncLocation } from './led-location';
 import {
+  flushTelemetry,
+  hasPendingTelemetry,
   initTelemetry,
   markCardEngaged,
   onMagneticCardActive,
@@ -182,6 +184,7 @@ function refreshPageCache() {
 function prefetch(href: string) {
   const url = new URL(href, location.href);
   if (url.origin !== location.origin) return;
+  if (url.pathname.startsWith('/manage') && hasPendingTelemetry()) return;
   const saved = sort;
   const savedEffort = effortFilter;
   if (url.pathname === '/' && location.pathname !== '/') {
@@ -248,6 +251,12 @@ async function navigate(href: string, opts: { push?: boolean; scroll?: number | 
   if (opts.push !== false && url.pathname + url.search !== location.pathname + location.search) {
     history.replaceState({ ...history.state, y: window.scrollY }, '');
     history.pushState({ y: 0 }, '', url.pathname + url.search);
+  }
+
+  if (url.pathname.startsWith('/manage') && hasPendingTelemetry()) {
+    await flushTelemetry(false);
+    invalidate('manage');
+    if (token !== navToken) return;
   }
 
   const hit = cache.get(key);
@@ -1877,6 +1886,8 @@ document.addEventListener('click', (e) => {
     case 'hide':
       return void cardMutation(btn, card!, act);
     case 'archive':
+      paceTracker.onEngage(Date.now());
+      recordCardOpen(card);
       try {
         openTab(`https://archive.is/${encodeURIComponent(cleanUrl(linkOf(card!)))}`);
       } catch {
@@ -1884,6 +1895,8 @@ document.addEventListener('click', (e) => {
       }
       return;
     case 'press':
+      paceTracker.onEngage(Date.now());
+      recordCardOpen(card);
       void navigator.clipboard?.writeText(linkOf(card!)).catch(() => {});
       openTab('https://pressreleased.alwaysdata.net/');
       return;
@@ -2034,6 +2047,18 @@ document.addEventListener('click', (e) => {
   }
 });
 
+document.addEventListener('auxclick', (e) => {
+  const me = e as MouseEvent;
+  if (me.button !== 1) return;
+  const cardLink = (e.target as HTMLElement).closest<HTMLAnchorElement>(
+    'article[data-testid="feed-card"] a.cl, article[data-testid="feed-card"] a.ext, article[data-testid="feed-card"] a.ytm, article[data-testid="feed-card"] a.spl',
+  );
+  if (cardLink) {
+    paceTracker.onEngage(Date.now());
+    recordCardOpen(cardLink.closest<HTMLElement>('article[data-testid="feed-card"]'));
+  }
+});
+
 document.addEventListener('input', (e) => {
   const input = e.target;
   if (!(input instanceof HTMLInputElement)) return;
@@ -2164,7 +2189,7 @@ window.visualViewport?.addEventListener('resize', onViewportChange);
 // ---------- boot ----------
 
 history.scrollRestoration = 'manual';
-initTelemetry();
+initTelemetry({ onFlush: () => invalidate('manage') });
 initYouTube(viewerOpen);
 const bootKey = keyFor(new URL(location.href));
 const renderedAt = Number(app.dataset.rendered) || Date.now();
